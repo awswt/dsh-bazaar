@@ -3,7 +3,7 @@
 DeepSeek Harness 的**多 provider 集市**：一个 provider 注册表 + 五域编排（专家 / 技能 / 记忆 / 连接器 / 账号）+ 两个前端屏。
 上游事实（域名、端点、凭据、市场模式、页面结构、连接器目录）不再写在插件里，而是下沉进 `providers/<providerId>`。
 
-当前内置且只内置一个 provider：`workbuddy`。新增一家库不需要改插件代码——注册后它的页签、开关、分区、路由与工具参数会按声明自动出现。
+当前内置两家 provider：`workbuddy`（五域全开）与 `doubao`（1.2.0 起，专家 / 技能 / 连接器三域，记忆与账号未声明）。新增一家库不需要改插件代码——注册后它的页签、开关、分区、路由与工具参数会按声明自动出现。
 
 - 记忆域（`memoryMarket`）在契约里保留、面板不再消费：1.0.7 起技能分区只列 `skillMarket` 一列来源，`status` 里的 `mnemon` 字段仅表示「记忆插件探测到的安装状态」。
 - 连接器市场归 provider 所有（WorkBuddy、豆包各有自家市场），插件核心只提供与上游无关的通用能力。见 [`docs/connector-market.md`](docs/connector-market.md)。
@@ -187,6 +187,7 @@ dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
 ├── providers/<providerId>/
 │   ├── accounts/<region>/<accountId>.json  # 账号密文库（version 2，AES-256-GCM 密文 + 0600，目录 0700）
 │   ├── vault/                          # 加密主密钥（Windows 下 DPAPI 封装 .vault-key.dpapi）与连接器 refresh 密文（connectors/*.json）
+│   │                                   # 豆包另存 session.json：浏览器登录换来的 cookie（sealJson 封装 + 0600）
 │   ├── cache/                          # 该库的市场缓存（可整目录删除，自动重建）
 │   └── connectors.json                 # 该库的连接器授权与配置记录（仅元信息，不含明文令牌）
 └── sessions/<sha256(sessionId)>.json
@@ -199,6 +200,7 @@ dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
 - **静态加密存储**：账号票据与用户身份信息在落盘前全部由 `lib/secret-seal.js` 以 AES-256-GCM（12 字节随机 IV + 16 字节认证标签）封装；Windows 下主密钥经系统 DPAPI（`DataProtectionScope.CurrentUser`）保护在 `.vault-key.dpapi`，磁盘上绝不出现明文 `accessToken`、`refreshToken`、`clientSecret` 或 `uid`/`uin`/`nickname`。连接器的 `refreshToken` 同样只进 `vault/connectors/<hash>.json` 密文库，不再以 `_REFRESH` 明文写入 `.credentials.yaml`。读取历史 v1 明文账密文件时自动原地重封为 v2 密文。
 - **不暴露个人数据**：`bazaar_helper` 工具、`describeAccount()`、`accounts.list()` 与 WebUI 接口严格剥离 `uid`、`uin`、`nickname`、`avatarUrl`、明文令牌以及本机用户路径（`dir`/`file`/`patchPath`），仅暴露不可逆哈希 `accountId` 与脱敏状态摘要。
 - **市场凭据命名**：恒由 `providerId` 推导（`BAZAAR_<UPPER_SNAKE(providerId)>_TOKEN`，内置库即 `BAZAAR_WORKBUDDY_TOKEN`），可被 `credentialRef` 覆盖。值只经宿主凭据服务解析，永不出现在任何响应体或日志里；配置里出现明文密钥一律以 `BAZAAR_AUTH_INLINE` 拦下。连接器访问令牌使用 `BAZAAR_<PROVIDER>_<CONNECTOR>_TOKEN` 经宿主凭据服务写入并配合 `${credential:REF}` 模板解析。
+- **豆包走浏览器登录态**：`skillMarket` / `connectorMarket` 用 `www.doubao.com` 的普通 cookie，`expertMarket` 还要 `aily.doubao.com` 的 `user_token` + `LARK_SUITE_ACCESS_TOKEN`。这套凭据拿不到也不需要令牌服务——只能靠一次真人浏览器交互换来，落 `<DSH_HOME>/bazaar/providers/doubao/vault/session.json`（`sealJson` 封装 + 0600），**不读也不写别的插件的登录态**。未登录时 `expertMarket` 返 `BAZAAR_AUTH_MISSING` 信封，不返空列表——空列表会被读成「这个库没有专家」。细节见 [`docs/provider-integration.md`](docs/provider-integration.md) §5.2。
 
 ## 不做的两件事
 
@@ -209,8 +211,8 @@ dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
 
 | 命令                                      | 作用                                                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `npm test`                                | `node --test test/*.test.mjs`（54 文件 / 590 条声明用例）                                        |
-| `npm run check`                           | 质量门：EOL / `node --check` / 用例数（下限 226）/ ESLint（含压制清单）/ 压制增量门禁 / Prettier |
+| `npm test`                                | `node --test test/*.test.mjs`（59 文件 / 673 条用例）                                            |
+| `npm run check`                           | 质量门：EOL / `node --check` / 用例数（下限 672）/ ESLint（含压制清单）/ 压制增量门禁 / Prettier |
 | `npm run lint`                            | ESLint + `eslint-suppressions.json`                                                              |
 | `npm run lint:live`                       | 不吃压制清单，看真实违规                                                                         |
 | `npm run format:check` / `npm run format` | Prettier 检查 / 写入（只覆盖受管文件，清单见 `.prettierignore`）                                 |
