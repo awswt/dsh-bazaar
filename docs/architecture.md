@@ -3,14 +3,14 @@
 本文描述当前版本的分层、依赖方向、四处全局挂载点（会话门控、出网校验、凭据写入、
 连接器挂载）、会话状态的承载与写入语义，以及各版本刻意不交付的能力。它与
 `openspec/changes/migrate-to-dsh-bazaar/` 下的 specs 同源：本文解释「为什么这样切」，
-spec 定义「必须做到什么」。行内标注的行号为 1.1.0 开发中实测值，改动后请同步。
+spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值，改动后请同步。
 
 ## 1. 分层与依赖方向
 
 依赖只朝一个方向流动，下层不认识上层：
 
 ```
-插件入口 index.js (1144L)              挂宿主能力、装配、生命周期
+插件入口 index.js (807L)               挂宿主能力、装配、生命周期
         │
         ├── provider/registry.js (167L)      provider 集合的唯一写/读口
         │        ├── contract.js (306L)      契约校验（注册前）
@@ -22,7 +22,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.1.0 开发中�
         ├── provider/dispatch.js (201L)      域方法派发（谁家的哪个方法）
         ├── provider/domains.js (670L)       跨 provider 分组返回层（补 providerId/qualifiedName）
         ├── provider/status.js (224L)        设置页「凭据 / 缓存」投影
-        ├── provider/routes.js (523L)        provider 集合 HTTP 路由
+        ├── provider/routes.js (517L)        provider 集合 HTTP 路由
         ├── provider/index.js (45L)          注册层对外的统一出口
         │
         ├── 顶层业务模块（共 43 个 lib 文件，可离线单测，无 DSH import）
@@ -36,15 +36,22 @@ spec 定义「必须做到什么」。行内标注的行号为 1.1.0 开发中�
         │        mcp-patch.js(356) session.js(899) skill-install.js(554) skill-providers.js(168)
         │        bundle.js(397) mnemon.js(114) update.js(195) util.js(80) tool-def.js(172)
         │        wb-login.js(505) wb-vault.js(416) wb-accounts.js(144)
-        │        webui.js(1296)  client.js(7524，单文件 factory)
+        │        http.js(116)                     两条路由树共用的 HTTP 管道：send / readBody / sameOrigin / sessionIdOf
+        │        actions.js(418)                   bazaar_helper 的动作层：一次调用 = 一个 action，依赖显式注入
+        │        webui.js(1300)  client.js(7902，单文件 factory)
         │
-        └── providers/<id>/           provider 实现（当前只有 workbuddy）
-                 ├── index.js (709L)               实现五域契约
+        └── providers/<id>/           provider 实现（当前 workbuddy / doubao 两家）
+                 ├── index.js (708L)               实现五域契约
                  ├── portal.js (633L)              门户 / 账号 / 连接器目录 / server-side OAuth
                  ├── market.js (390L)              专家 / 技能市场接口
                  ├── connector-catalog.js (286L)   自家连接器目录（游标翻页 + 双闸门 + 三级缓存）
                  ├── connector-plugins.js (620L)   官方插件包按需解包（Range + inflate）
                  └── connector-store.js (2030L)    该库的连接器授权记录 + 十二个动作 + 加密 vault
+
+        providers/doubao/           第二家上游（1.2.0 起接入，验证「零改动插件入口」）
+                 ├── index.js (239L) auth.js(284) http.js(326) login.js(355)
+                 ├── experts.js(403) skills.js(472) connectors.js(937)
+                 ├── cookies.js(434) hosts.js(179) paths.js(79)
 ```
 
 规矩：
@@ -182,11 +189,32 @@ spec 定义「必须做到什么」。行内标注的行号为 1.1.0 开发中�
 - 账号动作集为 `list|login|poll|cancel|refresh|remove`；`import` 已移除。
 - 连接器动作集在 1.0.x 为 `list|state|authorize|poll|cancel|copy-config|remove`；
   1.1.0 扩为 11 个（新增 `connect|disconnect|enable|disable`），其余仍报
-  `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED` 并附 `supported` 清单（`lib/index.js:697-703`）。
+  `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED` 并附 `supported` 清单（`lib/actions.js:247`）。
   `repair/repairConnect/reauthorize/unbind/updateHeaders/updateEnv/setPatchedDisabled`
   七个修复类动作仍未开放，见 [`docs/connector-market.md`](connector-market.md)。
 - 桥接的外部连接（`source: 'shared'`）在界面上标「已连接（外部管理）」并 `aria-readonly`，
   服务端对它的写操作报 `BAZAAR_CONNECTOR_EXTERNAL`。
+
+### 遗留项（1.2.x 评审后待收口）
+
+上一轮架构评审把两处「界线画错层」的问题记在这里，避免下次重新发现：
+
+- **HTTP 管道已收口，扁平路由尚未收口。** `send` / `readBody` / `sameOrigin` / `sessionIdOf`
+  现在只有 `lib/http.js` 一份（此前 `lib/webui.js` 与 `lib/provider/routes.js` 各抄一份，
+  且两版 `readBody` 的空体语义不同：一个返回 `{}`、一个返回 `undefined`）。剩下的问题是
+  `lib/webui.js` 的扁平路由仍直接依赖 WorkBuddy 的私有服务——`deps.portal.listBuddyConnectors()`
+  （目录翻页）、`deps.connector.status()`、`deps.bundles.listLocal()`、`deps.accounts.*`——
+  也就是说「面板读不到某一家库」这类故障在这一层不可能按库隔离。收口方向是把这些读取
+  改走 `provider/routes.js` 的 `/dsh-bazaar/providers/<id>/...`，扁平路由只留「按会话活跃集取数」
+  的一条兼容通道；前端已经大量改用 provider 路由，剩下的是逐条迁移与删除。
+- **模型工具面已收口到 `lib/actions.js`，但内置库分支仍在。** `status` / `market` / `categories`
+  与 `account` 的登录子流程读的是内置 provider 的服务（账号库、门户探测），`expert` / `skills` /
+  `skill-market` / `connector` 已走 `views`（活跃集派发）。这条界线的判据是：需要「本插件自带
+  一家库」的事实在这一层是允许的，能按库隔离的读取必须走视图。
+- **`lib/connectors.js` 接口偏宽。** `createConnectorController()` 返回约 30 个键，内部同时管
+  profile/patch 路径、热挂载、凭证写入、共享状态读、会话级门控与视图投影。门控的唯一判定点
+  （`connectorNamesFor()`）是对的，但「谁能调用什么」缺少收窄——面板、webui、动作层拿到的是同一个
+  大对象。收口方向是按能力切成几个小接口（视图 / 动作 / 门控），门控判定点不动。
 
 ## 6. Roadmap 与当前状态
 
@@ -197,7 +225,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.1.0 开发中�
 | 连接器目录归属                   | **1.1.0 收敛**：从「读 `dsh-mcp-connector` 的 `storages` 文件」改为 provider 自家市场（WorkBuddy 1200 条 + 官方插件包） |
 | OAuth 无回调设备码流与 `server-side` 代理 | **1.1.0 已交付**：GitHub 走 RFC 8628 Device Flow（内置公开 `client_id` + `githubClientId` 可配）；`ima-mcp` 等官方托管连接器走 WorkBuddy `/v2/as/connector/oauth/*` |
 | provider 拆成可独立发布的包 | 未做。注册表契约不变，`apiVersion` 仍为 `1`；届时再评估 `apiVersion: 2` 的边界 |
-| 第二个真实上游接入 | 未做。用同一契约验证「零改动插件入口」 |
+| 第二个真实上游接入 | **1.2.0 已交付**：`lib/providers/doubao/` 实现专家 / 技能 / 连接器三域，注册层与插件入口零改动（只多一行 `registerDoubaoProvider`）。它同时暴露了本文的一处判断失误——「归注册层」与「归内置库」的界线原先划在 HTTP 与工具层，见 §5 的遗留项 |
 | 记忆市场升格为独立 provider | **不做**。1.0.7 已把记忆能力入口从面板移除，`memoryMarket` 仅在契约里保留（`lib/provider/contract.js`），`lib/mnemon.js` 的探测只用于 `status` 里报告安装状态 |
 | 旧插件 `dsh-connect-workbuddy` 目录迁移 | 不提供。1.0.5 起彻底剥离 |
 | 多账号自动轮换与故障转移 | 不提供。1.0.5 起单凭证模型（新授权覆盖旧凭证），401/403 只做同库内的换号重试 |
