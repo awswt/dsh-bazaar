@@ -650,17 +650,24 @@ async function bootScreen(service, screen, props) {
       return harness.tree
     },
     async settle() {
-      for (let round = 0; round < 400; round += 1) {
+      // 判「静了」要同时满足两件事：没有在途请求，且连续几轮渲染出来的文本不再变化。
+      // 只看 inflight 会漏一类竞态：第一个请求刚 resolve、inflight 已归零，而组件还在
+      // `await response.json()` 里，下一个请求尚未发出——全量跑用例时 CPU 被 59 个文件
+      // 抢，5ms 的静默窗口可能在 json() 排队期间就走完了，settle 提前返回，断言就撞上
+      // 半渲染的树（表现为「空态文案还没出现」这种偶发红）。
+      let quiet = 0
+      let previous = null
+      for (let round = 0; round < 600; round += 1) {
         await harness.flush()
-        if (inflight === 0) {
-          for (let extra = 0; extra < 3; extra += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 5))
-            await harness.flush()
-          }
-          if (inflight === 0) return harness.tree
+        const snapshot = harness.tree.text
+        if (inflight === 0 && snapshot === previous) {
+          quiet += 1
+          if (quiet >= 6) return harness.tree
         } else {
-          await new Promise((resolve) => setTimeout(resolve, 5))
+          quiet = 0
         }
+        previous = snapshot
+        await new Promise((resolve) => setTimeout(resolve, 5))
       }
       return harness.tree
     },

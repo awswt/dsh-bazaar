@@ -13,6 +13,7 @@ import {
   parseSkillFrontmatter,
   projectRootOf,
   skillSlug,
+  uninstallSkill,
   withInstallLock,
 } from '../lib/skill-install.js'
 
@@ -379,6 +380,71 @@ test('installSkill targets the git project root, which is what the loader scans'
   assert.equal(result.installed.path, path.join(repo, '.dsh', 'skills', 'docx'))
   await assert.rejects(fs.stat(path.join(nested, '.dsh')), /ENOENT/, 'never install into a directory the loader skips')
   assert.deepEqual((await listInstalledSkills(nested)).map(skill => skill.slug), ['docx'])
+})
+
+test('uninstallSkill removes only the slug directory and reports what it removed', async () => {
+  const root = await workspace()
+  await installSkill({
+    portal: fakePortal({ skill_id: 'skill_1', name: 'word-docx', download_url: DOWNLOAD_URL }),
+    skillId: 'skill_1',
+    workspace: root,
+    providerId: 'doubao',
+    allowHosts: [CDN_HOST],
+    fetchImpl: fakeFetch(packageBytes({ 'word-docx/SKILL.md': SKILL_MD })),
+  })
+  const target = path.join(root, '.dsh', 'skills', 'word-docx')
+  assert.equal((await fs.stat(target)).isDirectory(), true)
+
+  const result = await uninstallSkill({ workspace: root, slug: 'word-docx', providerId: 'doubao' })
+  assert.equal(result.ok, true)
+  assert.equal(result.removed, true)
+  assert.equal(result.slug, 'word-docx')
+  assert.equal(result.path, target)
+  assert.equal(result.providerId, 'doubao')
+  await assert.rejects(fs.stat(target), /ENOENT/, 'the slug directory itself must be gone')
+  // 技能根目录留着：它是所有技能的落位，删掉它等于把别人的技能一起清了。
+  assert.equal((await fs.stat(path.join(root, '.dsh', 'skills'))).isDirectory(), true)
+})
+
+test('uninstallSkill is idempotent for a slug that is not installed', async () => {
+  const root = await workspace()
+  const result = await uninstallSkill({ workspace: root, slug: 'never-installed', providerId: 'doubao' })
+  assert.equal(result.ok, true)
+  assert.equal(result.removed, false, 'nothing to remove is a success, not an error')
+})
+
+test('uninstallSkill refuses a skill another provider installed', async () => {
+  const root = await workspace()
+  await installSkill({
+    portal: fakePortal({ skill_id: 'skill_1', name: 'word-docx', download_url: DOWNLOAD_URL }),
+    skillId: 'skill_1',
+    workspace: root,
+    providerId: 'workbuddy',
+    allowHosts: [CDN_HOST],
+    fetchImpl: fakeFetch(packageBytes({ 'word-docx/SKILL.md': SKILL_MD })),
+  })
+  const target = path.join(root, '.dsh', 'skills', 'word-docx')
+
+  await assert.rejects(
+    uninstallSkill({ workspace: root, slug: 'word-docx', providerId: 'doubao' }),
+    error => {
+      assert.equal(error.code, 'BAZAAR_SKILL_NAME_CONFLICT')
+      // 报错必须点名归属，否则用户不知道该去哪个库卸。
+      assert.match(error.message, /workbuddy/)
+      return true
+    },
+  )
+  // 拒绝之后目录必须还在：归属判定不是「先删了再说」。
+  assert.equal((await fs.stat(target)).isDirectory(), true)
+})
+
+test('uninstallSkill refuses a slug that escapes the skills root', async () => {
+  const root = await workspace()
+  await assert.rejects(
+    uninstallSkill({ workspace: root, slug: '../outside', providerId: 'doubao' }),
+    /escapes|single directory name/,
+  )
+  await assert.rejects(uninstallSkill({ workspace: root, slug: '', providerId: 'doubao' }), /slug/)
 })
 
 test('withInstallLock serializes callers that share a lock key', async () => {
