@@ -22,10 +22,37 @@ import { CODES } from '../lib/provider/errors.js'
 import { PROVIDER_PREFIX, PROVIDER_ROUTES } from '../lib/provider/routes.js'
 import { REQUIRED_METHODS } from '../lib/provider/contract.js'
 import { PROVIDER_ID as BUILTIN_PROVIDER_ID } from '../lib/providers/workbuddy/index.js'
+import { PROVIDER_ID as DOUBAO_PROVIDER_ID } from '../lib/providers/doubao/index.js'
 import { sealJson } from '../lib/secret-seal.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOST = '127.0.0.1:3080'
+
+/**
+ * 等内置 provider 的注册落定。
+ *
+ * apply() 里的注册是 `void register...().then(...)`：注册表把写路径串行化，第一条返回时
+ * 第二条还在链上。轮询到「集合不再增长」为止（连续两次读数相同且非空即认为落定），
+ * 超时则原样返回让断言自己报出真实快照——不在这里吞掉失败。
+ */
+async function settleProviders(hostCtx, options = {}) {
+  const deadline = Date.now() + (options.timeoutMs ?? 1000)
+  const read = () => {
+    try {
+      return hostCtx.bazaar.providers.list().map((p) => p.id)
+    } catch {
+      return []
+    }
+  }
+  let previous = []
+  while (Date.now() < deadline) {
+    const current = read()
+    if (current.length > 0 && current.length === previous.length) return current
+    previous = current
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return read()
+}
 
 async function harness(config = {}) {
   const dataDir = await tempDir('bz-provider-entry-')
@@ -90,6 +117,13 @@ async function harness(config = {}) {
     },
     ...config,
   })
+
+  // 两个内置库的注册挂在注册表的串行链上（`void register...().then(...)`），apply() 返回时
+  // 它们只落定了第一条。用例若立刻读 list()，拿到的是「一半就绪」的快照——实测全量跑时
+  // 偶发能看到两条、单文件跑时只看到 workbuddy，这就是竞态，不是断言写错。
+  // 这里等到链上不再增长（或超时）再交给用例：产品语义是「启动即可见」，测试就该等它就绪，
+  // 而不是把断言放宽成「至少有一个」。
+  await settleProviders(hostCtx)
 
   const callText = async (args) => String(await ctx.registeredTool.execute(args, { agent }))
   const call = async (args) => {
@@ -180,12 +214,12 @@ test('apply() 挂出 ctx.bazaar 的四个方法，注册即可被列举', async 
   assert.equal(typeof setup.ctx.bazaar.providers.unregister, 'function')
   assert.equal(typeof setup.ctx.bazaar.providers.list, 'function')
   assert.equal(typeof setup.ctx.bazaar.providers.get, 'function')
-  // 2.7 起 apply() 会自注册内置 workbuddy provider：初始集合不是空表，而是恰好只有内置库。
-  // 内置库走的是同一条 register（同一套校验、同一份 onChange），不是直插内部表。
+  // 2.7 起 apply() 会自注册内置 workbuddy provider；1.2.0 起再并列自注册豆包。
+  // 两个内置库走的是同一条 register（同一套校验、同一份 onChange），不是直插内部表。
   const initial = setup.ctx.bazaar.providers.list()
   assert.deepEqual(
     initial.map((p) => p.id),
-    [BUILTIN_PROVIDER_ID],
+    [BUILTIN_PROVIDER_ID, DOUBAO_PROVIDER_ID],
     '内置库必须注册且排在首位：' + JSON.stringify(initial),
   )
   assert.deepEqual(
@@ -201,7 +235,7 @@ test('apply() 挂出 ctx.bazaar 的四个方法，注册即可被列举', async 
   assert.equal(registered.ok, true, JSON.stringify(registered))
   assert.deepEqual(
     setup.ctx.bazaar.providers.list().map((p) => p.id),
-    [BUILTIN_PROVIDER_ID, 'acme'],
+    [BUILTIN_PROVIDER_ID, DOUBAO_PROVIDER_ID, 'acme'],
   )
   assert.equal(setup.ctx.bazaar.providers.get('acme').ok, true)
   assert.equal(setup.ctx.bazaar.providers.get('ghost').code, CODES.PROVIDER_UNKNOWN)
@@ -223,8 +257,8 @@ test('契约不合法的注册经 ctx.bazaar 被拒，且不进入列举', async
   )
   assert.deepEqual(
     setup.ctx.bazaar.providers.list().map((p) => p.id),
-    [BUILTIN_PROVIDER_ID],
-    '被拒的注册不占位，集合里只剩内置库',
+    [BUILTIN_PROVIDER_ID, DOUBAO_PROVIDER_ID],
+    '被拒的注册不占位，集合里只剩两个内置库',
   )
 })
 
@@ -315,8 +349,8 @@ test('经 ctx.bazaar 注销 provider 后，列举与活跃集同步收缩', asyn
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(
     setup.ctx.bazaar.providers.list().map((p) => p.id),
-    [BUILTIN_PROVIDER_ID, 'other'],
-    '注销只摘掉 acme，内置库与 other 原样保留',
+    [BUILTIN_PROVIDER_ID, DOUBAO_PROVIDER_ID, 'other'],
+    '注销只摘掉 acme，两个内置库与 other 原样保留',
   )
   const seen = await setup.call({ action: 'providers' })
   assert.deepEqual(seen.activeProviders, ['other'], '注销后该会话不再向 acme 派发')

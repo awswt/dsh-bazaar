@@ -237,6 +237,27 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 - 写入必须走 `modifyRecord(key, mutate)`（跨进程加锁的序列化读改写），不要 `set` 覆盖整条记录——refresh token 与 access token 可能由不同进程先后更新。
 - 详细设计与形状守卫见 [`docs/connector-market.md`](connector-market.md) §7。
 
+### 5.2 浏览器 Cookie 登录态（豆包，1.2.0）
+
+有些上游不是「一个令牌打通全部接口」，而是**每个域各自认一套 cookie**。豆包就是这种形状，它的接法值得当成第三类凭据写下来：
+
+| 域 | 上游 | 需要的凭据 | 说明 |
+| --- | --- | --- | --- |
+| `skillMarket` / `connectorMarket` | `www.doubao.com` | 普通站点 cookie | 读本机豆包客户端已登录的 cookie 库即可 |
+| `expertMarket` | `aily.doubao.com` | `user_token` + `LARK_SUITE_ACCESS_TOKEN` | 飞书 aPaaS play API，**只有浏览器走过飞书 OAuth 之后才存在** |
+
+三条必须照抄的判定：
+
+1. **只能走 `Cookie` 头，不能走 `Authorization: Bearer`。** 给 `aily.doubao.com` 加 Bearer 会回 `401 {"code":99991641,…,"LogoutReason":1}`——它不认令牌，只认 cookie。`resolveAuth` 的 `cookie` 模式（`header: 'Cookie'`）就是为这种上游准备的。
+2. **cookie 解密要校验 `host_key` 摘要。** Chromium v10 密文解出来是 `sha256(host_key)`（32 字节）+ 值，DPAPI 解出的 32 字节 AES key 只能解同一台机器同一用户封的密文。**必须校验前 32 字节再切掉**，否则会把 A 域的 cookie 当 B 域的用——这类错误不会报错，只会静默 401。
+3. **登录态是「一次真人交互」换来的，不能凭空造。** 6 个换 token 的接口只回 `bd_sso_hi3jfd`，磁盘 cookie 库里没有飞书凭据。所以 provider 自带一个登录动作：起带 `--remote-debugging-port` 的临时 profile 浏览器（日常 profile 被客户端进程独占，实测 `WinError 32`）→ 导航到伙伴市场 → 轮询 `Network.getAllCookies` 直到两个凭据同时出现 → 写进本库自己的 vault（`mode 0o600`）→ 关浏览器、删临时目录。
+
+落点与隔离：`<DSH_HOME>/bazaar/providers/<id>/vault/session.json`，用 `sealJson`（AES-256-GCM + DPAPI）封装，**不读、不写别的插件的登录态**（不读 `dsh-connect-doubao` 的存储，也不读别家 vault）。
+
+未登录时的行为是契约的一部分：`expertMarket` 返 `BAZAAR_AUTH_MISSING` 信封（视图层折成 `status: 'error'` 分区），**不是**空列表——空列表会被读成「这个库没有专家」。`skillMarket` / `connectorMarket` 不依赖飞书凭据，未登录照常可用，这个非对称是上游事实，不是实现偷懒。
+
+`allowHosts` 的代价：`assertAllowedUrl` 只做 host 精确匹配、没有通配，所以 161 个连接器背后的 host 必须逐个硬编码进 `lib/providers/doubao/hosts.js`。上游新增连接器时要人工补清单；被拒时的报错会带具体 host，照着补即可。
+
 ---
 
 ## 6. 错误码表

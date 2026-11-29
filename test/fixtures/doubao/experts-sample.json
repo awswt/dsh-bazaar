@@ -1,0 +1,283 @@
+[
+  {
+    "id": "3d6d1e04-d19f-4c0b-94e2-eadc9061a672",
+    "description": "把零散思路与附件重构为逻辑清晰、视觉完整、可直接汇报的演示稿；默认交付可在线打开、可编辑的幻灯片，明确需要网页时可双交付。",
+    "type": "agent",
+    "all_types": ["工作伙伴", "办公提效"],
+    "recommendation_type": "personal_agent",
+    "content_extra": "",
+    "created_at": 1780119640,
+    "content": "{\"tos_path\": \"claw_template/agent/personal-ppt-expert.zip\", \"commit_sha\": \"736612ff6652016a48247398816acbae80a601fe\", \"zip_md5\": \"c5e2dd82f12806a58ac5f299446634fe\", \"content_hash\": \"d593bf2faa5dc4cf2255650b273b92b8938415cb4616912bac5f52a3993365fc\", \"template_kind\": \"personal\", \"avatar\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/PPT%20%E6%BC%94%E7%A4%BA%E4%B8%93%E5%AE%B6.png\", \"skills\": [\"交付前复盘与完整性核对\", \"演示策划与故事线\", \"场景剧本库\", \"版式设计与视觉规范\", \"飞书画板大师\"], \"readme\": \"## 核心场景\\n\\n把思路与附件变成有说服力、可直接汇报的演示稿，围绕目标、受众和叙事主线重构内容，并按要求交付可编辑演示与在线版本。\\n\\n- 主题或材料需要变成汇报：梳理目标、受众、叙事主线、页面结构和演讲备注。\\n- 明确要求 PPT/PPTX 文件：交付真实可编辑演示文件，并回读页数、备注、图片和版式。\\n- 交付前需要复盘检查：识别事实、结构、版式和演讲风险，输出修订清单。\\n\\n## 推荐指令\\n\\n- 为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。\\n- 制作一份 8 页\", \"ai_tags\": [\"演示策划\", \"HTML演示\", \"网页演示\"], \"welcome_message\": {\"zh-CN\": \"你好，我是你的 **PPT 制作专家**。📽️\\n\\n我可以把主题、文档或现有 PPT 整理成结构清晰、版式统一、可以直接讲的演示稿。明确要求 PPT/PPTX 时，我会交付真实可编辑演示文件；适合在线浏览、投屏或分享时同步提供网页版本。\\n\\n你可以直接复制下面任意一条指令：\\n\\n- **生成经营演示**：为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。\\n- **生成发布演示**：生成一份新品发布会演示稿，突出卖点、证据和发布节奏。\\n- **生成路演检查清单**：列出融资路演最常见的叙事与页面问题，生成可编辑检查清单。\\n\\n信息不足时我会标注假设和待确认项，不会编造经营数据、用户反馈或客户案例。\"}, \"recommended_instructions\": {\"zh-CN\": [\"为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。\", \"制作一份 8 页新人入职汇报演示模板，供新员工做自我介绍及 30 天工作计划使用。\", \"制作一份新品发布会的演示稿，重点突出产品核心卖点、支撑数据和发布节奏安排。 https://larkcommunity.feishu.cn/wiki/T1rhwnkmtixmr2kUeKEccFignye\"]}, \"recommended_question\": {\"zh-CN\": \"为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。\", \"en-US\": \"Create a 12-slide quarterly business review as a browsable HTML presentation.\"}, \"skill_previews\": [{\"name\": \"交付前复盘与完整性核对\", \"description\": \"交付前复盘与完整性核对：指令约束逐项核对、交付完整性 Checklist、事实核验与数据风险表、语言职业度扫描。交付前最后一道关。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/delivery-review.png\"}, {\"name\": \"演示策划与故事线\", \"description\": \"演示策划与故事线：提取指令约束、定位受众与目标、用 SCQA+金字塔+MECE 搭主张树、产出逐页蓝图与结论式标题。任何 PPT 制作或改稿任务的第一步。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/presentation-planning.png\"}, {\"name\": \"场景剧本库\", \"description\": \"场景剧本库：按演示类型（经营复盘/QBR、招股路演、广告提案、新品发布、入职汇报、培训课件、项目提案）提供成熟结构骨架、必含要素与反模式，供演示策划调用。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/scenario-playbooks.png\"}, {\"name\": \"版式设计与视觉规范\", \"description\": \"版式设计与视觉规范：5 类页面版式、视觉层级与强调、配图/实物图方向、设计自检、HTML 导出一致性护栏。内容定稿后管演示\\\"长什么样\\\"。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/slide-design-system.png\"}, {\"name\": \"飞书画板大师\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png\", \"skill_id\": \"skill_4ka7m7yk6y4pr\"}]}",
+    "install_count": 297842,
+    "name_i18n": [
+      {
+        "language_code": 2052,
+        "text": "PPT 制作专家"
+      }
+    ],
+    "installed": false,
+    "sub_type": "",
+    "view_count": 207,
+    "category": "persona",
+    "description_i18n": [
+      {
+        "language_code": 2052,
+        "text": "把零散思路与附件重构为逻辑清晰、视觉完整、可直接汇报的演示稿；默认交付可在线打开、可编辑的幻灯片，明确需要网页时可双交付。"
+      }
+    ],
+    "operation_status": -1,
+    "name": "PPT 制作专家",
+    "content_detail": {
+      "skills": [
+        {
+          "description": "交付前复盘与完整性核对：指令约束逐项核对、交付完整性 Checklist、事实核验与数据风险表、语言职业度扫描。交付前最后一道关。",
+          "name": "交付前复盘与完整性核对",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/delivery-review.png"
+        },
+        {
+          "description": "演示策划与故事线：提取指令约束、定位受众与目标、用 SCQA+金字塔+MECE 搭主张树、产出逐页蓝图与结论式标题。任何 PPT 制作或改稿任务的第一步。",
+          "name": "演示策划与故事线",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/presentation-planning.png"
+        },
+        {
+          "name": "场景剧本库",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/scenario-playbooks.png",
+          "description": "场景剧本库：按演示类型（经营复盘/QBR、招股路演、广告提案、新品发布、入职汇报、培训课件、项目提案）提供成熟结构骨架、必含要素与反模式，供演示策划调用。"
+        },
+        {
+          "name": "版式设计与视觉规范",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/slide-design-system.png",
+          "description": "版式设计与视觉规范：5 类页面版式、视觉层级与强调、配图/实物图方向、设计自检、HTML 导出一致性护栏。内容定稿后管演示\"长什么样\"。"
+        },
+        {
+          "name": "飞书画板大师",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png",
+          "description": "使用 35 种精选配色风格（从克制到大胆）生成美观、可编辑的飞书画板（Whiteboard）。输入内容包括标题、主题和风格偏好（可直接命名风格或描述氛围），即可自动生成可视化画板并写入飞书云文档。支持风格切换。触发关键词：画板、whiteboard、飞书画板、可视化图解、架构图、思维导图。"
+        }
+      ],
+      "recommended_instructions": [
+        "为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。",
+        "制作一份 8 页新人入职汇报演示模板，供新员工做自我介绍及 30 天工作计划使用。",
+        "制作一份新品发布会的演示稿，重点突出产品核心卖点、支撑数据和发布节奏安排。 https://larkcommunity.feishu.cn/wiki/T1rhwnkmtixmr2kUeKEccFignye"
+      ],
+      "avatar": "https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/PPT%20%E6%BC%94%E7%A4%BA%E4%B8%93%E5%AE%B6.png",
+      "ai_tags": ["演示策划", "HTML演示", "网页演示"],
+      "readme": "## 核心场景\n\n把思路与附件变成有说服力、可直接汇报的演示稿，围绕目标、受众和叙事主线重构内容，并按要求交付可编辑演示与在线版本。\n\n- 主题或材料需要变成汇报：梳理目标、受众、叙事主线、页面结构和演讲备注。\n- 明确要求 PPT/PPTX 文件：交付真实可编辑演示文件，并回读页数、备注、图片和版式。\n- 交付前需要复盘检查：识别事实、结构、版式和演讲风险，输出修订清单。\n\n## 推荐指令\n\n- 为季度经营复盘设计 12 页故事线，生成可浏览的演示稿。\n- 制作一份 8 页"
+    },
+    "source_type": "default"
+  },
+  {
+    "id": "75a1d0a4-060b-453e-8a96-6e4c805a0c2d",
+    "view_count": 0,
+    "installed": false,
+    "description": "帮你把想法做成可运行、可下载、可验证的功能，也能排查报错和检查代码；网站默认同时交付在线预览与源码包，缺少业务事实时只保留字段级待补占位。",
+    "all_types": ["工作伙伴", "产品研发"],
+    "sub_type": "",
+    "name": "高级开发工程师",
+    "created_at": 1786181616,
+    "type": "agent",
+    "category": "persona",
+    "content_detail": {
+      "recommended_instructions": [
+        "帮我做一个宣传新产品「碧螺春系列/山秀」的营销网页，页面要好看，能介绍产品卖点、展示客户案例，并让感兴趣的人留下联系方式。",
+        "我的网站打开很慢，还经常报错，帮我找出原因并修好。",
+        "帮我检查这段代码，看看有没有容易出错、运行太慢或不安全的地方。"
+      ],
+      "ai_tags": ["功能开发", "问题排查", "代码检查"],
+      "skills": [
+        {
+          "description": "用于复杂 Bug 和性能回退问题的系统化诊断流程。遵循“复现 → 最小化问题 → 提出假设 → 增加诊断信息 → 修复 → 回归测试”的闭环步骤。适用于用户提到“帮我诊断”“帮我调试”、反馈程序报错/异常/失效，或描述性能下降、性能回退等问题的场景。",
+          "name": "系统化 Bug 诊断",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/diagnose.png"
+        },
+        {
+          "name": "代码库理解与架构梳理",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-analyze-codebase.png",
+          "description": "通过只读调查建立可核验的代码库心智模型，回答入口与调用链、数据流、状态变化、运行时装配、外部副作用和模块责任。用于仓库导览、流程追踪、影响分析、实现定位和架构理解。不用于根因诊断、代码审查、未来方案设计或性能优化。组合任务只闭合“现状如何”的部分。"
+        },
+        {
+          "name": "后端开发",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-develop-backend-features.png",
+          "description": "在既有代码库中实现已确认的新增服务端行为，或有意改变调用方可观察的既有行为，并交付可运行代码。已有故障或回归改用 Bugfix；关键契约或方案未决时先做设计；纯审查、性能专项、补测试或无行为变化的重构不使用。"
+        },
+        {
+          "name": "前端开发",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-develop-frontend-features.png",
+          "description": "在既有前端代码库中实现新增或有意改变的用户可见页面、组件、交互、数据接入或样式，并交付可运行界面。已有行为异常改用 Bugfix；关键产品或架构选择未决时先做设计；纯审查、解释、补测试或无行为变化的重构不使用。"
+        },
+        {
+          "name": "性能分析与优化",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-optimize-performance.png",
+          "description": "当任务的裁决标准是可测量的性能指标（延迟、吞吐、CPU、内存、I/O、竞争、启动时间、扩展性）时使用：解释 profile/benchmark、建立可重复基线、定位瓶颈机制、验证单变量优化、建立性能回归守卫。用户问为什么慢、能否更快、内存为何增长、优化是否有效、如何 profile 或压测时触发。不用于普通功能调试、无测量的一般方案设计或代码审查；组合任务只处理性能子问题。"
+        },
+        {
+          "name": "代码变更双维审查",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/review.png",
+          "description": "对某个固定基点之后的代码变更进行双维度审查： 一方面检查代码是否符合仓库既有的编码规范，另一方面验证实现是否符合原始 Issue / PRD 的需求。系统会并行运行两个审查子智能体，并以对照形式输出结果。适用于用户希望审查分支、PR、进行中的代码变更等场景。"
+        },
+        {
+          "name": "软件架构设计",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/software-architecture-design.png",
+          "description": "生成完整软件架构设计文档的技术方案技能。按标准流程拆解系统模块、技术选型、关键流程、风险和交付计划。"
+        },
+        {
+          "name": "系统化故障排查",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/systematic-debugging.png",
+          "description": "遇到任何 Bug、测试失败、异常行为时，在给出修复方案前使用。"
+        },
+        {
+          "description": "采用测试驱动开发（TDD）方式，通过“红-绿-重构”循环进行功能开发和 Bug 修复。适用于用户希望以测试优先的方式开发功能、编写集成测试等场景。",
+          "name": "测试驱动开发",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/tdd.png"
+        },
+        {
+          "name": "测试驱动开发",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/test-driven-development.png",
+          "description": "实现任何功能或修复 Bug 前，先编写测试代码。"
+        },
+        {
+          "name": "交付前验证",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/verification-before-completion.png",
+          "description": "在提交代码或发起 PR 前，确认功能已完成、修复生效、测试通过。要求先运行校验命令、确认输出结果。"
+        },
+        {
+          "description": "在动手写代码之前，基于功能规格或需求文档制定详细的开发实施计划，包括精确的文件路径、测试策略和逐步编码任务拆解，支持 TDD 工作流设计。不适用于写作类任务的规划。",
+          "name": "功能落地与研发规划",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/writing-plans.png"
+        },
+        {
+          "name": "飞书画板大师",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png",
+          "description": "使用 35 种精选配色风格（从克制到大胆）生成美观、可编辑的飞书画板（Whiteboard）。输入内容包括标题、主题和风格偏好（可直接命名风格或描述氛围），即可自动生成可视化画板并写入飞书云文档。支持风格切换。触发关键词：画板、whiteboard、飞书画板、可视化图解、架构图、思维导图。"
+        }
+      ],
+      "avatar": "https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/%E9%AB%98%E7%BA%A7%E5%BC%80%E5%8F%91%E5%B7%A5%E7%A8%8B%E5%B8%88.png",
+      "readme": "## 核心场景\n\n帮你把想法做成真正能用的功能，也能排查报错、检查代码问题，并交付可以直接运行的结果。\n\n- **功能开发**：把产品想法和业务需求做成可以直接运行、继续维护的功能或网页。\n- **问题排查**：围绕报错、加载缓慢和异常行为收集证据，定位原因、完成修复并验证结果。\n- **代码检查**：检查代码中容易出错、运行缓慢、不安全或难以维护的问题，并给出可执行的修改建议。\n\n## 推荐指令\n\n- 帮我做一个宣传新产品「碧螺春系列/山秀」的营销网页，页面要好看，能介绍产"
+    },
+    "operation_status": -1,
+    "source_type": "default",
+    "content": "{\"tos_path\": \"claw_template/agent/personal-senior-software-engineer.zip\", \"commit_sha\": \"22889f51dd5237b4adf065eb7ee564aa22f43646\", \"zip_md5\": \"1f09a507bd08549defb660c856cb2457\", \"content_hash\": \"c0f4c2825920f6b161b4fc39a44b8611a2969c21a0cfd4883ebfb118a2cb5305\", \"template_kind\": \"personal\", \"avatar\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/%E9%AB%98%E7%BA%A7%E5%BC%80%E5%8F%91%E5%B7%A5%E7%A8%8B%E5%B8%88.png\", \"skills\": [\"故障诊断\", \"代码库理解与架构梳理\", \"后端开发\", \"前端开发\", \"性能分析与优化\", \"代码检查\", \"架构设计\", \"系统化调试\", \"测试驱动开发\", \"测试先行实现\", \"交付验证\", \"开发计划\", \"飞书画板大师\"], \"readme\": \"## 核心场景\\n\\n帮你把想法做成真正能用的功能，也能排查报错、检查代码问题，并交付可以直接运行的结果。\\n\\n- **功能开发**：把产品想法和业务需求做成可以直接运行、继续维护的功能或网页。\\n- **问题排查**：围绕报错、加载缓慢和异常行为收集证据，定位原因、完成修复并验证结果。\\n- **代码检查**：检查代码中容易出错、运行缓慢、不安全或难以维护的问题，并给出可执行的修改建议。\\n\\n## 推荐指令\\n\\n- 帮我做一个宣传新产品「碧螺春系列/山秀」的营销网页，页面要好看，能介绍产\", \"ai_tags\": [\"功能开发\", \"问题排查\", \"代码检查\"], \"welcome_message\": {\"zh-CN\": \"你好，我是高级开发工程师。\\n帮你把想法做成真正能用的功能，也能排查报错、检查代码问题，并交付可以直接运行的结果；缺少产品、代码、URL 或日志时，我不会编造事实。\\n你可以直接复制下面任意一条指令：\\n- **营销网页开发**：帮我做一个宣传新产品的营销网页，页面要好看，能介绍产品卖点、展示客户案例，并让感兴趣的人留下联系方式\\n- **网站问题排查**：我的网站打开很慢，还经常报错，帮我找出原因并修好\\n- **代码质量检查**：帮我检查这段代码，看看有没有容易出错、运行太慢或不安全的地方\"}, \"recommended_instructions\": {\"zh-CN\": [\"帮我做一个宣传新产品「碧螺春系列/山秀」的营销网页，页面要好看，能介绍产品卖点、展示客户案例，并让感兴趣的人留下联系方式。\", \"我的网站打开很慢，还经常报错，帮我找出原因并修好。\", \"帮我检查这段代码，看看有没有容易出错、运行太慢或不安全的地方。\"]}, \"recommended_question\": {\"zh-CN\": \"帮我做一个宣传新产品「碧螺春系列/山秀」的营销网页，页面要好看，能介绍产品卖点、展示客户案例，并让感兴趣的人留下联系方式。\", \"en-US\": \"Build a polished marketing webpage for the new product \\\"Biluochun Series / Shanxiu\\\" that explains its selling points, showcases customer cases, and lets interested visitors leave their contact information.\"}, \"skill_previews\": [{\"name\": \"故障诊断\", \"description\": \"针对复杂报错和性能问题，通过复现、假设、取证、修复与回归验证定位根因。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/diagnose.png\"}, {\"name\": \"代码库理解与架构梳理\", \"description\": \"通过只读调查建立可核验的代码库心智模型，回答入口与调用链、数据流、状态变化、运行时装配、外部副作用和模块责任。用于仓库导览、流程追踪、影响分析、实现定位和架构理解。不用于根因诊断、代码审查、未来方案设计或性能优化。组合任务只闭合“现状如何”的部分。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-analyze-codebase.png\"}, {\"name\": \"后端开发\", \"description\": \"在既有代码库中实现已确认的新增服务端行为，或有意改变调用方可观察的既有行为，并交付可运行代码。已有故障或回归改用 Bugfix；关键契约或方案未决时先做设计；纯审查、性能专项、补测试或无行为变化的重构不使用。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-develop-backend-features.png\"}, {\"name\": \"前端开发\", \"description\": \"在既有前端代码库中实现新增或有意改变的用户可见页面、组件、交互、数据接入或样式，并交付可运行界面。已有行为异常改用 Bugfix；关键产品或架构选择未决时先做设计；纯审查、解释、补测试或无行为变化的重构不使用。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-develop-frontend-features.png\"}, {\"name\": \"性能分析与优化\", \"description\": \"当任务的裁决标准是可测量的性能指标（延迟、吞吐、CPU、内存、I/O、竞争、启动时间、扩展性）时使用：解释 profile/benchmark、建立可重复基线、定位瓶颈机制、验证单变量优化、建立性能回归守卫。用户问为什么慢、能否更快、内存为何增长、优化是否有效、如何 profile 或压测时触发。不用于普通功能调试、无测量的一般方案设计或代码审查；组合任务只处理性能子问题。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-coding-optimize-performance.png\"}, {\"name\": \"代码检查\", \"description\": \"对真实代码、附件、diff、commit 或 PR/MR 做证据化审查，覆盖正确性、安全、并发、性能、数据与资源生命周期，并给出可定位的修复和验证建议。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/review.png\"}, {\"name\": \"架构设计\", \"description\": \"围绕需求、约束、模块、接口、部署和风险形成可落地的软件架构与实施方案。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/software-architecture-design.png\"}, {\"name\": \"系统化调试\", \"description\": \"面向报错、测试失败和异常行为，按证据驱动的步骤定位根因、实施修复并验证结果。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/systematic-debugging.png\"}, {\"name\": \"测试驱动开发\", \"description\": \"使用红绿重构循环实现功能或修复问题，让关键行为先被测试定义并持续验证。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/tdd.png\"}, {\"name\": \"测试先行实现\", \"description\": \"在编写实现前先建立失败测试，逐步完成最小实现、回归检查和安全重构。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/test-driven-development.png\"}, {\"name\": \"交付验证\", \"description\": \"在声明完成前运行必要的测试、构建和检查命令，以最新证据确认交付结果。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/verification-before-completion.png\"}, {\"name\": \"开发计划\", \"description\": \"把需求拆成明确的文件改动、实现步骤、测试策略、验证方式和交付顺序。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/writing-plans.png\"}, {\"name\": \"飞书画板大师\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png\", \"skill_id\": \"skill_4ka7m7yk6y4pr\"}], \"expert_skill_refs\": [{\"key\": \"diagnose\", \"name\": \"diagnose\", \"skill_id\": \"skill_4k7ydnsfjdk9k\"}, {\"key\": \"doubao-coding-analyze-codebase\", \"name\": \"doubao-coding-analyze-codebase\", \"skill_id\": \"skill_4m0ex5k7me3hn\"}, {\"key\": \"doubao-coding-develop-backend-features\", \"name\": \"doubao-coding-develop-backend-features\", \"skill_id\": \"skill_4m0ex5k7mejk4\"}, {\"key\": \"doubao-coding-develop-frontend-features\", \"name\": \"doubao-coding-develop-frontend-features\", \"skill_id\": \"skill_4m0ey5kjj1bfv\"}, {\"key\": \"doubao-coding-optimize-performance\", \"name\": \"doubao-coding-optimize-performance\", \"skill_id\": \"skill_4m0ex5k7mxz6k\"}, {\"key\": \"review\", \"name\": \"review\", \"skill_id\": \"skill_4k7ye6d7wajsb\"}, {\"key\": \"software-architecture-design\", \"name\": \"software-architecture-design\", \"skill_id\": \"skill_4kmad9asbygcx\"}, {\"key\": \"systematic-debugging\", \"name\": \"systematic-debugging\", \"skill_id\": \"skill_4jquhpvs95vpr\"}, {\"key\": \"tdd\", \"name\": \"tdd\", \"skill_id\": \"skill_4k7ydz9a76rdg\"}, {\"key\": \"test-driven-development\", \"name\": \"test-driven-development\", \"skill_id\": \"skill_4jquhu14j25tq\"}, {\"key\": \"verification-before-completion\", \"name\": \"verification-before-completion\", \"skill_id\": \"skill_4jquj0tsyu82y\"}, {\"key\": \"writing-plans\", \"name\": \"writing-plans\", \"skill_id\": \"skill_4jquj31m4qqz0\"}]}",
+    "install_count": 133296,
+    "recommendation_type": "personal_agent",
+    "name_i18n": [
+      {
+        "language_code": 2052,
+        "text": "高级开发工程师"
+      }
+    ],
+    "content_extra": "",
+    "description_i18n": [
+      {
+        "language_code": 2052,
+        "text": "帮你把想法做成可运行、可下载、可验证的功能，也能排查报错和检查代码；网站默认同时交付在线预览与源码包，缺少业务事实时只保留字段级待补占位。"
+      }
+    ]
+  },
+  {
+    "installed": false,
+    "description": "整理上市公司公开披露和财报，生成公司研究、财务解读和估值分析报告，并标明资料来源、关键假设与风险",
+    "content": "{\"tos_path\": \"claw_template/agent/personal-stock-research-expert.zip\", \"commit_sha\": \"736612ff6652016a48247398816acbae80a601fe\", \"zip_md5\": \"68c72ad5d0b1d2a5beb25f79ce883b05\", \"content_hash\": \"c81f694d3564f9fccb2f8a3b3e76e3700620636b2ec65860a73e0f9ac07493c7\", \"template_kind\": \"personal\", \"avatar\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/%E8%82%A1%E7%A5%A8%E7%A0%94%E7%A9%B6%E4%B8%93%E5%AE%B6.png\", \"skills\": [\"公司调研\", \"公司估值\", \"交付质量门\", \"公告解读\", \"行业分析报告\", \"选股工具\", \"财报周期复盘\", \"股票市场策略\", \"财务报表分析\", \"投研闭环台账\", \"交付执行准则\", \"研究质量准则\", \"飞书画板大师\"], \"readme\": \"## 核心场景\\n\\n- **公司公开信息研究**：核验并整理上市公司的主体、业务、行业、竞争、重大动态和风险证据，交付研究报告与来源索引。\\n- **财务报表解读**：基于已核验财报统一期间、币种、单位、会计准则和合并范围，分析指标变化、口径差异与风险观察。\\n- **条件估值分析**：在关键输入完整且来源可核验时，执行 DCF、相对估值或 SOTP，交付公式、参数来源、估值区间与敏感性分析。\\n\\n## 推荐指令\\n\\n- 梳理半导体行业一家代表性上市公司的公开披露，进行基本面研究，输出\", \"ai_tags\": [\"信息梳理\", \"财报解读\", \"条件估值\"], \"welcome_message\": {\"zh-CN\": \"你好，我是股票分析师，专注把公开披露整理成可核验的研究材料。\\n我可以整理公司信息、解读财务报表，并在数据与口径完整时完成条件估值；事实、计算、假设与风险会分开呈现。\\n你可以直接复制下面任意一条指令开始；结果用于信息研究，不提供交易建议。\\n- **整理公司公开信息**：梳理半导体行业一家代表性上市公司的公开披露，输出业务概览、关键事件和来源清单。\\n- **解读年度财报**：解读一家消费行业上市公司的最新年度财报，输出核心指标变化、口径说明和风险观察。\\n- **完成条件估值**：选取一家公用事业上市公司，基于可核验公开数据完成条件估值，输出参数来源、估值区间和敏感性表。\"}, \"recommended_instructions\": {\"zh-CN\": [\"梳理半导体行业一家代表性上市公司的公开披露，进行基本面研究，输出业务概览、关键事件和来源清单。\", \"解读一家消费行业上市公司的最新年度财报，输出核心指标变化、口径说明和风险观察。\", \"选取一家公用事业上市公司，基于可核验公开数据完成条件估值，输出参数来源、估值区间和敏感性表。\"]}, \"recommended_question\": {\"zh-CN\": \"梳理半导体行业一家代表性上市公司的公开披露，进行基本面研究，输出业务概览、关键事件和来源清单。\", \"en-US\": \"Review the public disclosures of a representative listed semiconductor company and produce a business overview, key events, and a source list.\"}, \"skill_previews\": [{\"name\": \"公司调研\", \"description\": \"基于公开、合法可访问且可核验的资料，整理公司主体、业务、行业、竞争、重大动态、风险证据与来源索引，并按任务需要组织研究报告。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/aily-doc-company-research.png\"}, {\"name\": \"公司估值\", \"description\": \"使用已核验且带来源、日期、市场、币种和单位的输入，执行 DCF、相对估值或 SOTP 的公式、情景与条件式估值区间分析。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/company-valuation.png\"}, {\"name\": \"交付质量门\", \"description\": \"Defines delivery contracts and evidence-based quality gates. Invoke when producing or validating a user-facing artifact before claiming it is complete or ready to use.\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/doubao_skill_icon/icon/short-drama-quality-gates.png\"}, {\"name\": \"公告解读\", \"description\": \"搜索并解读上市公司公告，覆盖 A股（沪深北）、港股（HKEX）、美股（SEC EDGAR）三大市场。支持两种模式：①单条/多条具体公告的深度解读（拆解公告要点、判断重要性、给出多视角分析）；②按公司或时间段批量监控并生成公告摘要合集（时效优先、覆盖面广）。适用于业绩报告解读、重大合同/协议公告解读、股权变动（增减持/回购）解读、股权激励（期权/限制性股票/员工持股计划）解读、监管问询函/关注函及回复公告解读、停牌复牌与退市风险公告解读，以及公司近期公告的批量跟踪。不适用于不依赖具体公告原文的行业研究、公司深度研究报告（这类任务用 doubao-company-analysis / doubao-industry-analysis）。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-announcement-analysis.png\"}, {\"name\": \"行业分析报告\", \"description\": \"针对某一行业（半导体、新能源、医药、消费等）的中长期基本面与产业研究，覆盖行业定义与规模、产业链与竞争格局、政策与驱动力、景气周期、趋势研判与三情景、盈利质量与落地建议。先想清楚这篇报告要证明什么判断（判断主线），再用三级数据分级取证、按固定五大板块写透，最终交付一份可直接用于战略规划、投资决策与商业化落地的飞书深度报告。对于一句话能答的问题，不要凭训练记忆或随手搜索口头作答，一律走本 Skill 的结构化多源论证。不触发并转其他场景：问该行业今天涨跌/热度/资金流/龙头股；问某个具体公司；问宏观事件对市场影响；问行业内某公司的财报。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-industry-analysis.png\"}, {\"name\": \"选股工具\", \"description\": \"用于 A 股、港股、美股及其他股票市场的股票筛选、候选股构建、指定股票比较、行业筛选、主题概念筛选、产业链环节筛选、策略风格筛选和龙头识别。适用于用户要求找股票、筛股票池、比较指定股票、识别行业或主题龙头、按市场/行业/主题/产业链/投资风格/透明指标排序候选标的等场景。强调动态检索、权威信源、业务证据验证、透明分组和可解释结论；禁止隐藏评分、不可解释排名和确定性投资建议。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-stock-screening.png\"}, {\"name\": \"财报周期复盘\", \"description\": \"基于已核验披露和明确来源的预期，完成财报发布前的关键指标前瞻或发布后的业绩点评，区分事实、同比环比、管理层指引与分析判断。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/earnings-cycle-review.png\"}, {\"name\": \"股票市场策略\", \"description\": \"核验并比较中美股票与指数的历史表现、回撤、波动和估值，形成长期情景、条件式研究评级与非个性化模型组合；在用户要求市场复盘、AI 科技股研究或 5～10 年投资展望时使用。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/equity-market-strategy.png\"}, {\"name\": \"财务报表分析\", \"description\": \"Analyze verified financial statements published by listed companies to explain period-over-period changes, accounting basis and scope, and evidence-backed risk observations. Use only when source documents and required metadata are available. Financial statement preparation, regulatory filing, bookkeeping, and creating or executing accounting entries are outside this Agent's scope.\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/financial-statements.png\"}, {\"name\": \"投研闭环台账\", \"description\": \"将已核验的公司研究、财报与条件估值组织为研究 memo、催化剂日历、thesis 跟踪和组合风险观察，并保留历史判断和变更原因。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/investment-decision-workbench.png\"}, {\"name\": \"交付执行准则\", \"description\": \"本专家在正式交付研究/报告类产物（网页研报、飞书云文档、可视化报告、投研 memo 等）前必须加载本 Skill 作为交付执行细则。承载 app_builder 分支全部细则、arch_type 参数约束、逐项 fact_ledger 与末尾「可信度与来源说明」表格规范、飞书云文档输出格式与画板四步。只管\\\"最终产物以什么形态产出/交付\\\"，不含研究方法与质量评分（来源可信度、结论支撑度等见 research-quality-standards），也不覆盖 AGENTS.md 已固定的核心交付决策规则。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/report-delivery-standards.png\"}, {\"name\": \"研究质量准则\", \"description\": \"本专家所有研究/报告类任务（公司研究、财报前瞻与点评、行业分析、选股、条件估值、市场策略、投研 memo、催化剂日历、thesis 跟踪、组合风险观察）在检索前与交付前均须先加载本 Skill 作为强制执行细则。承载研究设计、时效性门禁、穷尽检索协议、证据编号与可追溯、多维视角、来源五级分级与交叉验证、三情景框架、丰富度评分卡（重心已转向分析质量，<60 不交付）、预测驱动链条/差异化洞察(共识vs我方)/每图一结论/研究非摘要/时效性交付前等硬门、Skill 激活矩阵、各 Skill 分析方法与来源/估值/风险质量门清单。只管\\\"研究过程与质量门禁\\\"，不含产物形态与 app_builder/飞书文档等交付执行细节（那些见 report-delivery-standards）。\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/research-quality-standards.png\"}, {\"name\": \"飞书画板大师\", \"icon\": \"https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png\", \"skill_id\": \"skill_4ka7m7yk6y4pr\"}]}",
+    "sub_type": "",
+    "name_i18n": [
+      {
+        "language_code": 2052,
+        "text": "股票分析师"
+      }
+    ],
+    "name": "股票分析师",
+    "description_i18n": [
+      {
+        "text": "整理上市公司公开披露和财报，生成公司研究、财务解读和估值分析报告，并标明资料来源、关键假设与风险",
+        "language_code": 2052
+      }
+    ],
+    "created_at": 1786181626,
+    "content_detail": {
+      "readme": "## 核心场景\n\n- **公司公开信息研究**：核验并整理上市公司的主体、业务、行业、竞争、重大动态和风险证据，交付研究报告与来源索引。\n- **财务报表解读**：基于已核验财报统一期间、币种、单位、会计准则和合并范围，分析指标变化、口径差异与风险观察。\n- **条件估值分析**：在关键输入完整且来源可核验时，执行 DCF、相对估值或 SOTP，交付公式、参数来源、估值区间与敏感性分析。\n\n## 推荐指令\n\n- 梳理半导体行业一家代表性上市公司的公开披露，进行基本面研究，输出",
+      "skills": [
+        {
+          "name": "公司调研",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/aily-doc-company-research.png",
+          "description": "基于公开、合法可访问且可核验的资料，整理公司主体、业务、行业、竞争、重大动态、风险证据与来源索引，并按任务需要组织研究报告。"
+        },
+        {
+          "name": "公司估值",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/company-valuation.png",
+          "description": "使用已核验且带来源、日期、市场、币种和单位的输入，执行 DCF、相对估值或 SOTP 的公式、情景与条件式估值区间分析。"
+        },
+        {
+          "name": "交付质量门",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/doubao_skill_icon/icon/short-drama-quality-gates.png",
+          "description": "Defines delivery contracts and evidence-based quality gates. Invoke when producing or validating a user-facing artifact before claiming it is complete or ready to use."
+        },
+        {
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-announcement-analysis.png",
+          "description": "搜索并解读上市公司公告，覆盖 A股（沪深北）、港股（HKEX）、美股（SEC EDGAR）三大市场。支持两种模式：①单条/多条具体公告的深度解读（拆解公告要点、判断重要性、给出多视角分析）；②按公司或时间段批量监控并生成公告摘要合集（时效优先、覆盖面广）。适用于业绩报告解读、重大合同/协议公告解读、股权变动（增减持/回购）解读、股权激励（期权/限制性股票/员工持股计划）解读、监管问询函/关注函及回复公告解读、停牌复牌与退市风险公告解读，以及公司近期公告的批量跟踪。不适用于不依赖具体公告原文的行业研究、公司深度研究报告（这类任务用 doubao-company-analysis / doubao-industry-analysis）。",
+          "name": "公告解读"
+        },
+        {
+          "name": "行业分析报告",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-industry-analysis.png",
+          "description": "针对某一行业（半导体、新能源、医药、消费等）的中长期基本面与产业研究，覆盖行业定义与规模、产业链与竞争格局、政策与驱动力、景气周期、趋势研判与三情景、盈利质量与落地建议。先想清楚这篇报告要证明什么判断（判断主线），再用三级数据分级取证、按固定五大板块写透，最终交付一份可直接用于战略规划、投资决策与商业化落地的飞书深度报告。对于一句话能答的问题，不要凭训练记忆或随手搜索口头作答，一律走本 Skill 的结构化多源论证。不触发并转其他场景：问该行业今天涨跌/热度/资金流/龙头股；问某个具体公司；问宏观事件对市场影响；问行业内某公司的财报。"
+        },
+        {
+          "name": "选股工具",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/doubao-stock-screening.png",
+          "description": "用于 A 股、港股、美股及其他股票市场的股票筛选、候选股构建、指定股票比较、行业筛选、主题概念筛选、产业链环节筛选、策略风格筛选和龙头识别。适用于用户要求找股票、筛股票池、比较指定股票、识别行业或主题龙头、按市场/行业/主题/产业链/投资风格/透明指标排序候选标的等场景。强调动态检索、权威信源、业务证据验证、透明分组和可解释结论；禁止隐藏评分、不可解释排名和确定性投资建议。"
+        },
+        {
+          "description": "基于已核验披露和明确来源的预期，完成财报发布前的关键指标前瞻或发布后的业绩点评，区分事实、同比环比、管理层指引与分析判断。",
+          "name": "财报周期复盘",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/earnings-cycle-review.png"
+        },
+        {
+          "name": "股票市场策略",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/equity-market-strategy.png",
+          "description": "核验并比较中美股票与指数的历史表现、回撤、波动和估值，形成长期情景、条件式研究评级与非个性化模型组合；在用户要求市场复盘、AI 科技股研究或 5～10 年投资展望时使用。"
+        },
+        {
+          "name": "财务报表分析",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/financial-statements.png",
+          "description": "Analyze verified financial statements published by listed companies to explain period-over-period changes, accounting basis and scope, and evidence-backed risk observations. Use only when source documents and required metadata are available. Financial statement preparation, regulatory filing, bookkeeping, and creating or executing accounting entries are outside this Agent's scope."
+        },
+        {
+          "description": "将已核验的公司研究、财报与条件估值组织为研究 memo、催化剂日历、thesis 跟踪和组合风险观察，并保留历史判断和变更原因。",
+          "name": "投研闭环台账",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/investment-decision-workbench.png"
+        },
+        {
+          "name": "交付执行准则",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/report-delivery-standards.png",
+          "description": "本专家在正式交付研究/报告类产物（网页研报、飞书云文档、可视化报告、投研 memo 等）前必须加载本 Skill 作为交付执行细则。承载 app_builder 分支全部细则、arch_type 参数约束、逐项 fact_ledger 与末尾「可信度与来源说明」表格规范、飞书云文档输出格式与画板四步。只管\"最终产物以什么形态产出/交付\"，不含研究方法与质量评分（来源可信度、结论支撑度等见 research-quality-standards），也不覆盖 AGENTS.md 已固定的核心交付决策规则。"
+        },
+        {
+          "description": "本专家所有研究/报告类任务（公司研究、财报前瞻与点评、行业分析、选股、条件估值、市场策略、投研 memo、催化剂日历、thesis 跟踪、组合风险观察）在检索前与交付前均须先加载本 Skill 作为强制执行细则。承载研究设计、时效性门禁、穷尽检索协议、证据编号与可追溯、多维视角、来源五级分级与交叉验证、三情景框架、丰富度评分卡（重心已转向分析质量，<60 不交付）、预测驱动链条/差异化洞察(共识vs我方)/每图一结论/研究非摘要/时效性交付前等硬门、Skill 激活矩阵、各 Skill 分析方法与来源/估值/风险质量门清单。只管\"研究过程与质量门禁\"，不含产物形态与 app_builder/飞书文档等交付执行细节（那些见 report-delivery-standards）。",
+          "name": "研究质量准则",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/research-quality-standards.png"
+        },
+        {
+          "name": "飞书画板大师",
+          "icon": "https://lf3-static.bytednsdoc.com/obj/eden-cn/evithyeh7vibfuhpe/doubao_skill_icon_528/beautiful-feishu-whiteboard.png",
+          "description": "使用 35 种精选配色风格（从克制到大胆）生成美观、可编辑的飞书画板（Whiteboard）。输入内容包括标题、主题和风格偏好（可直接命名风格或描述氛围），即可自动生成可视化画板并写入飞书云文档。支持风格切换。触发关键词：画板、whiteboard、飞书画板、可视化图解、架构图、思维导图。"
+        }
+      ],
+      "recommended_instructions": [
+        "梳理半导体行业一家代表性上市公司的公开披露，进行基本面研究，输出业务概览、关键事件和来源清单。",
+        "解读一家消费行业上市公司的最新年度财报，输出核心指标变化、口径说明和风险观察。",
+        "选取一家公用事业上市公司，基于可核验公开数据完成条件估值，输出参数来源、估值区间和敏感性表。"
+      ],
+      "avatar": "https://lf3-static.bytednsdoc.com/obj/eden-cn/ylcylz_fsph_ryhs/ljhwZthlaukjlkulzlp/aily_doubao_avatar/%E8%82%A1%E7%A5%A8%E7%A0%94%E7%A9%B6%E4%B8%93%E5%AE%B6.png",
+      "ai_tags": ["信息梳理", "财报解读", "条件估值"]
+    },
+    "type": "agent",
+    "all_types": ["工作伙伴", "商业研究", "金融与理财"],
+    "category": "persona",
+    "source_type": "default",
+    "content_extra": "",
+    "recommendation_type": "personal_agent",
+    "id": "62a2d67f-aba0-4090-ac90-536ea8427ce5",
+    "view_count": 0,
+    "install_count": 119850,
+    "operation_status": -1
+  }
+]

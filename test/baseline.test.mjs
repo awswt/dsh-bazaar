@@ -3,6 +3,7 @@
  *
  * 1.1 记录过入仓基线（226 条用例 / 49 个实现文件 / 16,513 行）。后续每组的改动都要能
  * 对着这份数字说话：条数只增不减，文件清单变化必须是显式的新增（provider 化会加目录）。
+ * 1.2 引入豆包 provider 后条数基线升到 672（+446：五组 provider 用例 + 新增域用例）。
  *
  * 组 5 追加的一条是双向的：`.prettierignore` 既是「存量免检名单」，也是「新文件登记表」。
  * 只做单向检查（新文件在强制面内）会漏掉另一半——重写过的存量文件忘记从名单里划掉时，
@@ -48,10 +49,10 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 226 cases it arrived with', () => {
+test('the suite carries at least the 672 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
-  assert.ok(total >= 226, `expected ≥226 declared cases, got ${total}`)
+  assert.ok(total >= 672, `expected ≥672 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -138,6 +139,22 @@ const ENFORCED_BY_CONSTRUCTION = [
   'test/temp.mjs',
   'test/temp-dirs.test.mjs',
   'test/harness-guards.test.mjs',
+  // 豆包 provider（1.2.0）：五个新用例文件与它的实现目录同批入仓，必须一起落在强制面内。
+  'test/doubao-cookies.test.mjs',
+  'test/doubao-experts.test.mjs',
+  'test/doubao-skills.test.mjs',
+  'test/doubao-connectors.test.mjs',
+  'test/doubao-provider.test.mjs',
+  'lib/providers/doubao/index.js',
+  'lib/providers/doubao/hosts.js',
+  'lib/providers/doubao/paths.js',
+  'lib/providers/doubao/cookies.js',
+  'lib/providers/doubao/auth.js',
+  'lib/providers/doubao/login.js',
+  'lib/providers/doubao/http.js',
+  'lib/providers/doubao/experts.js',
+  'lib/providers/doubao/skills.js',
+  'lib/providers/doubao/connectors.js',
   'docs/e2e-baseline.md',
   'docs/connector-market.md',
 ]

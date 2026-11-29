@@ -20,7 +20,9 @@ import { fileURLToPath } from 'node:url'
 
 import { forward, tapPassCount } from './spawn-util.mjs'
 
-export const MIN_TESTS = 226
+// 1.1.0 入仓时是 226 条；1.2.0 引入豆包 provider 后升到 672。门槛只升不降：
+// 它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
+export const MIN_TESTS = 672
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')

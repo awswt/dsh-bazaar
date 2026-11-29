@@ -1,0 +1,171 @@
+[
+  {
+    "type": "内容创作",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "内容创作"
+      },
+      {
+        "text": "Content Creation",
+        "language_code": 1033
+      }
+    ]
+  },
+  {
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "办公提效"
+      },
+      {
+        "language_code": 1033,
+        "text": "Office Productivity"
+      }
+    ],
+    "type": "办公提效"
+  },
+  {
+    "type": "产品研发",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "产品研发"
+      },
+      {
+        "language_code": 1033,
+        "text": "Product & R&D"
+      }
+    ]
+  },
+  {
+    "type": "金融与理财",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "金融与理财"
+      },
+      {
+        "language_code": 1033,
+        "text": "Finance & Investment"
+      }
+    ]
+  },
+  {
+    "type": "学习教育",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "学习教育"
+      },
+      {
+        "text": "Learning & Education",
+        "language_code": 1033
+      }
+    ]
+  },
+  {
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "电商运营"
+      },
+      {
+        "text": "E-commerce Operations",
+        "language_code": 1033
+      }
+    ],
+    "type": "电商运营"
+  },
+  {
+    "type": "短剧与短视频",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "短剧与短视频"
+      },
+      {
+        "language_code": 1033,
+        "text": "Short Drama & Video"
+      }
+    ]
+  },
+  {
+    "type": "数据分析",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "数据分析"
+      },
+      {
+        "language_code": 1033,
+        "text": "Data Analysis"
+      }
+    ]
+  },
+  {
+    "type": "求职与人事",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "求职与人事"
+      },
+      {
+        "language_code": 1033,
+        "text": "Job Seeking & HR"
+      }
+    ]
+  },
+  {
+    "type": "市场营销",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "市场营销"
+      },
+      {
+        "language_code": 1033,
+        "text": "Marketing"
+      }
+    ]
+  },
+  {
+    "type": "销售与客户",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "销售与客户"
+      },
+      {
+        "language_code": 1033,
+        "text": "Sales & Customers"
+      }
+    ]
+  },
+  {
+    "type": "经营管理",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "经营管理"
+      },
+      {
+        "language_code": 1033,
+        "text": "Business Management"
+      }
+    ]
+  },
+  {
+    "type": "商业研究",
+    "name": [
+      {
+        "language_code": 2052,
+        "text": "商业研究"
+      },
+      {
+        "language_code": 1033,
+        "text": "Business Research"
+      }
+    ]
+  }
+]

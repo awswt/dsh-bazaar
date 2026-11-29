@@ -146,7 +146,11 @@ test('真实 ESLint 输出对未登记违规报 new-entry，且比对不修改�
 })
 test('the baseline test-count floor matches what the suite is held to', () => {
   // 门禁的下限与静态计数用例同源，避免"改了一处、另一处还写着旧数"。
-  assert.equal(MIN_TESTS, 226)
+  // 直接读 baseline.test.mjs 里那行断言，两处不再各自维护一个魔数。
+  const baseline = readFileSync(path.join(root, 'test', 'baseline.test.mjs'), 'utf8')
+  const declared = baseline.match(/assert\.ok\(total >= (\d+)/)
+  assert.ok(declared !== null, 'baseline.test.mjs 里找不到 total >= N 的条数断言')
+  assert.equal(MIN_TESTS, Number(declared[1]))
   assert.equal(typeof flattenViolations, 'function')
   assert.equal(process.exitCode !== 1, true, 'importing the gate must not flip the exit code')
 })

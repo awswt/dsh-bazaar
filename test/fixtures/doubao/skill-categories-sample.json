@@ -1,0 +1,319 @@
+{
+  "categories": [
+    {
+      "category": {
+        "id": "356193793026",
+        "is_featured": true,
+        "item_type": 3,
+        "name": "大家都在用",
+        "order": 1,
+        "skill_type": 5
+      },
+      "plugins": [
+        {
+          "agents": [],
+          "chat_icon_url": "",
+          "connectable": true,
+          "connectors": [
+            {
+              "auth_status": 2,
+              "auth_type": 3,
+              "connect_status": 0,
+              "connector_id": "355187717378",
+              "description": "绑定飞书企业账号，完成各类工作任务",
+              "display_description": "绑定飞书企业账号，完成各类工作任务",
+              "display_name": "飞书企业号",
+              "enabled": false,
+              "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/0867ff7ca38642979ef06f90a3fb049e~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=2026081122130943490E3EF0B21735F892&rrcfp=6c2b4586&x-expires=2101817590&x-signature=nuH4oXeDcEAQI6ZiCLffhxVX3m0%3D",
+              "install_status": 0,
+              "mcp_config": {
+                "endpoint": "https://example.com/mcp",
+                "headers": {
+                  "disable_server_check": "true",
+                  "server_name": "lark_mcp_server"
+                },
+                "transport_type": 1
+              },
+              "name": "飞书企业号",
+              "permission_description": "",
+              "privacy_policy": "",
+              "runtime_types": [1],
+              "skill_type": 5,
+              "sub_type": 0,
+              "type": 1,
+              "vendor": 2
+            }
+          ],
+          "description": "绑定后即可完成飞书工作任务",
+          "display_name": "飞书企业号",
+          "distribution_mode": 1,
+          "icon": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/d890f2f87cd74f68b48299e8b0ebd8c9~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=20260814224727D8F187EA6E4793E83354&rrcfp=6c2b4586&x-expires=2102078848&x-signature=Od09Oh%2BCq4L2XvyAFKYJ2hX%2F9WM%3D",
+          "image_list": [
+            "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/skills_management/mobile/lark-enterprise/chat.png",
+            "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/skills_management/mobile/lark-enterprise/calendar.png",
+            "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/skills_management/mobile/lark-enterprise/document.png",
+            "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/skills_management/mobile/lark-enterprise/search.png",
+            "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/skills_management/mobile/lark-enterprise/event.png"
+          ],
+          "install_count": 187271,
+          "install_status": 0,
+          "name": "飞书企业号",
+          "plugin_connect_status": 0,
+          "plugin_id": "355301376770",
+          "plugin_type": 5,
+          "privacy_policy": "",
+          "proactive_push_enabled": true,
+          "show_install_count": true,
+          "show_usage_count": true,
+          "suggested_prompts": [
+            "帮我在公司的飞书知识库中找最新的员工报销制度，总结报销标准和审批流程。",
+            "汇总最近一周公司飞书中关于新产品上线的讨论，告诉我当前进展、卡点及下一步计划。",
+            "找出过去三天飞书里同事交给我的待办事项，输出任务清单并标出截止日期。"
+          ],
+          "supports_proactive_push": true,
+          "uninstallable": true,
+          "usage_count": 2117695,
+          "version": "1.0.28"
+        },
+        {
+          "agents": [],
+          "chat_icon_url": "",
+          "connectable": true,
+          "connectors": [
+            {
+              "auth_status": 2,
+              "auth_type": 2,
+              "connect_status": 0,
+              "connector_id": "354809861378",
+              "description": "企业微信 CLI 多平台包下载连接器",
+              "display_description": "通过企业微信 CLI 使用企业微信相关能力 。",
+              "display_name": "企业微信",
+              "enabled": false,
+              "icon": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/f28ab9e9054942d287b5810f74616ca4~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=2026080717174980068A5CFC6EF4AF7CD8&rrcfp=6c2b4586&x-expires=2101454269&x-signature=Zw20dMSvprCazbceZDoY2AiSypc%3D",
+              "install_status": 0,
+              "name": "wecom-cli",
+              "permission_description": "",
+              "privacy_policy": "",
+              "runtime_types": [2, 1],
+              "skill_type": 5,
+              "sub_type": 0,
+              "type": 2,
+              "vendor": 1
+            }
+          ],
+          "description": "通过企业微信 CLI 使用企业微信相关能力",
+          "distribution_mode": 1,
+          "icon": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/f28ab9e9054942d287b5810f74616ca4~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=2026080717174980068A5CFC6EF4AF7CD8&rrcfp=6c2b4586&x-expires=2101454269&x-signature=Zw20dMSvprCazbceZDoY2AiSypc%3D",
+          "install_count": 801876,
+          "install_status": 0,
+          "name": "企业微信",
+          "plugin_connect_status": 0,
+          "plugin_id": "355026433282",
+          "plugin_type": 5,
+          "privacy_policy": "",
+          "show_install_count": true,
+          "show_usage_count": true,
+          "skills": [
+            {
+              "audit_status": 2,
+              "cloud_enabled": true,
+              "description": "企业微信 CLI（wecom-cli / @wecom/cli）操作套件。用于安装或升级 CLI、初始化环境、登录和身份认证、扫码授权，以及通过命令行操作企业微信文档、智能表格等 CLI 已支持的功能。当用户直接在技能栏引用/wecom-operations，提到 wecom-cli、@wecom/cli 或“企业微信 CLI”，或明确要求通过命令行完成企业微信的登录、授权、初始化及相关操作时使用。",
+              "display_description": "通过企业微信机器人发送消息、图片和文件。",
+              "display_name": "企业微信",
+              "editable": false,
+              "enabled": false,
+              "install_count": 733550,
+              "install_status": 0,
+              "name": "wecom-operations",
+              "show_install_count": true,
+              "show_usage_count": true,
+              "skill_id": "355295234818",
+              "skill_type": 5,
+              "switchable": true,
+              "uninstallable": true,
+              "usage_count": 1245972,
+              "version": "1.0.7"
+            }
+          ],
+          "suggested_prompts": [
+            "给“华东客户群”发送续费提醒",
+            "创建明天 10 点的客户回访日程",
+            "汇总本周客户群里提到“续费”的消息"
+          ],
+          "supports_proactive_push": false,
+          "uninstallable": true,
+          "usage_count": 9987083,
+          "version": "1.0.15"
+        }
+      ],
+      "skill_packages": [],
+      "skills": []
+    }
+  ],
+  "featured_banners": [
+    {
+      "badge": "创作专题",
+      "banner_id": "419490941698",
+      "description": "【首次安装并授权，免费获赠 Seedream 5.5 生图 2 次、Seedance 2.0 mini 视频生成 10 秒】\n和豆包聊聊想法，就能开启专业创作。即梦插件与即梦短剧插件，为豆包带来丰富的图像与视频创作能力，覆盖影视、短剧、营销视频、商品海报等场景，让新手轻松上手，让专业创作者高效批量创作。",
+      "order": 2,
+      "resources": [
+        {
+          "item_type": "plugin",
+          "order": 1,
+          "plugin": {
+            "agents": [],
+            "chat_icon_url": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/caea88d1c4664cafb117ce1a26b377d0~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202609151439478156532BB0EEBFF7A8D5&rrcfp=6c2b4586&x-expires=2104814387&x-signature=KJZP8RMdVOgZ7l9rKGwpebXN%2BkA%3D",
+            "connectable": true,
+            "connectors": [
+              {
+                "auth_status": 1,
+                "auth_type": 3,
+                "connect_status": 0,
+                "connector_id": "365988864514",
+                "description": "即梦官方一站式 AI 创作插件，支持图片、视频与音频生成。可使用 Seedream 5.0 Pro、Seedance 2.5 等旗舰模型，完成文生图、图生图、文生视频、图生视频、多模态参考视频、首尾帧视频、智能配音与音乐生成，覆盖影视创作、短视频、TVC、宣传片、商品广告与 MV 等场景。",
+                "display_description": "即梦官方一站式 AI 创作插件，支持图片、视频与音频生成。可使用 Seedream 5.0 Pro、Seedance 2.5 等旗舰模型，完成文生图、图生图、文生视频、图生视频、多模态参考视频、首尾帧视频、智能配音与音乐生成，覆盖影视创作、短视频、TVC、宣传片、商品广告与 MV 等场景。",
+                "display_name": "即梦",
+                "enabled": false,
+                "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/bccf9c0fc3e24df2bee2fff03aadf429~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=20260915141730A7BDEC2F989FA1069213&rrcfp=6c2b4586&x-expires=2104813051&x-signature=xziIdV0%2FypCKph9Sks%2BBnKLxa60%3D",
+                "install_status": 0,
+                "name": "dreamina-canvas",
+                "permission_description": "",
+                "privacy_policy": "",
+                "runtime_types": [2, 1],
+                "skill_type": 5,
+                "sub_type": 0,
+                "type": 2,
+                "vendor": 1
+              }
+            ],
+            "description": "【首次安装并授权，免费获赠 Seedream 5.5 生图 2 次、Seedance 2.0 mini 视频生成 10 秒】\n即梦官方一站式 AI 创作插件，支持图片、视频与音频生成，覆盖影视创作、短视频、TVC、宣传片、商品广告与 MV 等场景。提供 Seedream、Seedance 等旗舰生成模型、海量专业创作能力（超清、补帧、动作捕捉等等）。",
+            "display_name": "即梦",
+            "distribution_mode": 1,
+            "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/2be7701ce8854650afd59435bdd82dfd~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202609151439448156532BB0EEBFF7A7CB&rrcfp=6c2b4586&x-expires=2104814384&x-signature=UP4SpJXojnF7ymkMXFStNuNP4Pk%3D",
+            "install_count": 351666,
+            "install_status": 0,
+            "name": "dreamina-canvas",
+            "plugin_connect_status": 0,
+            "plugin_id": "366271488770",
+            "plugin_type": 5,
+            "privacy_policy": "",
+            "show_install_count": true,
+            "show_usage_count": true,
+            "skills": [
+              {
+                "audit_status": 2,
+                "cloud_enabled": true,
+                "description": "通过即梦（dreamina-canvas）完成图片、视频与音频创作及即梦画布管理，涵盖授权、生成、编辑与结果交付，支持文生图、图生图、文生视频、多模态参考视频、首尾帧视频、智能配音与音乐生成。用户提出图片、视频、音频、影视或短剧等创作需求，或明确提到即梦、Dreamina、上传参考素材或查看生成进度时，先阅读此 Skill。",
+                "display_description": "即梦官方一站式 AI 创作插件，支持图片、视频与音频生成。可使用 Seedream 5.0 Pro、Seedance 2.5 等旗舰模型，完成文生图、图生图、文生视频、图生视频、多模态参考视频、首尾帧视频、智能配音与音乐生成，覆盖影视创作、短视频、TVC、宣传片、商品广告与 MV 等场景。",
+                "display_name": "即梦",
+                "editable": false,
+                "enabled": false,
+                "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/140ac270a06f45adaa9fcff3a2387aa2~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202611131748396AF72077DBDE2D53306A&rrcfp=6c2b4586&x-expires=2109923319&x-signature=QDSffrR7T9IvQJUdeOx3cdpy%2FuQ%3D",
+                "install_count": 351682,
+                "install_status": 0,
+                "name": "dreamina-canvas-cli",
+                "show_install_count": true,
+                "show_usage_count": true,
+                "skill_id": "366271489026",
+                "skill_type": 5,
+                "switchable": true,
+                "uninstallable": true,
+                "usage_count": 990099,
+                "version": "1.0.11"
+              }
+            ],
+            "suggested_prompts": [
+              "用「电影级长镜头」skill，生成一段一镜到底的电影镜头。",
+              "用「短视频爆款带货」skill，生成一条商品种草视频。",
+              "用「高能未来电子产品广告视频」skill，生成一条科技感产品广告。"
+            ],
+            "supports_proactive_push": false,
+            "uninstallable": true,
+            "usage_count": 2995004,
+            "version": "1.0.22"
+          }
+        },
+        {
+          "item_type": "plugin",
+          "order": 2,
+          "plugin": {
+            "agents": [],
+            "chat_icon_url": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/2746d0e37db54db187a8d6fdbdd82706~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202611171440195F5B4A83162996945FDE&rrcfp=6c2b4586&x-expires=2110257620&x-signature=K1OaxTKlnaE6FB%2Fgc11hCAw3wt8%3D",
+            "connectable": true,
+            "connectors": [
+              {
+                "auth_status": 1,
+                "auth_type": 3,
+                "connect_status": 0,
+                "connector_id": "409850886914",
+                "description": "你的Agent工作流里，内置了专业的短剧剧组，一句话即可开拍：Agent自动拆解剧本、角色、场景与分镜，批量推进多集生产，让规模化创作依然专业、可控、可返修。",
+                "display_description": "你的Agent工作流里，内置了专业的短剧剧组，一句话即可开拍：Agent自动拆解剧本、角色、场景与分镜，批量推进多集生产，让规模化创作依然专业、可控、可返修。",
+                "display_name": "即梦短剧创作",
+                "enabled": false,
+                "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/d2e01f9194c94dc39189434e195ce22a~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202611171439175F5B4A8316299694503C&rrcfp=6c2b4586&x-expires=2110257557&x-signature=%2F1ktwRg5LZq1KBwDdkMs2PwBtts%3D",
+                "install_status": 0,
+                "name": "jimeng-novel",
+                "permission_description": "",
+                "privacy_policy": "",
+                "runtime_types": [2, 1],
+                "skill_type": 5,
+                "sub_type": 0,
+                "type": 2,
+                "vendor": 1
+              }
+            ],
+            "description": "【首次安装并授权，免费获赠 Seedream 5.5 生图 2 次、Seedance 2.0 mini 视频生成 10 秒】你的Agent工作流里，内置了专业的短剧剧组，一句话即可开拍：Agent自动拆解剧本、角色、场景与分镜，批量推进多集生产，让规模化创作依然专业、可控、可返修。",
+            "display_name": "即梦短剧创作",
+            "distribution_mode": 1,
+            "icon": "https://p11-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/ee851836803e48ba9b06561af8665ece~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202611171440185F5B4A83162996945F7F&rrcfp=6c2b4586&x-expires=2110257619&x-signature=wAQI7YnmWoQvBDU%2Fpj3R6amvL%2BI%3D",
+            "install_count": 99324,
+            "install_status": 0,
+            "name": "jimeng-drama-creation",
+            "plugin_connect_status": 0,
+            "plugin_id": "409916929282",
+            "plugin_type": 5,
+            "privacy_policy": "",
+            "show_install_count": true,
+            "show_usage_count": true,
+            "skills": [
+              {
+                "audit_status": 2,
+                "cloud_enabled": true,
+                "description": "商品剧情带货、品牌植入和商品拟人短剧使用电商流程。创作短剧、漫剧或有角色和台词的剧情视频时，从剧本写作、角色与场景设计、分镜预演到视频生成和成片后期，各环节都优先使用本技能，也可单独完成其中一项。可从创意、已有剧本或小说起步，批量选题、按不同方向分别写剧本、写分集大纲、修改单集或做剧本医生诊断，支持纯文本交付。可生成角色三视图、场景图、道具图和分镜图，拆镜头、写视频提示词、做白模预演，也可按已有分镜试拍、审片、局部重拍、加字幕并合成整集。支持竖屏多集的真人或动漫作品，可在即梦画布（jimeng-novel CLI）上管理分集节点、素材引用和生成任务。",
+                "display_description": "你的Agent工作流里，内置了专业的短剧剧组，一句话即可开拍：Agent自动拆解剧本、角色、场景与分镜，批量推进多集生产，让规模化创作依然专业、可控、可返修。",
+                "display_name": "即梦短剧创作",
+                "editable": false,
+                "enabled": false,
+                "icon": "https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc/actionhub/78f02b2604174b36962d85c766a12f3e~tplv-a9rns2rl98-image.image?lk3s=8e244e95&rcl=202611171439395F5B4A83162996945575&rrcfp=6c2b4586&x-expires=2110257580&x-signature=KcHGnrUW3MbN48DdtMnIhTj2eWw%3D",
+                "install_count": 99328,
+                "install_status": 0,
+                "name": "jimeng-drama",
+                "show_install_count": true,
+                "show_usage_count": true,
+                "skill_id": "409916929538",
+                "skill_type": 5,
+                "switchable": true,
+                "uninstallable": true,
+                "usage_count": 619981,
+                "version": "1.0.10"
+              }
+            ],
+            "suggested_prompts": [
+              "把我上传的小说改编成短剧，帮我批量完成故事设定、分集大纲和20集剧本。",
+              "我已经有剧本了，帮我一次生成前5集的角色、场景、分镜和视频，并放到画布里方便我继续修改。",
+              "读取这次对话的上下文和本地素材，直接用已有剧本、人物和场景开始创作。"
+            ],
+            "supports_proactive_push": false,
+            "uninstallable": true,
+            "usage_count": 1547435,
+            "version": "1.0.13"
+          }
+        }
+      ],
+      "start_time": 1794585600,
+      "subtitle": "轻松完成影视、短剧、商品图等各类专业创作。",
+      "target_type": "resource_topic",
+      "title": "让豆包化身创作大师"
+    }
+  ]
+}
