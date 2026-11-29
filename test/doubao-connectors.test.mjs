@@ -53,12 +53,19 @@ const WECOM = '354809861378'
  * `failWith` 让所有路由统一失败，用来驱动「上游挂了但有旧缓存 → stale」。
  * 翻页游标用的是上游真实的 `next_page_token` —— 这里刻意不放 `page_token`，
  * 谁把游标字段写回 `page_token`，分页用例就会只拿到第一页而失败。
+ *
+ * 授权三态：`authUrl` 给普通 OAuth 的链接；`authAttempt` 给扫码型的轮询会话；
+ * `authFailure`/`authPending` 分别驱动 `oauth/status` 的失败与未完成。
  */
 function fakeHttp(options = {}) {
   const calls = []
   const installed = options.installed ?? []
   const failWith = options.failWith
   const detail = options.detail ?? { auth_type: 2, auth_fields: [] }
+  const authUrl = options.authUrl ?? ''
+  const authAttempt = options.authAttempt ?? {}
+  const authFailure = options.authFailure ?? ''
+  const authPending = options.authPending === true
   const pages = options.pages ?? [
     [{ plugin_id: 'p1', display_name: '办公', vendor_name: 'doubao', connectors: CONNECTORS }],
   ]
@@ -67,6 +74,26 @@ function fakeHttp(options = {}) {
     async post(route, body) {
       calls.push({ route, body })
       if (failWith !== undefined) return failWith
+      if (route.endsWith('/connector/oauth/authorize_url')) {
+        return {
+          ok: true,
+          data: {
+            data: {
+              authorize_url: authUrl,
+              auth_check_poll_config: authAttempt,
+            },
+          },
+        }
+      }
+      if (route.endsWith('/connector/oauth/status')) {
+        if (authFailure !== '') {
+          return { ok: true, data: { data: { failure_message: authFailure } } }
+        }
+        return {
+          ok: true,
+          data: { data: authPending === true ? { status: 2 } : { attempt_status: 3 } },
+        }
+      }
       if (route.endsWith('/store/list_plugin')) {
         const index = Number(body?.page_token ?? '') || 0
         const rows = pages[index] ?? []
@@ -293,24 +320,85 @@ test('connectorAction 空 action 报 PARAM_INVALID，并列出全部可接受动
   }
 })
 
-test('8 个会改宿主状态的动作一律报 CONNECTOR_ACTION_UNSUPPORTED，不假装连上', async () => {
+test('5 个会改宿主状态的动作一律报 CONNECTOR_ACTION_UNSUPPORTED，不假装连上', async () => {
   const domain = domainOf()
-  for (const action of [
-    'authorize',
-    'poll',
-    'cancel',
-    'remove',
-    'connect',
-    'disconnect',
-    'enable',
-    'disable',
-  ]) {
+  for (const action of ['remove', 'connect', 'disconnect', 'enable', 'disable']) {
     const outcome = await domain.connectorAction({ action, connectorId: NOTION })
     assert.equal(outcome.ok, false, action + ' 不该成功')
     assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED', action + ' 的码不对')
     // 提示必须把出路说清楚，否则用户只知道「不行」不知道「怎么办」。
+    assert.match(outcome.message, /authorize/)
     assert.match(outcome.message, /copy-config/)
   }
+})
+
+test('action=authorize 把上游链接交出去，并如实标成「豆包侧可用」而不是「已连接」', async () => {
+  const domain = domainOf({ authUrl: 'https://open.example/oauth?state=1' })
+  const outcome = await domain.connectorAction({ action: 'authorize', connectorId: NOTION })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.mode, 'manual')
+  assert.equal(outcome.authorizeUrl, 'https://open.example/oauth?state=1')
+  assert.equal(outcome.applied, false)
+  assert.equal(outcome.providerSide, true)
+})
+
+test('action=authorize 遇到扫码型（无链接但有 attempt_id）交出会话，交给前端轮询', async () => {
+  const domain = domainOf({ authAttempt: { attempt_id: 'att-1', poll_interval_ms: 5000 } })
+  const outcome = await domain.connectorAction({ action: 'authorize', connectorId: NOTION })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.mode, 'oauth')
+  assert.equal(outcome.authorizeUrl, '')
+  assert.equal(outcome.sessionId, 'att-1')
+  assert.equal(outcome.interval, 5)
+  assert.equal(outcome.applied, false)
+})
+
+test('action=authorize 对没有 mcp_config 也没有链接的连接器直接报不支持', async () => {
+  const domain = domainOf()
+  const outcome = await domain.connectorAction({ action: 'authorize', connectorId: WECOM })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
+  assert.equal(outcome.state, 'needs-config')
+})
+
+test('action=poll 在空会话时按「用户确认」记为完成，不假装本机挂上了 MCP server', async () => {
+  const domain = domainOf()
+  const outcome = await domain.connectorAction({ action: 'poll', connectorId: NOTION })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.done, true)
+  assert.equal(outcome.success, true)
+  assert.equal(outcome.applied, false)
+})
+
+test('action=poll 有失败原因时如实报失败，不把「还不知道」说成「成功」', async () => {
+  const domain = domainOf({ authFailure: '授权配置不可用，请联系管理员' })
+  const outcome = await domain.connectorAction({
+    action: 'poll',
+    connectorId: NOTION,
+    authorizeSessionId: 'att-1',
+  })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.done, true)
+  assert.equal(outcome.success, false)
+  assert.equal(outcome.message, '授权配置不可用，请联系管理员')
+})
+
+test('action=poll 还没结果时只回 done:false，不提前报成功', async () => {
+  const domain = domainOf({ authPending: true })
+  const outcome = await domain.connectorAction({
+    action: 'poll',
+    connectorId: NOTION,
+    authorizeSessionId: 'att-1',
+  })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.done, false)
+})
+
+test('action=cancel 只停本机轮询，不编造一个不存在的上游取消调用', async () => {
+  const domain = domainOf()
+  const outcome = await domain.connectorAction({ action: 'cancel', connectorId: NOTION })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.cancelled, true)
 })
 
 test('action=state 只回状态，不返回整条连接器', async () => {

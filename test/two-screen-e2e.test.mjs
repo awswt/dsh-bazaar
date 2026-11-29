@@ -1242,11 +1242,22 @@ test('屏 B：当前使用 / 已选 / 未启用来源三种态互相可区分，
     await ui.settle()
     assert.equal(requestsTo(service, '/select').length, selectRequests + 1)
     assert.equal(ui.texts().includes('当前使用'), true, '选中后要标「当前使用」')
-    const chosen = ui.tree.findAll(
-      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '已选',
+    // 「已选/未选」这类字眼已从条目行移除：选中态靠「当前使用」标签 + 「退出」按钮表达，
+    // 再叠一句「已选」等于同一件事说两遍。这里钉住「条目行不再出现独立的『已选』标记」。
+    // （提示条里的「已选择 X」是动作回执，不是行内状态标记，不算。）
+    const staleMarks = ui.tree.findAll(
+      (node) => node.text.trim() === '已选' || node.text.trim() === '未选',
     )
-    assert.ok(chosen.length >= 1, '当前专家要显示为「已选」且禁用')
-    assert.equal(chosen[0].props.disabled, true)
+    assert.deepEqual(
+      staleMarks.map((node) => node.text.trim()),
+      [],
+      '选中态不该再出现「已选/未选」字样',
+    )
+    const chosen = ui.tree.findAll(
+      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '退出',
+    )
+    assert.ok(chosen.length >= 1, '当前专家要给「退出」按钮，而不是只留一个禁用标记')
+    assert.equal(chosen[0].props.disabled, false, '「退出」在非 busy 时可点')
 
     // providerId 以只读徽标出现（不是可编辑输入）
     const ids = ui.tree.findAll(
