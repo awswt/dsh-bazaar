@@ -18,6 +18,10 @@ export default [
       'dist/**',
       'release/**',
       'coverage/**',
+      // 分片源单独 lint 没有意义：`lib/client/` 是同一个 factory 体按顶层声明切开的
+      // 长文本，首片以 `window.__ModuleLoader__.load({` 开头、末片含 `return module.exports`，
+      // 任何一片都不是可独立解析的脚本；真正被 lint 的是合成后的 lib/client.js。
+      'lib/client/**',
       'eslint.config.js',
     ],
   },

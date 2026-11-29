@@ -35,6 +35,12 @@ eslint-suppressions.json
 /lib/wb-vault.js
 /lib/webui.js
 
+# --- 分片源：lib/client/ 是同一个 factory 体按顶层声明切开的连续字节 ---
+# 首片以 `window.__ModuleLoader__.load({` 开头、末片含 `return module.exports`，任何一片
+# 都不是可独立格式化的脚本——单独交给 prettier 只会把半截作用域改坏。真正被守的是合成后的
+# /lib/client.js（仍在强制面内），拼接与产物逐字节一致由 test/client-build.test.mjs 双向断言。
+/lib/client/
+
 # --- 存量：test/ 中未在本仓重写的用例文件与 e2e 辅助模块 ---
 /test/connector-controller.test.mjs
 /test/connector-flow.test.mjs

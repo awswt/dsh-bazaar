@@ -38,7 +38,11 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
         │        wb-login.js(505) wb-vault.js(416) wb-accounts.js(144)
         │        http.js(116)                     两条路由树共用的 HTTP 管道：send / readBody / sameOrigin / sessionIdOf
         │        actions.js(418)                   bazaar_helper 的动作层：一次调用 = 一个 action，依赖显式注入
-        │        webui.js(1300)  client.js(7902，单文件 factory)
+        │        webui.js(1300)
+        │        client.js(7908，生成物：由 lib/client/ 十片按文件名拼接，勿手改)
+        │        client/00…90-*.js              前端两屏的源码分片（header/styles/utils/primitives/
+        │                                       provider-blocks/settings/market-data/
+        │                                       session-panel/picker-and-composer/exports）
         │
         └── providers/<id>/           provider 实现（当前 workbuddy / doubao 两家）
                  ├── index.js (708L)               实现五域契约
@@ -67,6 +71,18 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
   `tools` 服务失去提供者，整个宿主 fatal。**全仓对 `@deepseek-ai/*` 的运行期 import 数为零**，
   由 `test/tool-def.test.mjs` 双向守着（`.js` 扫描 + `package.json` 依赖表，均带反向控制）。
 - 新增一家 provider = 实现五域契约 + `bazaar.providers.register()`，不改入口。
+- **前端产物是生成的**：宿主只为每个包加载一个 client bundle（`exports["./client"]`，
+  `lib/client.js`），源码分片在 `lib/client/`。改前端改分片，跑 `npm run build:client`
+  重新生成，`node scripts/build-client.mjs --check` 或质量门核对产物是否落后。
+  产物字节由 `test/client-build.test.mjs` 逐字节对账（含「对调两片必须不相等」的反向控制）。
+  分片不参与单文件检查（半截作用域无法独立解析），三处登记由同一条用例守着：
+  `.prettierignore` 的 `/lib/client/`、`eslint.config.js` 的 `lib/client/**`、
+  `scripts/check-syntax.mjs` 的 `CLIENT_FRAGMENT_DIR`。
+- **依赖方向是可执行基线**：`test/layering.test.mjs` 把本文的两条规矩变成用例——
+  注册层（`lib/provider/*`）不得 import 任何 `providers/` 上游；provider 实现不得 import
+  装配层的 `index.js` / `webui.js` / `client.js` / `session.js`。外加一条**只减不增**的计数基线：
+  `lib/webui.js` 对 builtin 私有服务的 `deps.<name>` 引用数（portal 3 / market 2 / bundles 1 /
+  accounts 11），收口一条就同批下调基线里的数字，清零的条目必须删掉（否则"清零后又加回来"永不报错）。
 
 ## 2. 四处全局挂载点
 

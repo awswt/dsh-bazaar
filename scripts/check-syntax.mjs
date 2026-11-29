@@ -21,6 +21,15 @@ const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const dirs = ['lib', 'scripts', 'test', 'examples']
 
 /**
+ * 分片源不参与单文件语法检查：`lib/client/` 是同一个 factory 体按顶层声明切开的片段，
+ * 首片以 `window.__ModuleLoader__.load({` 开头、末片含 `return module.exports`，任何
+ * 一片单独 `node --check` 都必然语法错误。真正被检查的是合成后的 `lib/client.js`
+ * （仍逐字节检查）；拼接与产物一致由 `test/client-build.test.mjs` 守。
+ * 只跳过这个目录，`lib/client.js` 这个产物不在此列。
+ */
+const CLIENT_FRAGMENT_DIR = 'lib/client'
+
+/**
  * 递归收集可检查文件，返回相对仓库根的 POSIX 路径（报错时能直接拿去定位）。
  * 子目录里的用例夹具若含故意写坏的语法，文件名以 .fixture 结尾即可避开——比在
  * 收集逻辑里硬编码例外清单更难被后人无意破坏。
@@ -31,6 +40,7 @@ function collect(dir) {
     a.name.localeCompare(b.name),
   )) {
     const relative = dir + '/' + entry.name
+    if (relative === CLIENT_FRAGMENT_DIR) continue
     if (entry.isDirectory()) {
       out.push(...collect(relative))
       continue
