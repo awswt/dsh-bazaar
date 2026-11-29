@@ -65,6 +65,7 @@ async function build(options = {}) {
     probeTimeoutMs: 20,
     probeIntervalMs: 5,
     ...(options.providerGate !== undefined ? { providerGate: options.providerGate } : {}),
+    ...(options.sessionStore !== undefined ? { sessionStore: options.sessionStore } : {}),
   })
   controller.init()
   const agent = { id: 'sess-gate', ctx: { get: name => (name === 'tools' ? agentTools : undefined) } }
@@ -156,5 +157,104 @@ test('the pre-step hook still calls next() when the gate throws', async () => {
     called = true
   })
   assert.equal(called, true, 'a broken agent scope must not stall the step')
+  controller.dispose()
+})
+
+// ---------------------------------------------------------------- 停用表落盘
+//
+// 内存表 `disabled` 是缓存，磁盘才是真相。这组用例守两件事：
+// ① 面板关掉之后写盘（否则重启就忘）；② 重启后第一次门控能读回来
+// （否则「显示已停用、实际还能调」——本插件最不该出现的一类错）。
+
+/** 极小的落盘后端：一个对象就是一块盘。 */
+function makeSessionStore(initial = {}) {
+  const disk = { ...initial }
+  const writes = []
+  return {
+    disk,
+    writes,
+    read: async sessionId => disk[sessionId] ?? [],
+    write: async (sessionId, ids) => {
+      writes.push([sessionId, [...ids]])
+      if (ids.length === 0) delete disk[sessionId]
+      else disk[sessionId] = [...ids]
+      return { ok: true }
+    },
+  }
+}
+
+test('session gate: setSession writes through to the persistent store', async () => {
+  const store = makeSessionStore()
+  const { controller, agent, preStep } = await build({ sessionStore: store })
+  const step = async () => preStep[0]({ agent, messages: [] }, () => {})
+
+  controller.setSession(agent.id, ['amap'])
+  await step()
+  // 写盘是副作用，不阻塞门控——所以这里等一轮微任务再断言，而不是同步断言。
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(store.writes, [[agent.id, ['amap']]])
+  assert.deepEqual(store.disk[agent.id], ['amap'])
+  controller.dispose()
+})
+
+test('session gate: a fresh controller rehydrates the disabled set from disk', async () => {
+  const store = makeSessionStore({ 'sess-gate': ['amap'] })
+  const { controller, agent, preStep, agentRestrict } = await build({ sessionStore: store })
+  const step = async () => preStep[0]({ agent, messages: [] }, () => {})
+
+  // 门控必须等回灌完成再算，否则重启后头一轮会把已停用的工具放行。
+  await step()
+  assert.equal(agentRestrict.length, 1, 'persisted disabled connector must be denied after restart')
+  assert.deepEqual(agentRestrict[0].sort(), ['mcp__amap__maps_geo', 'mcp__amap__maps_weather'])
+  controller.dispose()
+})
+
+test('session gate: an unreadable store degrades to "nothing disabled", never to "deny everything"', async () => {
+  const store = {
+    read: async () => {
+      throw new Error('disk on fire')
+    },
+    write: async () => ({ ok: true }),
+  }
+  const { controller, agent, preStep, agentRestrict } = await build({ sessionStore: store })
+  const step = async () => preStep[0]({ agent, messages: [] }, () => {})
+
+  await step()
+  // 读失败的方向必须是「放行」：反过来会让一次 IO 抖动变成「工具全消失」。
+  assert.deepEqual(agentRestrict, [], 'a broken store must not hide every tool')
+  controller.dispose()
+})
+
+test('session gate: an empty persisted set is remembered, not re-read on every step', async () => {
+  let reads = 0
+  const store = {
+    read: async () => {
+      reads += 1
+      return []
+    },
+    write: async () => ({ ok: true }),
+  }
+  const { controller, agent, preStep } = await build({ sessionStore: store })
+  const step = async () => preStep[0]({ agent, messages: [] }, () => {})
+
+  await step()
+  await step()
+  await step()
+  assert.equal(reads, 1, 'an empty result is still a result: 3 steps must not mean 3 disk reads')
+  controller.dispose()
+})
+
+test('session gate: the panel can read the rehydrated set without knowing about hydration', async () => {
+  // 面板路由用的是同步的 disabledOf()，而回灌是异步的。如果中间没人 await，
+  // 重启之后面板会显示「都已启用」，但门控实际按磁盘内容在禁用——两边看到的
+  // 不是同一份集合。disabledOfPersisted() 就是那个「同一处」。
+  const store = makeSessionStore({ 'sess-gate': ['amap'] })
+  const { controller } = await build({ sessionStore: store })
+
+  // 反向控制：不 await 回灌的裸读此刻还是空的，说明这条用例真的在测回灌。
+  assert.deepEqual([...controller.disabledOf('sess-gate')], [])
+  assert.deepEqual(await controller.disabledOfPersisted('sess-gate'), ['amap'])
+  // 回灌之后裸读也是对的：两条路最终指向同一份内存集合。
+  assert.deepEqual([...controller.disabledOf('sess-gate')], ['amap'])
   controller.dispose()
 })

@@ -85,10 +85,5 @@
     "no-regex-spaces": {
       "count": 1
     }
-  },
-  "test/portal-market.test.mjs": {
-    "no-unused-vars": {
-      "count": 3
-    }
   }
 }

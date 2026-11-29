@@ -22,6 +22,7 @@ import { CODES } from '../lib/provider/errors.js'
 import { PROVIDER_PREFIX, PROVIDER_ROUTES } from '../lib/provider/routes.js'
 import { REQUIRED_METHODS } from '../lib/provider/contract.js'
 import { PROVIDER_ID as BUILTIN_PROVIDER_ID } from '../lib/providers/workbuddy/index.js'
+import { sealJson } from '../lib/secret-seal.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOST = '127.0.0.1:3080'
@@ -394,4 +395,72 @@ test('三条入口共用同一实例：路由写入、工具读取、命令走�
     viaTool.items.map((p) => p.id),
     listed.map((p) => p.id),
   )
+})
+
+test('安全隔离：bazaar_helper 工具与 WebUI 账号/连接器路由严禁暴露用户 PII、明文凭据或账密路径', async () => {
+  const setup = await harness()
+  const vaultRoot = path.join(setup.dataDir, 'providers', 'workbuddy', 'accounts')
+  const cnDir = path.join(vaultRoot, 'cn')
+  await fs.mkdir(cnDir, { recursive: true })
+  const sealed = await sealJson(
+    {
+      account: {
+        uid: 'uid-pii-secret-999',
+        uin: '888777666',
+        nickname: '绝不外泄昵称',
+        avatarUrl: 'https://cdn.example/private-avatar.png',
+      },
+      auth: {
+        accessToken: 'wb_tok_plaintext_forbidden',
+        refreshToken: 'wb_ref_plaintext_forbidden',
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        domain: 'www.codebuddy.cn',
+      },
+    },
+    { keyDir: path.join(setup.dataDir, 'providers', 'workbuddy', 'vault') },
+  )
+  await fs.writeFile(
+    path.join(cnDir, 'deadbeef01.json'),
+    JSON.stringify({
+      version: 2,
+      accountId: 'deadbeef01',
+      region: 'cn',
+      refreshedAtMs: Date.now(),
+      sealed,
+    }),
+    'utf8',
+  )
+
+  const checkNoLeak = (label, payload) => {
+    const serialized = JSON.stringify(payload)
+    for (const forbidden of [
+      'uid-pii-secret-999',
+      '888777666',
+      '绝不外泄昵称',
+      'private-avatar.png',
+      'wb_tok_plaintext_forbidden',
+      'wb_ref_plaintext_forbidden',
+      'deadbeef01.json',
+      vaultRoot,
+    ]) {
+      assert.equal(serialized.includes(forbidden), false, `${label} 不得泄露 ${forbidden}`)
+    }
+  }
+
+  checkNoLeak('bazaar_helper(status)', await setup.call({ action: 'status' }))
+  checkNoLeak(
+    'bazaar_helper(account list)',
+    await setup.call({ action: 'account', accountAction: 'list' }),
+  )
+  checkNoLeak(
+    'bazaar_helper(connector status)',
+    await setup.call({ action: 'connector', connectorAction: 'status' }),
+  )
+
+  const accountsRes = await setup.reply(
+    'exact /dsh-bazaar/accounts',
+    setup.getRequest('/dsh-bazaar/accounts'),
+  )
+  assert.equal(accountsRes.status, 200)
+  checkNoLeak('GET /dsh-bazaar/accounts', accountsRes.json())
 })

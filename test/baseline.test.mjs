@@ -139,6 +139,7 @@ const ENFORCED_BY_CONSTRUCTION = [
   'test/temp-dirs.test.mjs',
   'test/harness-guards.test.mjs',
   'docs/e2e-baseline.md',
+  'docs/connector-market.md',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

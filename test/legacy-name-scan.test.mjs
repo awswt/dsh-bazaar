@@ -73,10 +73,17 @@ const SCAN_ROOT_FILES = [
   'eslint.config.js',
 ]
 /**
- * 非仓根、但同样不许带旧名的文档：契约手册要按新名描述契约（组 2 交付物）。
- * docs/e2e-baseline.md 是组 5 才重写的旧基线，此刻仍满是旧名，故不入面。
+ * 非仓根、但同样不许带旧名的文档：契约手册要按新名描述契约（组 2 交付物），
+ * 架构说明与 e2e 基线在第 6 组一并重写后进入扫描面。
+ * `docs/connector-market.md` 在 1.1.0 改造文档落地时补入——它通篇在讲连接器怎么接进来，
+ * 是最容易被下一个人抄走旧名的地方，漏掉它等于把旧名教给下一个作者。
  */
-const SCAN_EXTRA_FILES = ['docs/provider-integration.md']
+const SCAN_EXTRA_FILES = [
+  'docs/provider-integration.md',
+  'docs/architecture.md',
+  'docs/e2e-baseline.md',
+  'docs/connector-market.md',
+]
 
 /** 在 text 里找禁止 token，返回命中列表（token 字面量只出现在返回值里，不出现在源码里）。 */
 export function findForbidden(text) {
@@ -227,8 +234,10 @@ test('obsolete docs/ material is gone and docs/ keeps only the live baseline', (
     )
   })
   assert.deepEqual(stale, [], 'unexpected leftovers in docs/: ' + stale.join(', '))
-  assert.ok(
-    present.includes('e2e-baseline.md'),
-    'docs/e2e-baseline.md stays until group 5 rewrites it',
-  )
+  // 现存文档必须真在（删除类断言最容易写成恒真）。
+  for (const name of ['architecture.md', 'e2e-baseline.md', 'provider-integration.md']) {
+    assert.ok(present.includes(name), 'docs/' + name + ' must stay in the repo')
+  }
+  // 1.1.0 的连接器改造文档：它描述的是**要做的事**，与实现同批演进，必须真存在。
+  assert.ok(present.includes('connector-market.md'), 'docs/connector-market.md must exist')
 })

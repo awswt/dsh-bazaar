@@ -1,9 +1,14 @@
 # provider 契约与接入手册（apiVersion 1）
 
-本文件是 bazaar 的 **provider 契约手册**：写给要把自己的专家库、技能市场、连接器目录接进 bazaar 的人，也写给在本仓里改注册表与派发层的人。可运行的活样例是 [`examples/minimal-provider/`](../examples/minimal-provider/)——先跑它，再回来看这一页，比反过来快。
+本文件是 bazaar 的 **provider 契约手册**：写给要把自己的专家库、技能市场、连接器目录接进 bazaar 的人，也写给在本仓里改注册表与派发层的人。可运行的活样例是 [`examples/minimal-provider/`](../examples/minimal-provider/)（193 行，只读本地 JSON，不联网不登录不写盘；不进 `package.json` 的 `files`，因此不随包发布）——先跑它，再回来看这一页，比反过来快：
 
-- 契约的机检实现在 [`lib/provider/contract.js`](../lib/provider/contract.js)，注册表在 [`lib/provider/registry.js`](../lib/provider/registry.js)，域入口判定在 [`lib/provider/dispatch.js`](../lib/provider/dispatch.js)，目录与凭据名推导在 [`lib/provider/paths.js`](../lib/provider/paths.js)。
+```bash
+node examples/minimal-provider/index.mjs
+```
+
+- 契约的机检实现在 [`lib/provider/contract.js`](../lib/provider/contract.js)（306 行），注册表在 [`lib/provider/registry.js`](../lib/provider/registry.js)（167 行），域入口判定在 [`lib/provider/dispatch.js`](../lib/provider/dispatch.js)（201 行），目录与凭据名推导在 [`lib/provider/paths.js`](../lib/provider/paths.js)（209 行）。
 - 对外只需要 import 一个入口：`dsh-bazaar/provider`（源码位置 [`lib/provider/index.js`](../lib/provider/index.js)）。它导出常量、错误码、`validateContract`、`createProviderRegistry`、`createDomainDispatcher`，**不是**第二条注册通道——运行期注册只走 `ctx.bazaar.providers.register`。
+- 连接器域在 1.1.0 扩容（条目字段、热挂载、凭据模板、OAuth），设计与验收见 [`docs/connector-market.md`](connector-market.md)；本文件只描述**契约面**必须长什么样。
 
 ---
 
@@ -124,13 +129,31 @@ searchMemory({ query, limit? })                 // → { items, total }
 ### 2.4 `connectorMarket`
 
 ```js
-listConnectors({ query?, status? })   // → { items, total, categories }
-getConnector({ id })                  // → { item }
-connectorAction({ action, id?, params? }) // → { action, result }
+listConnectors({ query?, status?, sessionId? })  // → { items, total, categories }
+getConnector({ id })                             // → { item }
+connectorAction({ action, id?, params? })        // → { action, result }
 ```
 
-- `item` 结构：`{ id, name, packageName, version, description, toolCount, sampleTool, prefixes }`。
+- `item` 结构（1.1.0 起，见 [`docs/connector-market.md`](connector-market.md) §11.1）：
+
+  ```js
+  {
+    id, providerId, qualifiedName,
+    name, vendor, category, summary, icon,
+    examplesZh: [],          // 授权弹层里的示例问法，来自插件包 display.examples_zh
+    authType: '',            // oauth | token | api-key | bearer | server-side | none | ''
+    serverName, url, transport, timeoutMs,
+    pluginSha256, pluginSize,
+    state,                   // connectable | needs-config | authorizing | connected | session-disabled | external
+    toolCount, credentialRef, external, lastReason
+  }
+  ```
+
+  1.0.x 的旧形状 `{ id, name, packageName, version, description, toolCount, sampleTool, prefixes }` 只保留给「DSH 插件型连接器」，1.1.0 起与市场型连接器共用上表结构（插件型额外带 `packageName` / `version` / `prefixes`）。
+- **明文凭据永不出现在 `item` 里**：`connector-store.js:128` 注释原文「明确不含 headers/env/credentials/token：列表与详情都不回明文密钥」。要展示「已配置」用 `credentialRef` + `credentials.describe(ref)`。
+- 「移除」（本会话停用）与「断开」（删 loader 条目 + patch 条目 + 凭据）是两个动作，语义见 connector-market.md §9.1。`remove` 在 1.0.x 指「删本库授权记录」，1.1.0 收紧为「仅本会话停用」，删记录改由 `disconnect` 承担。
 - 不支持的 `action` 返回 `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED`，并在信封里给出 `supported` 数组。
+- 对非本库持有的连接（外部管理，`external: true`）做写操作必须返回 `BAZAAR_CONNECTOR_EXTERNAL`（1.1.0 新增码），不得改写别人的 patch 条目或凭据。
 
 ### 2.5 `account`
 
@@ -139,7 +162,9 @@ listAccounts({})  // → { own, all, pending, summary }
 accountAction({ action, accountId?, region?, token?, loginId? })  // → { action, result }
 ```
 
-- `own` / `all` 是本库自己的账号与全局可见账号两个视图；`pending` 是进行中的登录会话；`summary` 含 `count` / `usableCount` / `ownCount` / `vaultCount` / `dir` / `source`。
+- `own` / `all` 是本库自己的账号与全局可见账号两个视图（仅含脱敏 `accountId` / `region` / 到期信息，绝不含 `uid` / `uin` / `nickname` / `avatarUrl` / 文件路径 / 明文令牌）；`pending` 是进行中的登录会话。
+- `summary` 只含 `{ count, usableCount, ownCount }`。**不含 `dir`、`vaultCount` 或 `source`**：既避免泄露本机文件路径，也屏蔽已删除的旧 vault 语义。
+- 1.0.5 起是**单凭证模型**：新授权覆盖旧凭证，没有多账号列表；`region` 未传时默认 `cn`，显式传非法值仍以 `BAZAAR_PARAM_INVALID` 拦截。
 - 已声明 `account` 但当前无人登录 = **正常空态**，返回未登录状态与登录入口，不是错误。
 
 ### 2.6 声明了域但没有数据 ≠ 错误
@@ -202,6 +227,16 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 令牌只经宿主 `credentials` 服务解析，**配置文件里不出现明文密钥**；出现即 `BAZAAR_AUTH_INLINE`。
 
+### 5.1 连接器令牌（1.1.0）
+
+连接器是**第二类凭据**，与市场令牌分属不同命名空间，不共用 `BAZAAR_<PROVIDER>_TOKEN`：
+
+- 名字：`BAZAAR_<PROVIDER>_<CONNECTOR>_TOKEN`（连接器 id 转 UPPER_SNAKE），例如 `BAZAAR_WORKBUDDY_QQ_MAIL_TOKEN`。
+- 落点：宿主 `credentials` 服务的记录（本机为 `~/.dsh/.credentials.yaml`），**不进** `cordis.patch.yml`、**不进** `connectors.json`。
+- 引用方式：写进 patch 的是模板而不是值——`headers.Authorization = 'Bearer ${credential:BAZAAR_WORKBUDDY_QQ_MAIL_TOKEN}'`。`@deepseek-ai/dsh-mcp-client` 在建连时解析模板，并在 `credentials/reference-updated` 事件上自动重连，所以**刷新令牌只需要改凭据记录，不需要改配置、不需要重启**。
+- 写入必须走 `modifyRecord(key, mutate)`（跨进程加锁的序列化读改写），不要 `set` 覆盖整条记录——refresh token 与 access token 可能由不同进程先后更新。
+- 详细设计与形状守卫见 [`docs/connector-market.md`](connector-market.md) §7。
+
 ---
 
 ## 6. 错误码表
@@ -244,12 +279,20 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 ### 连接器
 
+已全部登记于 `lib/provider/errors.js`：
+
 | 码 | 触发条件 |
 | --- | --- |
 | `BAZAAR_CONNECTOR_NOT_FOUND` | 指定 id 的连接器不存在 |
 | `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED` | 该库不支持被请求的动作；信封含 `supported` |
+| `BAZAAR_CONNECTOR_MISSING` | 连接器条目缺少 `url` 与 `command`，无法折成 MCP server |
+| `BAZAAR_CONNECTOR_EXTERNAL` | 该连接由外部连接器管理页持有（`external: true`），本插件不改写 |
+| `BAZAAR_CONNECTOR_NOT_INSTALLED` | 连接器插件包里找不到该条目的 `mcp.json` 或属 CLI 套件 |
+| `BAZAAR_CONNECTOR_HOT_APPLY` | 挂载失败 / patch 被别家改动 / 落盘失败 |
 
 ### 认证与凭据
+
+已全部登记于 `lib/provider/errors.js`：
 
 | 码 | 触发条件 |
 | --- | --- |
@@ -258,7 +301,17 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 | `BAZAAR_AUTH_MODE` | `authMode` 取值非法或与当前能力不匹配 |
 | `BAZAAR_AUTH_HEADER_MISSING` | `header` 模式下缺少 `headerName` |
 | `BAZAAR_CREDENTIALS_MISSING` | 宿主未提供凭据服务 |
+| `BAZAAR_CREDENTIAL_INVALID` | 令牌未过形状守卫（空串 / `[object Object]` / 未替换的 `${…}` / 控制符 / 超 8192 字节） |
 | `BAZAAR_LOGIN_EXPIRED` | 登录态过期，需要重新登录 |
+
+### OAuth（已登记于 `lib/provider/errors.js`）
+
+| 码 | 触发条件 |
+| --- | --- |
+| `BAZAAR_OAUTH_DISCOVERY` | RFC 9728/8414 元数据发现失败、缺少 DCR 且无 Device Flow，或 `resource` 与 MCP 端点不同源 |
+| `BAZAAR_OAUTH_PKCE` | 上游明确不支持 `S256` |
+| `BAZAAR_OAUTH_DENIED` | 上游拒绝授权（4xx 或 `access_denied`） |
+| `BAZAAR_OAUTH_TIMEOUT` | 5 分钟内未收到回调或设备授权码过期 |
 
 ### 出网
 
@@ -273,7 +326,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 ## 7. 抄示例时最容易写错的三件事
 
-活样例在 [`examples/minimal-provider/`](../examples/minimal-provider/)（读本地 JSON、不联网、不登录，不进 `lib/`）：
+活样例在 [`examples/minimal-provider/`](../examples/minimal-provider/)（读本地 JSON、不联网、不登录，不进 `lib/`，也不进发布白名单）：
 
 ```bash
 node examples/minimal-provider/index.mjs
@@ -287,6 +340,8 @@ node examples/minimal-provider/index.mjs
 
 ## 8. 相关规格
 
+- [`docs/connector-market.md`](connector-market.md)——连接器市场归属、热挂载、凭据模板与 OAuth 的设计与实施。
+- [`docs/architecture.md`](architecture.md)——分层、三处全局挂载点与会话状态语义。
 - [`openspec/changes/migrate-to-dsh-bazaar/specs/provider-registry/spec.md`](../openspec/changes/migrate-to-dsh-bazaar/specs/provider-registry/spec.md)——契约、注册表、隔离的 MUST 条款与场景。
 - [`openspec/changes/migrate-to-dsh-bazaar/specs/account-auth/spec.md`](../openspec/changes/migrate-to-dsh-bazaar/specs/account-auth/spec.md)——凭据名推导与出网校验的 MUST 条款。
-- [`DESIGN.md`](../DESIGN.md)——分层与决策记录。
+- [`DESIGN.md`](../DESIGN.md)——视觉体系与组件状态语义。

@@ -1,6 +1,6 @@
 {
   "name": "dsh-bazaar",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "description": "Multi-provider marketplace plugin for DeepSeek Harness: provider registry, expert/skill/connector/account markets, session assistant panel.",
   "type": "module",
   "main": "lib/index.js",
@@ -80,6 +80,9 @@
     "CHANGELOG.md",
     "LICENSE",
     "docs/e2e-baseline.md",
+    "docs/architecture.md",
+    "docs/provider-integration.md",
+    "docs/connector-market.md",
     "docs/releases"
   ],
   "publishConfig": {

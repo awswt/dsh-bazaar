@@ -142,14 +142,22 @@ function sendJson(response, status, body) {
  * 真实 webServer 的分派语义，够 harness 用：exact 先匹配（同名取后注册者），
  * 否则在 prefix 里取路径最长的一条（`/dsh-bazaar/providers` 不能抢走更具体的注册）。
  */
-function createRouteTable() {
+function createRouteTable(port = API_PORT) {
   const specs = new Map()
+  const origin = 'http://127.0.0.1:' + port
   return {
+    origin,
     webServer: {
       register(spec) {
         const key = String(spec.kind ?? 'exact') + ' ' + spec.path
         specs.set(key, spec)
         return () => specs.delete(key)
+      },
+      // OAuth 回调地址的来源。真实宿主只在 listen 之后才答得出 `getOrigin()`；
+      // 这个 harness 的端口是启动时定死的，所以直接给。没它的话
+      // `redirectUriFor()` 永远返回 null，真授权流程在链路测试里根本走不到。
+      getOrigin() {
+        return origin
       },
     },
     resolve(pathname) {
@@ -269,7 +277,7 @@ export async function createApiServer(options = {}) {
       ),
   })
 
-  const table = createRouteTable()
+  const table = createRouteTable(options.port ?? API_PORT)
   // 宿主的 dispose 契约：两条注册路径上都可能挂 effect（作用域级 + 根级），close()
   // 时按注册顺序反向跑一遍。没有这一层，关闭后表里还留着会回调已释放闭包的路由。
   const disposers = []

@@ -21,6 +21,9 @@ test('mcp patch keeps the armory plugin contract', () => {
     'cwd',
     'url',
     'headers',
+    // 1.1.0 起纳入：`${credential:REF}` 展开在 mcp-client 里默认关闭，
+    // 漏写这一位，占位符会原样发出去（表现是「一直 401，日志里看不出原因」）。
+    'expandTemplates',
     'toolCallTimeoutMs',
     'failOnStartupError',
     'reconnect',

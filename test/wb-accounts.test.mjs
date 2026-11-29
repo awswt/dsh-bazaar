@@ -91,8 +91,10 @@ test('poll stores the single credential in this plugin own store', async () => {
 
   const outcome = await service.poll(started.loginId)
   assert.equal(outcome.done, true)
-  assert.equal(outcome.account.nickname, '一号')
+  assert.match(outcome.account.accountId, /^[0-9a-f]{24}$/)
   assert.equal(outcome.account.region, 'cn')
+  assert.equal('nickname' in outcome.account, false, '不得对外返回用户昵称')
+  assert.equal('uid' in outcome.account, false, '不得对外返回用户 uid')
 
   const names = await fs.readdir(path.join(accountsDir, 'cn'))
   assert.equal(names.filter((name) => name.endsWith('.json')).length, 1)
@@ -121,7 +123,8 @@ test('poll forwards the region so a cross-tab poll cannot kill the sign-in', asy
   assert.equal(service.pending().length, 1)
   const right = await service.poll(started.loginId, { region: 'cn' })
   assert.equal(right.done, true)
-  assert.equal(right.account.uid, 'uid-1')
+  assert.match(right.account.accountId, /^[0-9a-f]{24}$/)
+  assert.equal('uid' in right.account, false)
 })
 
 test('list summary isolates completely from any external workbuddy-vault directory', async () => {
@@ -156,10 +159,12 @@ test('list summary isolates completely from any external workbuddy-vault directo
   assert.equal(view.summary.ownCount, 1)
   assert.equal(view.summary.count, 1)
   assert.equal(view.summary.usableCount, 1)
-  assert.equal(view.summary.dir.endsWith(path.join('providers', 'workbuddy', 'accounts')), true)
+  assert.equal('dir' in view.summary, false, 'list().summary 不得暴露磁盘目录')
   assert.equal('vaultCount' in view.summary, false)
   assert.equal('source' in view.summary, false)
   assert.equal('importLegacy' in service, false)
+  assert.equal(JSON.stringify(view).includes('uid-1'), false, 'list() 不得泄露用户 uid')
+  assert.equal(JSON.stringify(view).includes('一号'), false, 'list() 不得泄露用户昵称')
 })
 
 test('list survives having no account source at all', async () => {

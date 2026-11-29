@@ -102,24 +102,63 @@ test('createAccountStore requires a dir or a dataDir and defaults to providers/<
   assert.equal(store.root, path.join(dataDir, 'providers', 'workbuddy', 'accounts'))
 })
 
-test('createAccountStore saves a credential with private permissions', async () => {
+test('createAccountStore saves an encrypted v2 credential with private permissions and zero plaintext', async () => {
   const dir = await tempDir()
   const store = createAccountStore({ dir })
   const saved = await store.save(credential())
 
   assert.match(saved.accountId, /^[0-9a-f]{24}$/)
-  assert.equal(saved.nickname, '不等时间')
   assert.equal(saved.region, 'cn')
   assert.equal(saved.usable, true)
+  // 对外脱敏视图严禁泄露用户 PII（uid/uin/nickname/avatarUrl）或磁盘路径
+  assert.equal('uid' in saved, false)
+  assert.equal('uin' in saved, false)
+  assert.equal('nickname' in saved, false)
+  assert.equal('avatarUrl' in saved, false)
+  assert.equal('file' in saved, false)
+
   const file = path.join(dir, 'cn', `${saved.accountId}.json`)
   const stat = await fs.stat(file)
-  const record = JSON.parse(await fs.readFile(file, 'utf8'))
-  assert.equal(record.version, 1)
-  assert.equal(record.account.uid, 'uid-demo')
-  assert.equal(record.auth.accessToken, 'tok-demo')
+  const rawText = await fs.readFile(file, 'utf8')
+  const record = JSON.parse(rawText)
+  assert.equal(record.version, 2)
+  assert.equal(typeof record.sealed, 'object')
+  assert.equal(record.sealed.alg, 'aes-256-gcm')
+  // 反向控制：磁盘文件中绝不出现明文 token、refreshToken 或用户 PII
+  assert.equal(rawText.includes('tok-demo'), false, '磁盘文件不得含明文 accessToken')
+  assert.equal(rawText.includes('ref-demo'), false, '磁盘文件不得含明文 refreshToken')
+  assert.equal(rawText.includes('uid-demo'), false, '磁盘文件不得含明文 uid')
+  assert.equal(rawText.includes('不等时间'), false, '磁盘文件不得含明文 nickname')
+  assert.equal('auth' in record, false)
+  assert.equal('account' in record, false)
   assert.equal(typeof record.refreshedAtMs, 'number')
   assert.equal('file' in record, false)
   if (process.platform !== 'win32') assert.equal(stat.mode & 0o077, 0)
+})
+
+test('createAccountStore auto-upgrades legacy v1 plaintext file to encrypted v2 on read', async () => {
+  const dir = await tempDir()
+  const legacyDir = path.join(dir, 'cn')
+  await fs.mkdir(legacyDir, { recursive: true })
+  const accountId = accountIdOf('uid-legacy-v1')
+  const legacyFile = path.join(legacyDir, `${accountId}.json`)
+  await fs.writeFile(
+    legacyFile,
+    JSON.stringify({
+      version: 1,
+      accountId,
+      region: 'cn',
+      account: { uid: 'uid-legacy-v1', nickname: '老用户' },
+      auth: { accessToken: 'tok-v1-plain', refreshToken: 'ref-v1-plain', domain: 'www.codebuddy.cn' },
+    }),
+    'utf8',
+  )
+  const store = createAccountStore({ dir })
+  const resolved = await store.resolve({ includeExpired: true })
+  assert.equal(resolved.token, 'tok-v1-plain')
+  const upgradedText = await fs.readFile(legacyFile, 'utf8')
+  assert.equal(upgradedText.includes('tok-v1-plain'), false, '旧明文文件必须在首次读取后就地加密重封')
+  assert.equal(JSON.parse(upgradedText).version, 2)
 })
 
 test('createAccountStore reuses the same file when the same uid signs in again', async () => {
@@ -231,7 +270,7 @@ test('createAccountStore removes an account by id or wildcard and invalidates ca
   assert.deepEqual(await store.all(), [])
 })
 
-test('createAccountStore reports a single-credential summary without leaking tokens', async () => {
+test('createAccountStore reports a single-credential summary without leaking tokens, PII, or dir', async () => {
   const dir = await tempDir()
   const store = createAccountStore({ dir })
   await store.save(credential({ uid: 'u1' }))
@@ -240,8 +279,11 @@ test('createAccountStore reports a single-credential summary without leaking tok
   assert.equal(summary.count, 1)
   assert.equal(summary.usableCount, 1)
   assert.deepEqual(summary.regions, ['global'])
-  assert.equal(summary.dir, dir)
-  assert.equal(JSON.stringify(summary).includes('tok-demo'), false)
+  assert.equal('dir' in summary, false, 'summary 不得暴露本地文件系统目录')
+  const serialized = JSON.stringify(summary)
+  assert.equal(serialized.includes('tok-demo'), false)
+  assert.equal(serialized.includes('不等时间'), false)
+  assert.equal(serialized.includes('u2'), false)
 })
 
 test('createAccountStore skips dotfiles and unreadable records instead of failing', async () => {

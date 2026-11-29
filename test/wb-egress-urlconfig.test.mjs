@@ -195,10 +195,11 @@ test('full chain: login -> poll -> persist -> credentials -> authenticated egres
   assert.equal(authFetch.calls.length, 1)
   assert.equal(authFetch.calls[0].url.startsWith('https://www.codebuddy.cn'), true)
 
-  // 跳 2：轮询拿到 token。
+  // 跳 2：轮询拿到 token（对外脱敏返回 accountId，绝不回 uid/token）。
   const polled = await accounts.poll(started.loginId)
   assert.equal(polled.done, true)
-  assert.equal(polled.account.uid !== undefined, true)
+  assert.match(polled.account.accountId, /^[0-9a-f]{24}$/)
+  assert.equal('uid' in polled.account, false)
 
   // 跳 3：poll 内部已立刻落盘——换一个全新 store 读同一目录也应看到账号。
   const reloaded = createAccountStore({ dir })

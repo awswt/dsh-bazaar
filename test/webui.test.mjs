@@ -6,6 +6,18 @@ import { registerWebUi } from '../lib/webui.js'
 function makeHarness(options = {}) {
   const routes = new Map()
   const calls = []
+  // `getOrigin` 是 OAuth 回调地址的来源（`lib/index.js` 的 `redirectUriFor` 通过
+  // `onWebServer` 回填的实例拿）。路由用例不该真去 listen 一个端口，所以这里给一个
+  // 固定 origin；不传 `oauthSessions` 的用例不会走到这条路径。
+  const origin = options.origin ?? 'http://127.0.0.1:3000'
+  const webServerStub = {
+    register(definition) {
+      routes.set(definition.path, definition.handler)
+    },
+    getOrigin() {
+      return origin
+    },
+  }
   const sessions = {
     async panelState(sessionId) {
       return {
@@ -93,13 +105,7 @@ function makeHarness(options = {}) {
   const ctx = {
     inject(names, callback) {
       assert.deepEqual(names, ['webServer'])
-      callback({
-        webServer: {
-          register(definition) {
-            routes.set(definition.path, definition.handler)
-          },
-        },
-      })
+      callback({ webServer: webServerStub })
     },
     logger: { warn() {} },
   }
@@ -146,6 +152,8 @@ function makeHarness(options = {}) {
     accounts,
     portal,
     mnemon: options.mnemon,
+    oauthSessions: options.oauthSessions,
+    onWebServer: options.onWebServer,
     getViews: () => views,
     getActive: () => ({
       async describeProviders() {
@@ -354,6 +362,70 @@ test('SessionManager.clear({ keepActive: true }) 退出专家但保留会话活�
   // 反向控制：默认 clear 仍清空 activeProviders。
   const dropView = await manager.clear('s-keep')
   assert.deepEqual(dropView.activeProviders, [])
+})
+
+test('OAuth 回调路由：真实会话表走完 pending→code-received，且回 HTML 不是 JSON', async () => {
+  const { createOAuthSessions, newState } = await import('../lib/oauth-session.js')
+  const oauthSessions = createOAuthSessions()
+  const state = newState()
+  oauthSessions.create({
+    state,
+    providerId: 'workbuddy',
+    connectorId: 'qq-mail',
+    verifier: 'v'.repeat(43),
+    clientId: 'client-1',
+    redirectUri: 'http://127.0.0.1:3000/dsh-bazaar/oauth/callback',
+    authorizeUrl: 'https://example.test/authorize?state=' + state,
+  })
+  const { routes } = makeHarness({ oauthSessions })
+  const handler = routes.get('/dsh-bazaar/oauth/callback')
+  assert.equal(typeof handler, 'function', 'oauthSessions 给定时必须注册回调路由')
+
+  const response = mockResponse()
+  await handler(mockRequest('GET', `/dsh-bazaar/oauth/callback?state=${state}&code=abc`), response)
+  assert.equal(response.statusCode, 200)
+  assert.match(response.headers['content-type'], /text\/html/)
+  assert.match(response.body, /授权成功/)
+  // 反向控制：回调页绝不能把 code 回显出来（授权码是一次性的，出现在页面/历史里就等于泄露）。
+  assert.equal(response.body.includes('abc'), false, '回调页不得回显授权码')
+  assert.equal(oauthSessions.status(state).status, 'code-received')
+})
+
+test('OAuth 回调路由：state 不匹配回 400，且不泄露是哪一步失败', async () => {
+  const { createOAuthSessions } = await import('../lib/oauth-session.js')
+  const oauthSessions = createOAuthSessions()
+  const { routes } = makeHarness({ oauthSessions })
+  const handler = routes.get('/dsh-bazaar/oauth/callback')
+
+  const response = mockResponse()
+  await handler(mockRequest('GET', '/dsh-bazaar/oauth/callback?state=bogus&code=abc'), response)
+  assert.equal(response.statusCode, 400)
+  assert.match(response.body, /无法识别/)
+  // 反向控制：文案里不该出现「state 池里没有」这类能帮攻击者定位的消息。
+  assert.equal(/bogus/.test(response.body), false)
+})
+
+test('OAuth 回调路由：只接受 GET；POST 回 405 HTML', async () => {
+  const { createOAuthSessions } = await import('../lib/oauth-session.js')
+  const { routes } = makeHarness({ oauthSessions: createOAuthSessions() })
+  const handler = routes.get('/dsh-bazaar/oauth/callback')
+
+  const response = mockResponse()
+  await handler(mockRequest('POST', '/dsh-bazaar/oauth/callback?state=x', {}), response)
+  assert.equal(response.statusCode, 405)
+  assert.match(response.headers['content-type'], /text\/html/)
+})
+
+test('OAuth 回调路由：未注入 oauthSessions 时不注册（不留下一条答 500 的空路由）', () => {
+  const { routes } = makeHarness()
+  assert.equal(routes.has('/dsh-bazaar/oauth/callback'), false)
+})
+
+test('onWebServer 回填宿主实例：redirectUriFor 才拿得到 origin', async () => {
+  let captured
+  makeHarness({ onWebServer: (server) => { captured = server } })
+  assert.equal(typeof captured?.getOrigin, 'function')
+  assert.equal(captured.getOrigin(), 'http://127.0.0.1:3000')
 })
 
 test('SessionManager.readActive 在只读 loadState 后仍识别全新会话为 undefined，显式写 [] 后返回 []', async () => {
