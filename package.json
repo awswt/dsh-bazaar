@@ -8,6 +8,7 @@
     ".": "./lib/index.js",
     "./provider": "./lib/provider/index.js",
     "./providers/workbuddy": "./lib/providers/workbuddy/index.js",
+    "./providers/doubao": "./lib/providers/doubao/index.js",
     "./client": "./lib/client.js",
     "./auth": "./lib/auth.js",
     "./connectors": "./lib/connectors.js",
