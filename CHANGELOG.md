@@ -5,6 +5,37 @@
 
 逐版的安装包哈希、字节数与改动文件清单在 `docs/releases/vX.Y.Z.md`，本文件只记变动本身。
 
+## 1.2.3
+
+### 新增
+
+- `package.json` 的 `exports` 补 `./providers/doubao`：此前豆包 provider 只能被 `lib/index.js` 内部 import，第三方宿主与探针脚本只能写包内相对路径（或 `file:///…` 绝对路径）。现在可按 `dsh-bazaar/providers/doubao` 直接取 `createDoubaoProvider` / `registerDoubaoProvider`。
+
+## 1.2.2
+
+### 修复
+
+- **豆包技能 / 连接器分页游标读错字段**：上游 `plugins` / `skill_packages` 分页块只有 `has_more` / `items` / `next_page_token` / `total`，没有 `page_token`；`connectors.js` 与 `skills.js` 都读 `page_token`，恒得空串后循环第一轮就 break——表现为「连接器只有 51 条、技能只有 71 条」而**不报错**。改读 `next_page_token` 后实测连接器 327 条、技能 203 条（153 个技能包带预览）。`experts.js` 本来就读对。
+- **三域 `invalidate()` 只清内存不删磁盘快照**：`load()` 在 `refresh !== true` 时会读盘，盘上快照仍在 TTL 内就复用，于是 `actions.invalidate()` 名义生效、实际读回旧数据（刚扫码登录仍看到旧空态即此因）。`lib/util.js` 新增 `removeFileQuietly()`，三域 `invalidate()` 保持同步签名、内部 fire-and-forget 删掉各自的缓存文件；三个测试文件各补一条反向用例（写盘 → `invalidate()` → 断言文件已消失 → 再 load 必须打到上游）。
+
+## 1.2.1
+
+### 文档
+
+- README 首段写明内置 `workbuddy` + `doubao` 两家 provider，豆包只声明 `expertMarket` / `skillMarket` / `connectorMarket` 三域。
+- 数据与凭据目录树补 `vault/session.json`；补豆包浏览器登录态的凭据原则与「未登录返 `BAZAAR_AUTH_MISSING` 信封而非空列表」的契约。
+- 开发与校验表的用例口径更新为 59 文件 / 673 条、下限 672。
+
+## 1.2.0
+
+### 新增
+
+- `lib/providers/doubao/`：豆包作为第二个 provider 接入，专家 96、技能包 156（203 技能）、连接器 161 三域全接入。登录态走本库自己的 vault（`sealJson` + 0600），**不读别家 vault**、不依赖 `dsh-connect-doubao`；未登录时 `expertMarket` 返 `BAZAAR_AUTH_MISSING` 信封而不是空列表。
+- 技能安装三级降级：`local-copy`（本地 `.skills` 目录整包复制）→ `markdown-only`（只有 `SKILL.md`，标 `partial`）→ 失败。上游没有整包下载通道（`get_download_link` / `batch_get_package_urls` 恒空），唯一正文通道是 `manage/get_detail` + `include_markdown:true`。
+- 连接器：有明文 `mcp_config` 标 `connectable`、无则标 `needs-config`（走豆包侧 OAuth，本机拿不到端点）；写动作收敛为 `copy-config`（`dz_` 前缀的 cordis patch 片段），其余 8 个动作显式返 `CONNECTOR_ACTION_UNSUPPORTED`。缓存三级 memory → disk → live，上游不可用但有旧值时返 `source: 'stale'` 而不是谎报「没有连接器」。
+- `lib/util.js` 新增 `renameWithRetry()`：修掉 Windows 上三处同源的 `EPERM rename` 竞态（`writeJsonAtomic` 与技能安装的 `renameIntoPlace` 共用一处重试）。
+- 新增 74 条用例（cookies 13 / experts 12 / skills 19 / connectors 24 / provider 14），条数门槛 226 → 672。
+
 ## 1.1.0
 
 ### 新增
