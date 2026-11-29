@@ -3,7 +3,8 @@
  *
  * 1.1 记录过入仓基线（226 条用例 / 49 个实现文件 / 16,513 行）。后续每组的改动都要能
  * 对着这份数字说话：条数只增不减，文件清单变化必须是显式的新增（provider 化会加目录）。
- * 1.2 引入豆包 provider 后条数基线升到 672（+446：五组 provider 用例 + 新增域用例）。
+ * 1.2 引入豆包 provider 后条数基线升到 672（+446：五组 provider 用例 + 新增域用例）；
+ * 1.2.2 补三条缓存失效反向用例后升到 678。
  *
  * 组 5 追加的一条是双向的：`.prettierignore` 既是「存量免检名单」，也是「新文件登记表」。
  * 只做单向检查（新文件在强制面内）会漏掉另一半——重写过的存量文件忘记从名单里划掉时，
@@ -49,10 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 672 cases it arrived with', () => {
+test('the suite carries at least the 677 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
-  assert.ok(total >= 672, `expected ≥672 declared cases, got ${total}`)
+  // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
+  // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
+  assert.ok(total >= 677, `expected ≥677 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {

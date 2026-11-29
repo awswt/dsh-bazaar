@@ -41,12 +41,16 @@ function readFixture(name) {
 }
 
 /**
- * 假上游：`store/list` 回夹具里的两个包，`get_detail` 按 skill_id 回对应正文。
+ * 假上游：`store/list` 按 `pages` 逐页回包，`get_detail` 按 skill_id 回对应正文。
  * `markdownFor` 决定某个 skill 是否返回正文（用于造「云端也没有正文」的分支）。
+ *
+ * 翻页游标用的是上游真实的 `next_page_token` —— 这里刻意不放 `page_token`，
+ * 谁把游标字段写回 `page_token`，分页用例就会只拿到第一页而失败。
  */
 function fakeHttp(options = {}) {
   const calls = []
-  const packages = readFixture('skill-packages-sample.json')
+  const all = readFixture('skill-packages-sample.json')
+  const pages = options.pages ?? [all]
   const markdownFor = options.markdownFor ?? (() => '---\nname: x\n---\n\n# 正文\n')
   return {
     calls,
@@ -56,9 +60,20 @@ function fakeHttp(options = {}) {
         if (options.listFails === true) {
           return { ok: false, code: CODES.MARKET_AUTH_REQUIRED, message: '未登录' }
         }
+        const index = Number(body?.skill_packages_query?.page_token ?? '') || 0
+        const rows = pages[index] ?? []
+        const hasMore = index + 1 < pages.length
         return {
           ok: true,
-          data: { data: { skill_packages: { items: packages, has_more: false, page_token: '' } } },
+          data: {
+            data: {
+              skill_packages: {
+                items: rows,
+                has_more: hasMore,
+                next_page_token: hasMore ? String(index + 1) : '',
+              },
+            },
+          },
         }
       }
       if (route.endsWith('/store/list_featured_categories')) {
@@ -69,7 +84,7 @@ function fakeHttp(options = {}) {
       }
       if (route.endsWith('/manage/get_detail')) {
         const id = String(body?.skill_id ?? '')
-        const found = packages
+        const found = all
           .flatMap((pkg) => pkg.skills.map((skill) => ({ skill, pkg })))
           .find((entry) => String(entry.skill.skill_id) === id)
         if (found === undefined) {
@@ -168,6 +183,28 @@ test('技能域契约：total 是当页条数，matchedTotal 才是全量', asyn
   assert.equal(last.hasMore, false)
 })
 
+test('多页技能包要翻完：游标读 next_page_token，漏读会只剩第一页', async () => {
+  // 反向控制：上游只给 next_page_token、不给 page_token（与真实响应一致）。
+  // 若把游标字段写回 page_token，第二页永远拿不到，下面 matchedTotal 会变成 1 而失败。
+  const all = readFixture('skill-packages-sample.json')
+  const http = fakeHttp({ pages: [[all[0]], [all[1]]] })
+  const domain = createDoubaoSkills({ http })
+
+  const outcome = await domain.listSkills({ page: 1, pageSize: 24 })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.matchedTotal, 6, '两页都要被翻到：1 个技能 + 5 个技能')
+  const packageIds = new Set(outcome.items.map((item) => item.packageId))
+  assert.equal(packageIds.size, 2, '两个包都要出现')
+
+  const pageCalls = http.calls.filter((call) => call.route.endsWith('/store/list'))
+  assert.equal(pageCalls.length, 2, '两页要打两次上游，不是只打第一页')
+  assert.equal(
+    pageCalls[1].body.skill_packages_query.page_token,
+    '1',
+    '第二页要把上一页的 next_page_token 原样带回去',
+  )
+})
+
 test('query 在本地过滤 displayName/slug/summary/packageName', async () => {
   const domain = createDoubaoSkills({ http: fakeHttp() })
   const outcome = await domain.listSkills({ query: '企业微信', pageSize: 24 })
@@ -207,6 +244,25 @@ test('缓存落盘后可被另一个实例复用', async () => {
   })
   assert.equal(outcome.matchedTotal, 6)
   assert.equal(second.calls.length, 0)
+})
+
+test('invalidate 必须连磁盘快照一起作废，否则读回旧数据还自称已失效', async () => {
+  const cacheDir = await tempDir('bz-doubao-skill-invalidate-')
+  const first = fakeHttp()
+  await createDoubaoSkills({ http: first, paths: { cacheDir } }).listSkills({ page: 1 })
+  const cacheFile = path.join(cacheDir, 'skills.json')
+  assert.equal(existsSync(cacheFile), true, '前提：第一次拉取应当把快照落盘')
+
+  const second = fakeHttp()
+  const skills = createDoubaoSkills({ http: second, paths: { cacheDir } })
+  skills.invalidate()
+  // 删盘是 fire-and-forget（保持同步签名），给它一个 tick 落地
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(existsSync(cacheFile), false, 'invalidate 之后磁盘快照必须不在了')
+
+  const outcome = await skills.listSkills({ page: 1 })
+  assert.equal(outcome.matchedTotal, 6)
+  assert.equal(second.calls.length > 0, true, '缓存作废后必须重新打上游，而不是读回旧盘')
 })
 
 test('listSkillCategories 从 featured 分类里取 id/name', async () => {

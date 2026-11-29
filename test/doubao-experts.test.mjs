@@ -20,7 +20,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -238,6 +238,26 @@ test('refresh:true 绕过缓存重新拉取', async () => {
   const before = http.calls.length
   await domain.listExperts({ page: 1, refresh: true })
   assert.equal(http.calls.length > before, true)
+})
+
+test('invalidate 必须连磁盘快照一起删，否则刚登录仍读回旧空态', async () => {
+  const experts = readFixture('experts-sample.json')
+  const cacheDir = await tempDir('bz-doubao-expert-invalidate-')
+  const first = fakeHttp(experts)
+  await createDoubaoExperts({ http: first, cacheDir }).listExperts({ page: 1, pageSize: 24 })
+  const cacheFile = path.join(cacheDir, 'experts.json')
+  assert.equal(existsSync(cacheFile), true, '前提：第一次拉取应当把快照落盘')
+
+  const second = fakeHttp(experts)
+  const domain = createDoubaoExperts({ http: second, cacheDir })
+  domain.invalidate()
+  // 删盘是 fire-and-forget（保持同步签名），给它一个 tick 落地
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(existsSync(cacheFile), false, 'invalidate 之后磁盘快照必须不在了')
+
+  const outcome = await domain.listExperts({ page: 1, pageSize: 24 })
+  assert.equal(outcome.ok, true)
+  assert.equal(second.calls.length > 0, true, '缓存作废后必须重新打上游')
 })
 
 test('http 缺少 ailyGet 时构造即报错，不等到第一次调用', () => {

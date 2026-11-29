@@ -15,7 +15,7 @@
 // 4. `dz_` 前缀是刻意的：`bz_` 已被 bazaar/workbuddy 占用，同前缀会让两家的
 //    server 名在同一份 patch 里互相覆盖。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -47,37 +47,38 @@ const BAIDU_PAN = '360760321538'
 const WECOM = '354809861378'
 
 /**
- * 假上游：市场轴一页返回夹具里的 3 条（外层包一层插件，模拟真实响应形状），
+ * 假上游：市场轴按 `pages` 逐页返回（外层包一层插件，模拟真实响应形状），
  * 已装轴返回 `installed`，详情轴返回 `detail`。
  *
  * `failWith` 让所有路由统一失败，用来驱动「上游挂了但有旧缓存 → stale」。
+ * 翻页游标用的是上游真实的 `next_page_token` —— 这里刻意不放 `page_token`，
+ * 谁把游标字段写回 `page_token`，分页用例就会只拿到第一页而失败。
  */
 function fakeHttp(options = {}) {
   const calls = []
   const installed = options.installed ?? []
   const failWith = options.failWith
   const detail = options.detail ?? { auth_type: 2, auth_fields: [] }
+  const pages = options.pages ?? [
+    [{ plugin_id: 'p1', display_name: '办公', vendor_name: 'doubao', connectors: CONNECTORS }],
+  ]
   return {
     calls,
     async post(route, body) {
       calls.push({ route, body })
       if (failWith !== undefined) return failWith
       if (route.endsWith('/store/list_plugin')) {
+        const index = Number(body?.page_token ?? '') || 0
+        const rows = pages[index] ?? []
+        const hasMore = index + 1 < pages.length
         return {
           ok: true,
           data: {
             data: {
               plugins: {
-                items: [
-                  {
-                    plugin_id: 'p1',
-                    display_name: '办公',
-                    vendor_name: 'doubao',
-                    connectors: CONNECTORS,
-                  },
-                ],
-                has_more: false,
-                page_token: '',
+                items: rows,
+                has_more: hasMore,
+                next_page_token: hasMore ? String(index + 1) : '',
               },
             },
           },
@@ -233,6 +234,38 @@ test('listConnectors 的 query 只匹配展示字段，status 支持 state 与 e
   assert.equal(disabled.items.length, 3)
 })
 
+test('多页市场轴要翻完：游标读 next_page_token，漏读会只剩第一页', async () => {
+  // 反向控制：上游只给 next_page_token、不给 page_token（与真实响应一致）。
+  // 若把游标字段写回 page_token，第二页永远拿不到，下面 2 条断言会立刻失败。
+  const page1 = [
+    {
+      plugin_id: 'p1',
+      display_name: '办公',
+      vendor_name: 'doubao',
+      connectors: [fixtureOf(NOTION)],
+    },
+  ]
+  const page2 = [
+    {
+      plugin_id: 'p2',
+      display_name: '存储',
+      vendor_name: 'doubao',
+      connectors: [fixtureOf(BAIDU_PAN)],
+    },
+  ]
+  const http = fakeHttp({ pages: [page1, page2] })
+  const domain = createDoubaoConnectors({ http })
+
+  const outcome = await domain.listConnectors({})
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(outcome.items.map((item) => item.id).sort(), [NOTION, BAIDU_PAN].sort())
+  assert.deepEqual(outcome.categories, ['办公', '存储'])
+
+  const pageCalls = http.calls.filter((call) => call.route.endsWith('/store/list_plugin'))
+  assert.equal(pageCalls.length, 2, '两页要打两次上游，不是只打第一页')
+  assert.equal(pageCalls[1].body.page_token, '1', '第二页要把上一页的 next_page_token 原样带回去')
+})
+
 test('getConnector 缺 id 报 PARAM_INVALID，找不到报 CONNECTOR_NOT_FOUND，命中返条目', async () => {
   const domain = domainOf()
   const missing = await domain.getConnector({})
@@ -336,6 +369,26 @@ test('action=refresh 清掉内存与磁盘缓存后重新拉上游', async () =>
   assert.equal(refreshed.ok, true)
   assert.equal(refreshed.source, 'live')
   assert.equal(http.calls.length > callsAfterFirst, true)
+})
+
+test('invalidate 必须连磁盘快照一起删，只清内存会读回旧盘还自称已失效', async () => {
+  const cacheDir = await tempDir('bz-doubao-connectors-invalidate-')
+  const first = fakeHttp()
+  const warm = createDoubaoConnectors({ http: first, paths: { cache: cacheDir } })
+  await warm.listConnectors({})
+  const cacheFile = path.join(cacheDir, 'connectors.json')
+  assert.equal(existsSync(cacheFile), true, '前提：第一次拉取应当把快照落盘')
+
+  const second = fakeHttp()
+  const domain = createDoubaoConnectors({ http: second, paths: { cache: cacheDir } })
+  domain.invalidate()
+  // 删盘是 fire-and-forget（保持同步签名），给它一个 tick 落地
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(existsSync(cacheFile), false, 'invalidate 之后磁盘快照必须不在了')
+
+  const outcome = await domain.listConnectors({})
+  assert.equal(outcome.source, 'live', '缓存作废后必须重新打上游')
+  assert.equal(second.calls.length > 0, true)
 })
 
 test('上游失败但内存里有旧值时返 stale，而不是「没有连接器」', async () => {
