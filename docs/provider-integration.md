@@ -167,6 +167,23 @@ accountAction({ action, accountId?, region?, token?, loginId? })  // → { actio
 - 1.0.5 起是**单凭证模型**：新授权覆盖旧凭证，没有多账号列表；`region` 未传时默认 `cn`，显式传非法值仍以 `BAZAAR_PARAM_INVALID` 拦截。
 - 已声明 `account` 但当前无人登录 = **正常空态**，返回未登录状态与登录入口，不是错误。
 
+#### 2.5.1 与扁平 `/dsh-bazaar/accounts*` 的差异（1.2.x 记录，未收口）
+
+仓库里同时存在两套账号接口：按 provider 分组的 `/dsh-bazaar/providers/<id>/accounts[/action]`（前端两屏在用）与最初的扁平 `/dsh-bazaar/accounts[/action]`（`lib/webui.js` 里仍在注册，当前**没有**任何客户端调用它）。
+
+两者是同一套流程的两种写法，差异是词表与信封，不是能力：
+
+| 项 | 扁平路由（`lib/webui.js`） | 五域契约（本节） |
+| --- | --- | --- |
+| 第一步动词 | `start` | `login` |
+| 读取 | `GET /accounts` → `{ ok, available, own, all, pending, summary }` | `listAccounts()` → 同一个视图对象 |
+| 动作返回 | `{ ok, action, ...outcome }`，轮询成功时附 `accounts` 快照 | `{ action, result }`（由 `lib/provider/dispatch.js` 折叠失败） |
+| provider 定位 | 固定内置库 | 必须显式带 `providerId`（多库共存后唯一正确写法） |
+
+因此扁平路由**不能**简单转发到 `views.accountAction()`：形状对不上会把 `result` 包成 `ok`，调用方拿到的字段名全变。收口需要一次「动词统一到 `login` + 信封统一到 `{action, result}` + 兼容期双写」的迁移，属独立提案，不在 1.2.x 范围内。
+
+判定口径不变：新代码一律走按 provider 分组的接口；发现有人新增对扁平 `/accounts` 的调用，按回归处理（`test/layering.test.mjs` 里的 `deps.accounts` 计数基线也会立刻变红）。
+
 ### 2.6 声明了域但没有数据 ≠ 错误
 
 这是最容易踩反的一条：**能不能用看 `capabilities`，有没有数据看返回体**。已声明域的空结果必须是空列表 + 成功状态；把空态渲染成错误态，用户会去查一个并不存在的问题。

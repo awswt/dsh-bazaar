@@ -223,6 +223,13 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
   也就是说「面板读不到某一家库」这类故障在这一层不可能按库隔离。收口方向是把这些读取
   改走 `provider/routes.js` 的 `/dsh-bazaar/providers/<id>/...`，扁平路由只留「按会话活跃集取数」
   的一条兼容通道；前端已经大量改用 provider 路由，剩下的是逐条迁移与删除。
+  其中 `deps.accounts` 这一条已单独核过：**能力不缺，缺的是词表与信封**。五域契约的
+  `account` 域本来就回 `{ own, all, pending, summary }`，差的是第一步动词（扁平路由叫
+  `start`、契约叫 `login`）与动作返回形状（`{ ok, action, ...outcome }` vs `{ action, result }`），
+  所以它不能靠「换个调用」收口，得做一次带兼容期的动词/信封迁移——细节与对照表见
+  `docs/provider-integration.md` §2.5.1。当前扁平账号路由在客户端**零调用**，不要新增调用方。
+  耦合进度由 `test/layering.test.mjs` 的 `WEBUI_DEPS_BASELINE`（`accounts: 11` 等）逐条对账：
+  收掉一条同批下调数字，清零就删条目。
 - **模型工具面已收口到 `lib/actions.js`，但内置库分支仍在。** `status` / `market` / `categories`
   与 `account` 的登录子流程读的是内置 provider 的服务（账号库、门户探测），`expert` / `skills` /
   `skill-market` / `connector` 已走 `views`（活跃集派发）。这条界线的判据是：需要「本插件自带
