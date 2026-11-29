@@ -99,7 +99,11 @@ async function harness(options = {}) {
     },
     logger: { info() {}, warn() {} },
   }
-  const release = registerProviderRoutes(ctx, { active, views: options.views })
+  const release = registerProviderRoutes(ctx, {
+    active,
+    views: options.views,
+    getRecord: options.getRecord,
+  })
   return { registry, active, server, release, ctx }
 }
 
@@ -326,6 +330,130 @@ test('非 GET/POST 方法一律 405', async () => {
     fakeRequest('DELETE', PROVIDER_ROUTES.list),
   )
   assert.equal(del.statusCode, 405)
+})
+
+/**
+ * provider 级自定义动作（/providers/<id>/actions/<name>）。
+ *
+ * 豆包这类「靠浏览器登录态、不声明 account 域」的库，登录只能挂在这个出口上：
+ * accounts/action 那条路由要求 capabilities.account === true，豆包声明 false。
+ * 所以这条通道断掉＝豆包的登录按钮点了没反应，必须有用例守着。
+ */
+async function actionsHarness(record) {
+  return harness({
+    getRecord: (providerId) =>
+      record !== undefined && record.id === providerId ? record : undefined,
+  })
+}
+
+const ACTIONS_URL = PROVIDER_PREFIX + '/demo/actions/login'
+// prefix 路由（路径段 providerId 由 handler 自己截）注册时 kind 是 'prefix'；
+// 'exact' 那条是 /providers 列表路由，POST 它会直接回 405。
+
+test('POST /providers/<id>/actions/<name> 直返 provider 结果，不套 {result}', async () => {
+  let received
+  const record = {
+    id: 'demo',
+    actions: {
+      login: async (params) => {
+        received = params
+        return { ok: true, message: '登录成功：已保存 26 条 cookie。', cookieCount: 26 }
+      },
+    },
+  }
+  const setup = await actionsHarness(record)
+  const response = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, { providerId: 'demo', sessionId: 's1' }),
+  )
+  assert.equal(response.statusCode, 200, response.body)
+  const body = response.json()
+  // 反向控制：一旦有人给这个出口补上 {result} 包裹，前端读 body.message 就会变空，
+  // 用户看到的是「登录完成」兜底文案而不是真实结果——所以这里断言顶层键必须平铺。
+  assert.equal(body.result, undefined)
+  assert.equal(body.cookieCount, 26)
+  assert.match(body.message, /26 条 cookie/)
+  // providerId 由路径段补进参数，provider 侧不必自己解析 URL。
+  assert.equal(received.providerId, 'demo')
+  assert.equal(received.sessionId, 's1')
+})
+
+test('动作返回失败信封时给 400，且信封原样透出', async () => {
+  const record = {
+    id: 'demo',
+    actions: {
+      login: async () => ({ ok: false, code: CODES.PARAM_INVALID, message: '找不到浏览器' }),
+    },
+  }
+  const setup = await actionsHarness(record)
+  const response = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, { providerId: 'demo' }),
+  )
+  assert.equal(response.statusCode, 400, response.body)
+  assert.equal(response.json().code, CODES.PARAM_INVALID)
+})
+
+test('未注册的动作给 400 并列出可用动作，而不是 404 或静默成功', async () => {
+  const record = { id: 'demo', actions: { login: fn, invalidate: fn } }
+  const setup = await actionsHarness(record)
+  const response = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', PROVIDER_PREFIX + '/demo/actions/authorize', { providerId: 'demo' }),
+  )
+  assert.equal(response.statusCode, 400, response.body)
+  const body = response.json()
+  assert.equal(body.code, CODES.PARAM_INVALID)
+  assert.equal(body.action, 'authorize')
+  assert.match(body.message, /没有动作/)
+  // 可用动作必须列出来：排查「为什么点了没反应」时这是唯一线索。
+  assert.match(body.message, /login/)
+  assert.match(body.message, /invalidate/)
+})
+
+test('provider 未注册时动作路由给 PROVIDER_UNKNOWN，不落 503', async () => {
+  const setup = await actionsHarness({ id: 'other', actions: { login: fn } })
+  const response = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, { providerId: 'demo' }),
+  )
+  assert.equal(response.statusCode, 400, response.body)
+  assert.equal(response.json().code, CODES.PROVIDER_UNKNOWN)
+})
+
+test('注册层没注入 getRecord 时动作路由给 503，而不是假装成功', async () => {
+  const setup = await harness()
+  const response = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, { providerId: 'demo' }),
+  )
+  assert.equal(response.statusCode, 503, response.body)
+  assert.equal(response.json().code, CODES.PROVIDER_THROWN)
+})
+
+test('动作路由沿用写路由的 providerId 一致性闸门', async () => {
+  const record = { id: 'demo', actions: { login: fn } }
+  const setup = await actionsHarness(record)
+  const mismatch = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, { providerId: 'workbuddy' }),
+  )
+  assert.equal(mismatch.statusCode, 400, mismatch.body)
+  assert.equal(mismatch.json().code, CODES.PROVIDER_ID_MISMATCH)
+  // 请求体缺 providerId 同样拒：路径段与请求体必须都能对上，否则视为误投。
+  const missing = await call(
+    setup.server,
+    'prefix ' + PROVIDER_PREFIX,
+    fakeRequest('POST', ACTIONS_URL, {}),
+  )
+  assert.equal(missing.statusCode, 400, missing.body)
+  assert.equal(missing.json().code, CODES.PROVIDER_ID_MISMATCH)
 })
 
 test('release 撤掉本组路由，重复注册不冲突', async () => {
