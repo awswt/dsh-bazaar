@@ -103,6 +103,23 @@ function changedFiles() {
   return output.split('\n').map(line => line.trim()).filter(line => line !== '')
 }
 
+/**
+ * 从 `npm pack --json` 的输出里取出产物条目。
+ *
+ * 两种历史形状都要认：
+ *   - npm < 12：`[{ "filename": "x.tgz", … }]`
+ *   - npm ≥ 12：`{ "<pkgName>": { "filename": "x.tgz", … } }`（按包名分组）
+ * 顺带认单对象（`{ filename }`），因为手动跑 npm 时见过。
+ * 取不到就返回 undefined，由调用方报错——这里不猜文件名。
+ */
+function pickPackedEntry(parsed) {
+  if (Array.isArray(parsed)) return parsed[0]
+  if (parsed === null || typeof parsed !== 'object') return undefined
+  if (typeof parsed.filename === 'string') return parsed
+  const first = Object.values(parsed)[0]
+  return first !== null && typeof first === 'object' ? first : undefined
+}
+
 /** 只有本包的 tgz 是对外产物；别把 npm pack 顺带打出来的日志当文件。 */
 async function packTarball(version, outDir) {
   await rm(outDir, { recursive: true, force: true })
@@ -110,7 +127,11 @@ async function packTarball(version, outDir) {
   const pack = npmInvocation(['pack', '--pack-destination', outDir, '--json'])
   const output = run(pack.command, pack.args, { capture: true })
   const parsed = JSON.parse(output)
-  const entry = Array.isArray(parsed) ? parsed[0] : parsed
+  // npm 的 --json 输出形状随版本变过：老版本是数组（`[{filename}]`），
+  // npm 12 起是「包名 → 产物」的对象映射（`{"dsh-bazaar": {filename}}`）。
+  // 只认数组会在升级 npm 之后报 "did not report a filename" —— 产物其实已经打出来了，
+  // 是解析把成功的发布当失败，所以这里把两种形状都收。
+  const entry = pickPackedEntry(parsed)
   const filename = entry?.filename
   if (typeof filename !== 'string' || filename === '') {
     throw new Error(`npm pack did not report a filename: ${output.slice(0, 400)}`)
@@ -318,7 +339,7 @@ async function main() {
   }
 
   console.log('\n[1/7] tests')
-  const tap = run(process.execPath, ['--test', ...files], { capture: true })
+  const tap = run(process.execPath, ['--test', '--test-reporter=tap', ...files], { capture: true })
   forward(tap)
   const testCount = tapPassCount(tap)
   if (testCount === null) throw new Error('could not read the test count out of the TAP output — refusing to release blind')
@@ -424,4 +445,13 @@ if (invokedDirectly) {
   })
 }
 
-export { bumpVersion, parseArgs, renderNotes, run, forward, githubToken, publishGithubRelease }
+export {
+  bumpVersion,
+  parseArgs,
+  renderNotes,
+  run,
+  forward,
+  githubToken,
+  publishGithubRelease,
+  pickPackedEntry,
+}

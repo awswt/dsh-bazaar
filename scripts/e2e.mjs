@@ -260,10 +260,13 @@ function createChecks() {
  * 判定只认子进程的 TAP 汇总行：`# pass N` / `# fail M`。用例自己怎么写不算数，
  * 退出码也一样——node --test 在「有用例失败」与「测试文件加载失败」两种情况下都返回 1，
  * 汇总行才能区分「跑完了但有红」与「压根没跑起来」。
+ *
+ * 所以必须显式带 `--test-reporter=tap`：node 22+ 的默认 spec 报告器打的是
+ * `ℹ pass 17`，不是 `# pass 17`，不带这个参数就只能读到「无法解析汇总行」。
  */
 async function runUiPlan({ outDir, timeoutMs, verbose }) {
   const testFile = 'test/two-screen-e2e.test.mjs'
-  const run0 = await run(process.execPath, ['--test', testFile], {
+  const run0 = await run(process.execPath, ['--test', '--test-reporter=tap', testFile], {
     cwd: REPO,
     timeoutMs: timeoutMs ?? 180000,
     verbose,
@@ -304,7 +307,7 @@ async function runInstalledRegression({ profileDir, outDir, timeoutMs, verbose }
   if (!fs.existsSync(testFile)) {
     return { ok: false, detail: `missing ${testFile}`, results: null }
   }
-  const outcome = await run(process.execPath, ['--test', testFile], {
+  const outcome = await run(process.execPath, ['--test', '--test-reporter=tap', testFile], {
     env: { ...process.env, BAZAAR_LIB_ROOT: libDir },
     timeoutMs: timeoutMs ?? 120000,
     verbose: verbose === true,

@@ -210,21 +210,27 @@ function createBazaar(config) {
   }
   const connectorsGroup = (providerId) => {
     const provider = state.providers.find((item) => item.id === providerId)
+    // 连接器行默认给一条老的「已连接」形状；要测六态（connectable / needs-config /
+    // unsupported…）就先用 `connectorItems` 换掉整组条目。
+    const rows =
+      state.connectorItems === undefined
+        ? [
+            {
+              providerId: providerId,
+              id: 'github',
+              name: 'GitHub',
+              transport: 'http',
+              tools: [{ name: 'search' }, { name: 'read' }],
+              state: { connected: providerId === 'workbuddy' },
+            },
+          ]
+        : state.connectorItems.map((row) => Object.assign({ providerId: providerId }, row))
     return {
       providerId: providerId,
       displayName: provider.displayName,
       status: 'ok',
-      items: [
-        {
-          providerId: providerId,
-          id: 'github',
-          name: 'GitHub',
-          transport: 'http',
-          tools: [{ name: 'search' }, { name: 'read' }],
-          state: { connected: providerId === 'workbuddy' },
-        },
-      ],
-      total: 1,
+      items: rows,
+      total: rows.length,
     }
   }
 
@@ -538,6 +544,33 @@ function createBazaar(config) {
         return true
       }
       if (sub === 'connectors/action' && request.method === 'POST') {
+        // 连接器动作夹具：`connect` 要能分三种结局——直接连上（applied true）、
+        // 只写进 profile 等重启（applied false）、以及端点要令牌（needsToken）。
+        // 三态靠 `state.connectOutcome` 选，默认直接连上。
+        if (body.action === 'connect') {
+          const outcome = state.connectOutcome ?? 'applied'
+          if (outcome === 'needs-token') {
+            sendJson(response, 200, {
+              ok: true,
+              action: 'connect',
+              done: false,
+              needsToken: true,
+              credentialRef: 'doubao:connector:' + String(body.id),
+              credentialLabel: '访问令牌',
+              credentialHelp: '令牌只存在本机凭据库，不写进 profile 配置。',
+              message: '该连接器需要访问令牌，请填写后重试',
+            })
+            return true
+          }
+          sendJson(response, 200, {
+            ok: true,
+            action: 'connect',
+            done: true,
+            applied: outcome === 'applied',
+            message: '',
+          })
+          return true
+        }
         sendJson(response, 200, {
           ok: true,
           action: body.action,
@@ -1409,6 +1442,82 @@ test('上浮面板：安装技能提交真实 skill_id 而非 slug，本地已�
     const installCalls = requestsTo(service, '/skill-install')
     assert.equal(installCalls.length, 1)
     assert.equal(installCalls[0].body.skillId, 'skill_987654321')
+  } finally {
+    await service.close()
+  }
+})
+
+test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，端点没下发的只说清原因，不再给复制片段', async () => {
+  const service = await startBazaar({
+    connectorItems: [
+      {
+        id: 'notion',
+        name: 'Notion',
+        transport: 'http',
+        tools: [{ name: 'search' }],
+        stateKey: 'connectable',
+        connected: false,
+        mountable: true,
+        state: { connected: false },
+      },
+      {
+        id: 'wecom',
+        name: '企业微信',
+        transport: 'sse',
+        tools: [],
+        stateKey: 'needs-config',
+        connected: false,
+        mountable: false,
+        state: { connected: false },
+      },
+    ],
+  })
+  try {
+    const ui = await bootScreen(service, 'settings')
+
+    // ① 端点已下发：给「可连接」标签与「连接」按钮，不是「授权」。
+    assert.equal(ui.texts().includes('可连接'), true, 'connectable 要标「可连接」')
+    const connect = ui.find('data-connect', 'workbuddy:notion')
+    assert.notEqual(connect, null, 'connectable 行必须有「连接」按钮')
+    assert.equal(
+      ui.find('data-authorize', 'workbuddy:notion'),
+      null,
+      '能自连的条目不该再给「授权」——豆包的令牌永远不回本机，那条路到不了可用状态',
+    )
+
+    // ② 端点没下发：只给「仅豆包内可用」，不给任何按钮——给了也连不上。
+    assert.equal(ui.texts().includes('仅豆包内可用'), true, '不可挂载的行要说清只能在豆包内使用')
+    assert.equal(
+      ui.find('data-authorize', 'workbuddy:wecom'),
+      null,
+      '没有 mcp_config 的条目不该给「授权」按钮',
+    )
+
+    // ③ 复制片段这类「让用户自己拼配置」的入口已经全删。
+    assert.equal(
+      ui.tree.findAll((node) => node.text.trim().includes('复制片段')).length,
+      0,
+      '「复制片段」是把配置拼装的活推回给用户，界面不该再有这个入口',
+    )
+    assert.equal(ui.tree.findAll((node) => node.text.trim().includes('复制配置片段')).length, 0)
+
+    // ④ 点「连接」发的是 connect 动作（不是 authorize），成功后刷新该库连接器。
+    const before = requestsTo(service, '/connectors/action').length
+    await ui.click('data-connect', 'workbuddy:notion')
+    const after = requestsTo(service, '/connectors/action')
+    assert.equal(after.length, before + 1, '点「连接」必须发一次连接器动作')
+    assert.equal(after.at(-1).body.action, 'connect')
+    assert.equal(after.at(-1).body.id, 'notion')
+    assert.equal(ui.texts().includes('已连接，连接器已挂进宿主 MCP'), true)
+
+    // ⑤ 端点要令牌时弹同一个令牌表单，而不是把 400 直接甩给用户。
+    service.state.connectOutcome = 'needs-token'
+    await ui.click('data-connect', 'workbuddy:notion')
+    assert.notEqual(
+      ui.find('data-connector-token-submit', 'notion'),
+      null,
+      'provider 回 needsToken 时必须弹出令牌表单',
+    )
   } finally {
     await service.close()
   }

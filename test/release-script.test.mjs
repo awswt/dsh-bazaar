@@ -14,7 +14,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { bumpVersion, parseArgs, renderNotes, run, githubToken } from '../scripts/release.mjs'
+import { bumpVersion, parseArgs, renderNotes, run, githubToken, pickPackedEntry } from '../scripts/release.mjs'
 import { tapPassCount } from '../scripts/spawn-util.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -176,4 +176,23 @@ test('tapPassCount reads node:test output and refuses to guess', () => {
   assert.equal(tapPassCount('# tests 213\n# pass 213\n# fail 0\n'), 213)
   assert.equal(tapPassCount('not tap at all'), null)
   assert.equal(tapPassCount(undefined), null)
+})
+
+test('pickPackedEntry 认得 npm pack --json 的两种历史形状', () => {
+  // npm < 12：数组。老版本一直这么打，不能因为升级 npm 就不认。
+  assert.deepEqual(pickPackedEntry([{ filename: 'dsh-bazaar-1.2.7.tgz' }]), {
+    filename: 'dsh-bazaar-1.2.7.tgz',
+  })
+  // npm ≥ 12：按包名分组的对象。这一形状不认的话，产物明明打出来了也会被报成失败。
+  assert.deepEqual(
+    pickPackedEntry({ 'dsh-bazaar': { filename: 'dsh-bazaar-1.2.7.tgz', size: 449254 } }),
+    { filename: 'dsh-bazaar-1.2.7.tgz', size: 449254 },
+  )
+  // 单对象（手动跑 npm 时见过）。
+  assert.deepEqual(pickPackedEntry({ filename: 'x.tgz' }), { filename: 'x.tgz' })
+  // 认不出来就返回 undefined，让调用方报错——这里绝不猜一个文件名出来。
+  assert.equal(pickPackedEntry([]), undefined)
+  assert.equal(pickPackedEntry(null), undefined)
+  assert.equal(pickPackedEntry('dsh-bazaar-1.2.7.tgz'), undefined)
+  assert.equal(pickPackedEntry({ 'dsh-bazaar': 'nope' }), undefined)
 })

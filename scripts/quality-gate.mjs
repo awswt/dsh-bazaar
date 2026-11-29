@@ -25,7 +25,7 @@ import { forward, tapPassCount } from './spawn-util.mjs'
 // 门槛只升不降：它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
 // 口径取「行首 test(/it( 的静态声明数」，与 test/baseline.test.mjs 同一套计数；node --test 实跑会
 // 多 1 条（api-http-chain 的 CHAINS 循环把一条声明展开成两条），所以这里留 1 条余量而不是卡死。
-export const MIN_TESTS = 690
+export const MIN_TESTS = 699
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')
@@ -131,7 +131,10 @@ export async function main() {
   )
 
   // [3/6] 用例：全绿且条数 ≥ MIN_TESTS（口径与 test/baseline.test.mjs 的静态计数一致）。
-  const tests = shell(process.execPath, ['--test', 'test/*.test.mjs'])
+  // `--test-reporter=tap` 是必需的：node 22+ 的默认 spec 报告器输出 `ℹ pass 698`，
+  // 而 tapPassCount 读的是 TAP 的 `# pass 698`。不带这个参数时 pass 恒为 null，
+  // 门禁会把「读不到」当成「没过」——本机 node 26 上真踩过这一条。
+  const tests = shell(process.execPath, ['--test', '--test-reporter=tap', 'test/*.test.mjs'])
   const pass = tapPassCount(tests.stdout)
   const failMatch = /^# fail (\d+)$/m.exec(tests.stdout)
   const failed = failMatch === null ? null : Number(failMatch[1])

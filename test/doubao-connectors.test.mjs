@@ -8,12 +8,14 @@
 // 2. `mcp_config` 不是必有键。读 `it.mcp_config.slice()` 这类写法会 `TypeError`，
 //    而 `typeof undefined === 'undefined'` 恰好让 `hasConfig` 判对 —— 这个巧合要
 //    用测试钉住，避免以后有人「顺手」改成 `!== undefined` 之外的形式。
-// 3. 写动作必须收敛。挂载 MCP server 要写 `cordis.patch.yml` 并热挂，属编排层
-//    `lib/connector-provision.js` 的职责；provider 越权改宿主配置会让「谁改了配置」
-//    无法追溯，所以 8 个真会改宿主状态的动作一律显式报不支持，只留 `copy-config`
-//    产出可粘贴片段。
+// 3. 写动作必须走编排层，不能自己拼配置。挂载 MCP server 要写 `cordis.patch.yml` 并热挂，
+//    这件事由 `lib/connector-provision.js` 统一做（entry id、server name、模板转义、串行写盘
+//    都在那里），provider 只负责把「哪一条连接器」翻译成「一份 spec」再交给它。所以
+//    `connect`/`disconnect`/`enable`/`disable` 必须注入 provisioner 才动手；没注入时明确
+//    报「挂载通道不可用」，绝不写一份「看起来已连接」的记录。
 // 4. `dz_` 前缀是刻意的：`bz_` 已被 bazaar/workbuddy 占用，同前缀会让两家的
-//    server 名在同一份 patch 里互相覆盖。
+//    server 名在同一份 patch 里互相覆盖。注意 `buildPatchSnippet` 的 `dz_` 只是「手工粘贴
+//    片段」用的名字，真正挂载时 server name 由 provisioner 的 `serverNameFor` 派生（`bz_` 前缀）。
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -25,6 +27,7 @@ import {
   createDoubaoConnectors,
   describeConnector,
 } from '../lib/providers/doubao/connectors.js'
+import { buildEntry, entryIdFor, serverNameFor } from '../lib/connector-provision.js'
 import { tempDir } from './temp.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -122,8 +125,75 @@ function fakeHttp(options = {}) {
   }
 }
 
-function domainOf(options) {
-  return createDoubaoConnectors({ http: fakeHttp(options) })
+/**
+ * 假挂载通道：entry id 与 server name 直接用真实的纯函数派生，这样断言里出现的名字
+ * 就是生产环境里会写进 `cordis.patch.yml` 的那个名字，不会出现「测试里好看、线上撞名」。
+ * `mounted` 是可传入的初值，用来驱动「已连接」态。
+ */
+function fakeProvisioner(options = {}) {
+  const calls = []
+  const mounted = new Set(options.mounted ?? [])
+  return {
+    calls,
+    mounted,
+    entryIdFor,
+    serverNameFor,
+    buildEntry,
+    async connect({ id, spec }) {
+      calls.push({ op: 'connect', id, spec })
+      mounted.add(id)
+      return {
+        ok: true,
+        persisted: true,
+        applied: options.applied !== false,
+        created: mounted.size === 1,
+      }
+    },
+    async disconnect({ id, serverName }) {
+      calls.push({ op: 'disconnect', id, serverName })
+      mounted.delete(id)
+      return { ok: true, applied: true, persisted: true, removed: true }
+    },
+    async setDisabled(id, value) {
+      calls.push({ op: 'setDisabled', id, value })
+      if (mounted.has(id) === false) return { ok: true, applied: false, reason: 'not-mounted' }
+      return { ok: true, applied: true }
+    },
+    async status(ids) {
+      return {
+        ok: true,
+        mounted: ids.filter((id) => mounted.has(id)),
+        missing: ids.filter((id) => mounted.has(id) === false),
+      }
+    },
+  }
+}
+
+/** 假凭据通道：只记写入，`configured` 由调用方指定。 */
+function fakeCredentials(options = {}) {
+  const writes = []
+  return {
+    writes,
+    describe() {
+      return { configured: options.configured === true, source: 'memory', writable: true }
+    },
+    write(ref, value) {
+      writes.push({ ref, value })
+      return { ok: true }
+    },
+    read() {
+      return ''
+    },
+  }
+}
+
+function domainOf(options = {}) {
+  return createDoubaoConnectors({
+    http: fakeHttp(options),
+    provisioner: options.provisioner,
+    credentials: options.credentials,
+    sessionEnabledFor: options.sessionEnabledFor,
+  })
 }
 
 test('有明文 mcp_config 的连接器判为 connectable，端点与传输方式都带出来', () => {
@@ -156,7 +226,7 @@ test('没有 mcp_config 的连接器判为 needs-config，并说明为什么本�
   assert.equal(item.url, '')
   assert.equal(item.serverName, '')
   assert.equal(item.lastReason.code, 'needs-config')
-  assert.match(item.lastReason.message, /豆包侧 OAuth/)
+  assert.match(item.lastReason.message, /mcp_config 没有下发到本机/)
 })
 
 test('端点存在但为空串时同样判 needs-config（有 config 不等于能连）', () => {
@@ -320,16 +390,149 @@ test('connectorAction 空 action 报 PARAM_INVALID，并列出全部可接受动
   }
 })
 
-test('5 个会改宿主状态的动作一律报 CONNECTOR_ACTION_UNSUPPORTED，不假装连上', async () => {
+test('只剩 remove 一个动作报 CONNECTOR_ACTION_UNSUPPORTED：其余写动作现在真做', async () => {
   const domain = domainOf()
-  for (const action of ['remove', 'connect', 'disconnect', 'enable', 'disable']) {
-    const outcome = await domain.connectorAction({ action, connectorId: NOTION })
-    assert.equal(outcome.ok, false, action + ' 不该成功')
-    assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED', action + ' 的码不对')
-    // 提示必须把出路说清楚，否则用户只知道「不行」不知道「怎么办」。
-    assert.match(outcome.message, /authorize/)
-    assert.match(outcome.message, /copy-config/)
-  }
+  const outcome = await domain.connectorAction({ action: 'remove', connectorId: NOTION })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
+  // 提示必须把出路说清楚，否则用户只知道「不行」不知道「怎么办」。
+  assert.match(outcome.message, /authorize/)
+  assert.match(outcome.message, /copy-config/)
+})
+
+test('没注入 provisioner 时 connect 明确报挂载通道不可用，不写一份「看起来已连接」的记录', async () => {
+  const domain = domainOf()
+  const outcome = await domain.connectorAction({ action: 'connect', connectorId: NOTION })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_HOT_APPLY')
+  assert.match(outcome.message, /挂载通道不可用/)
+})
+
+test('connect 把连接器真的挂进宿主：server name 走 provisioner 派生，spec 里带 expandTemplates', async () => {
+  const provisioner = fakeProvisioner()
+  const domain = domainOf({ provisioner })
+  const outcome = await domain.connectorAction({ action: 'connect', connectorId: NOTION })
+  assert.equal(outcome.ok, true, '挂载该成功：' + outcome.message)
+  assert.equal(outcome.action, 'connect')
+  assert.equal(outcome.done, true)
+  assert.equal(outcome.applied, true)
+  assert.equal(outcome.entryId, entryIdFor('doubao', NOTION))
+  assert.equal(outcome.serverName, serverNameFor('doubao', NOTION, ''))
+
+  const call = provisioner.calls.find((row) => row.op === 'connect')
+  assert.notEqual(call, undefined)
+  assert.equal(call.id, entryIdFor('doubao', NOTION))
+  // 端点与传输方式必须原样交给编排层，不能在 provider 里再猜一遍。
+  assert.equal(call.spec.url, 'https://mcp.notion.com/mcp')
+  assert.equal(call.spec.transport, 'streamable-http')
+  // expandTemplates 漏写，`${credential:...}` 会原样发给 MCP server —— 这条必须钉死。
+  assert.equal(call.spec.expandTemplates, true)
+  // oauth 类的令牌在豆包侧，本机不塞 Authorization。
+  assert.equal('Authorization' in (call.spec.headers ?? {}), false)
+})
+
+test('connect 对没有 mcp_config 的连接器直接拒绝，并说清只能去豆包客户端用', async () => {
+  const provisioner = fakeProvisioner()
+  const domain = domainOf({ provisioner })
+  const outcome = await domain.connectorAction({ action: 'connect', connectorId: WECOM })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
+  assert.match(outcome.message, /没有可用的 mcp_config/)
+  assert.equal(provisioner.calls.length, 0, '不可挂载的条目不该被写进宿主')
+})
+
+test('需要令牌的连接器先返 needsToken 让面板弹表单，填完才真挂', async () => {
+  const provisioner = fakeProvisioner()
+  const credentials = fakeCredentials()
+  // 夹具里 Notion 是 oauth（免令牌），这里换一条 auth_type=api-key 的连接器。
+  const raw = fixtureOf(NOTION)
+  const apiKeyConnector = { ...raw, connector_id: 'api-key-one', auth_type: 3 }
+  const described = describeConnector(apiKeyConnector, {})
+  assert.equal(described.authType, 'api-key')
+
+  // 直接调 provider 内部的 connect 分支：先用一条自造的 api-key 连接器替换市场夹具。
+  const scoped = createDoubaoConnectors({
+    http: fakeHttp({
+      pages: [[{ plugin_id: 'p1', display_name: '办公', connectors: [apiKeyConnector] }]],
+    }),
+    provisioner,
+    credentials,
+  })
+  const ask = await scoped.connectorAction({ action: 'connect', connectorId: 'api-key-one' })
+  assert.equal(ask.ok, true)
+  assert.equal(ask.needsToken, true)
+  assert.equal(ask.done, false)
+  assert.equal(ask.credentialLabel, '访问令牌')
+  assert.equal(credentials.writes.length, 0, '没填令牌就不该写凭据')
+
+  const filled = await scoped.connectorAction({
+    action: 'connect',
+    connectorId: 'api-key-one',
+    token: 'sk-test-123',
+  })
+  assert.equal(filled.ok, true)
+  assert.equal(filled.done, true)
+  assert.equal(credentials.writes.length, 1)
+  assert.equal(credentials.writes[0].value, 'sk-test-123')
+  const call = provisioner.calls.find((row) => row.op === 'connect')
+  // 令牌必须走凭据模板，不能明文进 patch。
+  assert.equal(
+    call.spec.headers.Authorization,
+    'Bearer ${credential:' + credentials.writes[0].ref + '}',
+  )
+  assert.equal(call.spec.expandTemplates, true)
+})
+
+test('disconnect 把连接器从宿主摘掉，enable/disable 只在已挂载时生效', async () => {
+  const provisioner = fakeProvisioner({ mounted: [entryIdFor('doubao', NOTION)] })
+  const domain = domainOf({ provisioner })
+
+  const disabled = await domain.connectorAction({ action: 'disable', connectorId: NOTION })
+  assert.equal(disabled.ok, true)
+  assert.equal(disabled.applied, true)
+
+  const off = await domain.connectorAction({ action: 'disconnect', connectorId: NOTION })
+  assert.equal(off.ok, true)
+  assert.equal(off.removed, true)
+  assert.equal(off.serverName, serverNameFor('doubao', NOTION, ''))
+
+  // 已经摘掉了再停用：如实说「还没挂进宿主」，不假装成功。
+  const orphan = await domain.connectorAction({ action: 'disable', connectorId: NOTION })
+  assert.equal(orphan.ok, true)
+  assert.equal(orphan.applied, false)
+  assert.match(orphan.message, /还没挂进宿主/)
+})
+
+test('decorate 把已挂载的条目翻成 connected，把本会话停用的翻成 session-disabled', async () => {
+  const provisioner = fakeProvisioner({ mounted: [entryIdFor('doubao', NOTION)] })
+  const domain = domainOf({
+    provisioner,
+    sessionEnabledFor: (sessionId, connectorId) => !(sessionId === 's1' && connectorId === NOTION),
+  })
+
+  const plain = await domain.listConnectors({})
+  const notion = plain.items.find((item) => item.id === NOTION)
+  assert.equal(notion.stateKey, 'connected')
+  assert.equal(notion.connected, true)
+  assert.equal(notion.stateDetail.connected, true)
+
+  const paused = await domain.listConnectors({ sessionId: 's1' })
+  const pausedNotion = paused.items.find((item) => item.id === NOTION)
+  // 停用优先于已连接：面板上那个开关必须真的能翻过来。
+  assert.equal(pausedNotion.stateKey, 'session-disabled')
+  assert.equal(pausedNotion.stateDetail.sessionDisabled, true)
+
+  const baidu = paused.items.find((item) => item.id === BAIDU_PAN)
+  assert.equal(baidu.stateKey, 'connectable')
+  assert.equal(baidu.connected, false)
+})
+
+test('getConnector 单条也过 decorate：列表说已连接，点进去不能变成需授权', async () => {
+  const provisioner = fakeProvisioner({ mounted: [entryIdFor('doubao', NOTION)] })
+  const domain = domainOf({ provisioner })
+  const outcome = await domain.getConnector({ id: NOTION })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.item.stateKey, 'connected')
 })
 
 test('action=authorize 把上游链接交出去，并如实标成「豆包侧可用」而不是「已连接」', async () => {
