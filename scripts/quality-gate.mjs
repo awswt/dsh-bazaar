@@ -23,14 +23,17 @@ import { forward, tapPassCount } from './spawn-util.mjs'
 // 1.1.0 入仓时是 226 条；1.2.0 引入豆包 provider 后升到 672；1.2.2 补三条缓存失效用例后升到 677；
 // 1.2.5 补连接器授权七条用例后升到 684；1.2.22 补连接器动作判定五条用例后升到 789；1.2.23 补死导出守卫与豆包白名单覆盖后升到 791；
 // 1.2.25 把 ComposerEntry 的锚点测量抽成 usePopoverAnchor 并补四条用例后升到 799；
-// 1.2.27 把「这个域还能不能问远端」的三处判定（输入防抖 / 切分类 / 清空搜索）从两个屏
-// 收成 supportsRemoteSearch / reloadOnCategory / hasRemoteFilter，补四条用例后升到 807。
 // 1.2.26 把三屏各抄一份的提示条与两屏各抄一份的搜索防抖抽成 openNoticeScope / openDebounce，
-// 补四条用例后升到 803。
+// 补四条用例后升到 803；
+// 1.2.27 把「这个域还能不能问远端」的三处判定（输入防抖 / 切分类 / 清空搜索）从两个屏
+// 收成 supportsRemoteSearch / reloadOnCategory / hasRemoteFilter，补四条用例后升到 807；
+// 1.2.28 把「本会话启用哪几家库」的增删、读 id 列表、新会话自动全选、以及切换本身
+// 收成 toggleInList / activeProviderIds / autoActivatePlan / createActiveSwitcher，
+// 补四条用例后升到 811。
 // 门槛只升不降：它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
 // 口径取「行首 test(/it( 的静态声明数」，与 test/baseline.test.mjs 同一套计数；node --test 实跑会
 // 多 1 条（api-http-chain 的 CHAINS 循环把一条声明展开成两条），所以这里留 1 条余量而不是卡死。
-export const MIN_TESTS = 807
+export const MIN_TESTS = 811
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')
