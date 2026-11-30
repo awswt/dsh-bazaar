@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 779 cases it arrived with', () => {
+test('the suite carries at least the 784 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 779, `expected ≥779 declared cases, got ${total}`)
+  assert.ok(total >= 784, `expected ≥784 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -177,6 +177,9 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 1.2.20：两条路由树共用的前置闸（405 / 同源 403 / 读体 400）收进 lib/http.js，
   // 22 处手写样板清零；这条用例守的是三件闸的形状与放行条件。
   'test/http-gates.test.mjs',
+  // 1.2.21：市场内联认证四动作提成共用模块，两屏只注入差异（scope / refresh /
+  // getCurrent）。分片源在 `/lib/client/` 免检目录里，所以只登记用例。
+  'test/inline-auth-kit.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
