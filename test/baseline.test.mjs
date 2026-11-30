@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 799 cases it arrived with', () => {
+test('the suite carries at least the 803 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 799, `expected ≥799 declared cases, got ${total}`)
+  assert.ok(total >= 803, `expected ≥803 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -195,6 +195,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 抽成 `usePopoverAnchor`。它自己只取决于三件事：量哪个节点、点在哪算「里面」、
   // 什么时候关——留在原地时改胶囊任何一处都要穿过它才能读到 render。
   'test/popover-anchor.test.mjs',
+  // 提示条与搜索防抖的共用 scope：抽之前三屏各抄一份提示条逻辑，其中设置页那份
+  // 根本没有定时器（提示条永久留在屏幕上）；两屏各抄一份防抖，「回车前取消待发
+  // timer」这一步少清一次就会按旧词、新词各查一遍。两条都不是渲染问题，两屏 e2e
+  // 照不到——只能直接驱动 scope。
+  'test/notice-scope.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
