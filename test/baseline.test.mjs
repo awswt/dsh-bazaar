@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 892 cases it arrived with', () => {
+test('the suite carries at least the 897 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 892, `expected ≥892 declared cases, got ${total}`)
+  assert.ok(total >= 897, `expected ≥897 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -256,6 +256,14 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 一半驱函数、一半静态扫三屏，判据钉在「谁直接挂了 ConfirmDialog」而不是 onCancel 这个名字
   // （后者别的对话框也在用，拿它当判据会误伤 ConnectorTokenDialog / InlineAuthBox）。
   'test/confirm-dialog.test.mjs',
+  // 「哪些错误码算需要人再授权一次」原先有三份后端实现（workbuddy 的 isAuthFailure、
+  // connector-store 内联在 OAuth catch 里的同一组码、webui 的 FAILURE_STATUS 把五个码映射
+  // 401）加一份前端实现，成员各不相同。分歧是有后果的：把 CREDENTIALS_MISSING 当成「需要
+  // 授权」，宿主没装凭据服务时面板会弹一个永远登录不成功的框；把 LOGIN_EXPIRED 算进去，
+  // 一次扫码超时会让市场分区顶着「未认证」标签。收敛到 lib/provider/errors.js 的
+  // isAuthRequiredCode() 后，这条用例一半驱函数钉成员集，一半静态对账钉住「后端只剩一份
+  // 清单」与「前端那份逐字一致」。
+  'test/auth-required-codes.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
