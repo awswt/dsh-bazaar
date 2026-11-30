@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 868 cases it arrived with', () => {
+test('the suite carries at least the 874 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 868, `expected ≥868 declared cases, got ${total}`)
+  assert.ok(total >= 874, `expected ≥874 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -235,6 +235,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 空串，和「一个专家都没用过」长得一样。而面板承载专家与分类两组数据，读不到就整片
   // 退回「没有专家」+「内置分类」，是一个看起来完全正常的空态。
   'test/panel-loader.test.mjs',
+  // 分页参数归一原先有四份实现（workbuddy 上限 24、豆包 experts 与 skills 各一份上限 60、
+  // webui 目录视图第三份手写 `Math.min(..., 60)`），四个上限四个默认值，改一处不生效。
+  // 收敛到 `lib/util.js` 的 clampPage/clampPageSize 后，这条用例除了驱函数本身，还静态扫
+  // 那四个文件，确认没人又长出第五份。
+  'test/pagination-clamp.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
