@@ -12,12 +12,13 @@
 //    只做 host 精确匹配（没有通配），漏一个 host 的表现是「某个连接器连不上」，很难查。
 // 4. `registerDoubaoProvider` 拿不到注册表时必须返回 skipped 而不是抛错：它在 `apply()`
 //    里是 `void` 调用的，抛出去会中断整个插件的加载，两屏都变成「读取失败」。
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { declarationOf, methodSurface, validateContract } from '../lib/provider/contract.js'
 import { createProviderRegistry } from '../lib/provider/registry.js'
-import { DOUBAO_HOSTS } from '../lib/providers/doubao/hosts.js'
+import { DOUBAO_CORE_HOSTS, DOUBAO_HOSTS } from '../lib/providers/doubao/hosts.js'
 import {
   DISPLAY_NAME,
   PROVIDER_ID,
@@ -91,6 +92,21 @@ test('allowHosts 带上全部豆包 host，且宿主给的集合会被并入', a
   const merged = await providerWith({ allowHosts: ['acc-1258344699.cos.accelerate.myqcloud.com'] })
   assert.equal(merged.allowHosts.length, DOUBAO_HOSTS.length + 1)
   assert.equal(merged.allowHosts.includes('acc-1258344699.cos.accelerate.myqcloud.com'), true)
+})
+
+test('豆包自有域都在白名单里，且清单覆盖夹具里的每一个 host', () => {
+  // 夹具 `test/fixtures/doubao/connector-hosts.json` 是白名单的独立副本：它来自实测的
+  // 161 个连接器端点去重，白名单少写一个 host 就会在真实使用时撞 `BAZAAR_HOST_DENIED`。
+  // 两条断言缺一不可——只比自有域会漏掉连接器域，只比夹具会漏掉豆包自己的接口域。
+  for (const host of DOUBAO_CORE_HOSTS) {
+    assert.equal(DOUBAO_HOSTS.includes(host), true, '白名单里缺豆包自有域 ' + host)
+  }
+  const fixture = JSON.parse(
+    readFileSync(new URL('./fixtures/doubao/connector-hosts.json', import.meta.url), 'utf8'),
+  )
+  assert.ok(fixture.length > 0, '夹具是空的，这条用例会变成空转')
+  const missing = fixture.filter((host) => !DOUBAO_HOSTS.includes(host))
+  assert.deepEqual(missing, [], '白名单漏掉了夹具里的 host：\n' + missing.join('\n'))
 })
 
 test('allowHosts 去重且统一小写，重复项不会让声明变长', async () => {

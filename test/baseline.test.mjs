@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 789 cases it arrived with', () => {
+test('the suite carries at least the 791 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 789, `expected ≥789 declared cases, got ${total}`)
+  assert.ok(total >= 791, `expected ≥791 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -184,6 +184,9 @@ const ENFORCED_BY_CONSTRUCTION = [
   // `lib/client/20-utils.js` 的 connectorActionPlan()；屏 A 的 ConnectorBlock 是
   // 从未删除的第二套判定，两屏已经漂移（external 一边有清除授权、一边没有）。
   'test/connector-action-plan.test.mjs',
+  // 1.2.23：死导出守卫。`CONNECTOR_STATES` 与 `providerRouteOf` 都曾长期零消费——
+  // 前者被改成转发后没人 import，后者从写下的那天起没人调过。
+  'test/dead-exports.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
