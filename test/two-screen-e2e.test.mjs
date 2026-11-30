@@ -588,6 +588,19 @@ function createBazaar(config) {
           })
           return true
         }
+        // disconnect 的信封与真实 provider 对齐：`removed`/`applied` 平铺在顶层
+        // （`ok()` 就是平铺），前端 kit 直接读这两个字段分三档文案。
+        if (body.action === 'disconnect') {
+          sendJson(response, 200, {
+            ok: true,
+            action: 'disconnect',
+            done: true,
+            removed: state.disconnectOutcome !== 'absent',
+            applied: state.disconnectOutcome !== 'pending-restart',
+            id: body.id,
+          })
+          return true
+        }
         sendJson(response, 200, {
           ok: true,
           action: body.action,
@@ -1539,18 +1552,22 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
 
     // ① 端点已下发：给「可连接」标签与「连接」按钮，不是「授权」。
     assert.equal(ui.texts().includes('可连接'), true, 'connectable 要标「可连接」')
-    const connect = ui.find('data-connect', 'workbuddy:notion')
+    const connect = ui.find('data-connect-connector', 'workbuddy:notion')
     assert.notEqual(connect, null, 'connectable 行必须有「连接」按钮')
     assert.equal(
-      ui.find('data-authorize', 'workbuddy:notion'),
+      ui.find('data-authorize-connector', 'workbuddy:notion'),
       null,
       '能自连的条目不该再给「授权」——豆包的令牌永远不回本机，那条路到不了可用状态',
     )
 
     // ② 端点没下发：只给「仅豆包内可用」，不给任何按钮——给了也连不上。
-    assert.equal(ui.texts().includes('仅豆包内可用'), true, '不可挂载的行要说清只能在豆包内使用')
     assert.equal(
-      ui.find('data-authorize', 'workbuddy:wecom'),
+      ui.texts().includes('只能在豆包内使用'),
+      true,
+      '不可挂载的行要说清只能在豆包内使用',
+    )
+    assert.equal(
+      ui.find('data-authorize-connector', 'workbuddy:wecom'),
       null,
       '没有 mcp_config 的条目不该给「授权」按钮',
     )
@@ -1565,7 +1582,7 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
 
     // ④ 点「连接」发的是 connect 动作（不是 authorize），成功后刷新该库连接器。
     const before = requestsTo(service, '/connectors/action').length
-    await ui.click('data-connect', 'workbuddy:notion')
+    await ui.click('data-connect-connector', 'workbuddy:notion')
     const after = requestsTo(service, '/connectors/action')
     assert.equal(after.length, before + 1, '点「连接」必须发一次连接器动作')
     assert.equal(after.at(-1).body.action, 'connect')
@@ -1574,7 +1591,7 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
 
     // ⑤ 端点要令牌时弹同一个令牌表单，而不是把 400 直接甩给用户。
     service.state.connectOutcome = 'needs-token'
-    await ui.click('data-connect', 'workbuddy:notion')
+    await ui.click('data-connect-connector', 'workbuddy:notion')
     assert.notEqual(
       ui.find('data-connector-token-submit', 'notion'),
       null,
@@ -1658,6 +1675,105 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     const calls = requestsTo(service, '/skill-uninstall')
     assert.equal(calls.length, 1, '确认后只发一次')
     assert.equal(calls[0].body.slug, 'pdf', '卸载按 slug 定位目录，不能拿市场 id 去删')
+  } finally {
+    await service.close()
+  }
+})
+
+test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过确认框（两屏共用同一判定）', async () => {
+  // 这块此前零覆盖：`RowActions` 的已连接分支只给「停用」，没有任何断开入口，
+  // 而 `docs/connector-market.md` 的权限矩阵写的是「主按钮 本会话停用 / 次按钮 断开」。
+  // 判定收敛到 `connectorActionPlan()` 之后两屏同时拿到断开，这里守屏 B 的那一半。
+  const service = await startBazaar({
+    initialized: false,
+    disabledProviders: new Set(['demo']),
+    connectorItems: [
+      {
+        id: 'notion',
+        name: 'Notion',
+        transport: 'http',
+        tools: [{ name: 'search' }],
+        stateKey: 'connected',
+        connected: true,
+        mountable: true,
+        state: { connected: true },
+      },
+      {
+        id: 'figma',
+        name: 'Figma',
+        transport: 'http',
+        tools: [],
+        stateKey: 'connectable',
+        connected: false,
+        mountable: true,
+        state: { connected: false },
+      },
+    ],
+  })
+  try {
+    const ui = await bootScreen(service, 'composer')
+    await ui.click('data-kind', 'connector')
+
+    // ① 已连接行：主按钮是「停用」（本会话级），次按钮是「断开」（真卸挂载）。
+    const disconnect = await ui.waitFor('data-disconnect-connector', 'workbuddy:notion')
+    assert.notEqual(disconnect, null, '已连接的连接器必须给「断开」——这是权限矩阵里的次按钮')
+    assert.equal(disconnect.text.trim(), '断开')
+    assert.notEqual(ui.find('data-toggle-connector', 'notion'), null, '主按钮仍是本会话「停用」')
+
+    // ② 可连接行不该冒出断开：两个动作的语义差一层（一个挂端点、一个卸挂载）。
+    assert.equal(
+      ui.find('data-disconnect-connector', 'workbuddy:figma'),
+      null,
+      '可连接的行不能给「断开」——它本来就还没挂上',
+    )
+
+    // ③ 断开是不可逆的（卸挂载 + 删令牌），点一下必须只弹确认框，不发请求。
+    const before = requestsTo(service, '/connectors/action').length
+    await ui.harness.fire(disconnect, 'onClick', {})
+    await ui.settle()
+    const dialog = ui.tree.find(
+      (node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true',
+    )
+    assert.notEqual(dialog, null, '断开必须先弹确认框')
+    assert.equal(dialog.text.includes('断开连接器'), true, '确认框标题要说明动作')
+    assert.equal(dialog.text.includes('Notion'), true, '确认文案要写出是哪一条连接器')
+    assert.equal(
+      requestsTo(service, '/connectors/action').length,
+      before,
+      '只弹确认框、还没点确认时不得发请求',
+    )
+
+    // ④ 取消：一个字节都不动。
+    const cancel = dialog.find(
+      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
+    )
+    assert.notEqual(cancel, null)
+    await ui.harness.fire(cancel, 'onClick', {})
+    await ui.settle()
+    assert.equal(requestsTo(service, '/connectors/action').length, before, '取消后不得发出断开请求')
+
+    // ⑤ 确认：发一次 disconnect，动作名与 id 都要对。
+    await ui.harness.fire(ui.find('data-disconnect-connector', 'workbuddy:notion'), 'onClick', {})
+    await ui.settle()
+    await ui.click('data-confirm', 'disconnect-connector')
+    await ui.settle()
+    const writes = requestsTo(service, '/connectors/action').slice(before)
+    assert.equal(writes.length, 1, '确认后只发一次断开')
+    assert.equal(writes[0].body.action, 'disconnect')
+    assert.equal(writes[0].body.id, 'notion')
+    assert.equal(ui.texts().includes('已断开连接器'), true, '成功后要说清结果')
+
+    // ⑥ 幂等成功（本来就没挂载）不能报成失败——provider 回 `removed:false`。
+    service.state.disconnectOutcome = 'absent'
+    await ui.harness.fire(ui.find('data-disconnect-connector', 'workbuddy:notion'), 'onClick', {})
+    await ui.settle()
+    await ui.click('data-confirm', 'disconnect-connector')
+    await ui.settle()
+    assert.equal(
+      ui.texts().includes('本来就没有挂载'),
+      true,
+      'removed:false 是幂等成功，不能说成失败',
+    )
   } finally {
     await service.close()
   }

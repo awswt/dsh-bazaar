@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 784 cases it arrived with', () => {
+test('the suite carries at least the 789 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 784, `expected ≥784 declared cases, got ${total}`)
+  assert.ok(total >= 789, `expected ≥789 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -180,6 +180,10 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 1.2.21：市场内联认证四动作提成共用模块，两屏只注入差异（scope / refresh /
   // getCurrent）。分片源在 `/lib/client/` 免检目录里，所以只登记用例。
   'test/inline-auth-kit.test.mjs',
+  // 1.2.22：连接器「状态标签 + 动作按钮」的判定从两屏各自的分支收敛成
+  // `lib/client/20-utils.js` 的 connectorActionPlan()；屏 A 的 ConnectorBlock 是
+  // 从未删除的第二套判定，两屏已经漂移（external 一边有清除授权、一边没有）。
+  'test/connector-action-plan.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
