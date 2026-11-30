@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 795 cases it arrived with', () => {
+test('the suite carries at least the 799 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 795, `expected ≥795 declared cases, got ${total}`)
+  assert.ok(total >= 799, `expected ≥799 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -191,6 +191,10 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 程序承载」，但表本身不执行——`aria-required`、`aria-controls`、roving tabIndex
   // 漏掉时界面「看起来没问题」，读屏侧什么都没有。这条用例把那张表变成可判定条件。
   'test/a11y-semantics.test.mjs',
+  // 1.2.25：`ComposerEntry` 932 行、17 个 state，第一步先把 75 行纯 DOM 的锚点测量
+  // 抽成 `usePopoverAnchor`。它自己只取决于三件事：量哪个节点、点在哪算「里面」、
+  // 什么时候关——留在原地时改胶囊任何一处都要穿过它才能读到 render。
+  'test/popover-anchor.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
