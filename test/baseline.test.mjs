@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 811 cases it arrived with', () => {
+test('the suite carries at least the 815 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 811, `expected ≥811 declared cases, got ${total}`)
+  assert.ok(total >= 815, `expected ≥815 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -208,6 +208,10 @@ const ENFORCED_BY_CONSTRUCTION = [
   // （后者在回填后必然返回空数组，表现为刚勾上的库当场从胶囊里消失）；新会话自动
   // 全选一份内联 POST、一份复用切换函数，副作用不同。
   'test/provider-selection.test.mjs',
+  // 域取数状态的八字段原先在两个屏手写六次，字段集互不一致：retryGroup 的 loading
+  // 只写三字段，hasMore 变 undefined，下游 `current.hasMore !== true` 静默早退——
+  // 「点一次单库重试，加载更多按钮就没了」。合并分组也是两份，一份去重一份不去重。
+  'test/domain-state.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
