@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 851 cases it arrived with', () => {
+test('the suite carries at least the 856 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 851, `expected ≥851 declared cases, got ${total}`)
+  assert.ok(total >= 856, `expected ≥856 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -224,6 +224,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 取数中与取数失败的收场：旧实现三种写法——换搜索词保住全部字段、单库重试只保 groups、
   // 胶囊整域加载连 groups 都不保；失败侧一处整域换错误页、一处只弹提示不改 phase。
   'test/domain-carry.test.mjs',
+  // 「读 Provider 集合」原先两个屏各一份，三处漂移：成功分支一处不写 `message`
+  // （退化成 `undefined`）、失败分支一处 `void error` 把原因吞掉且根本没有 error 态
+  // 渲染（三个胶囊的数字全变 0，看起来像「我什么都没选」）、自动全选一处内联
+  // `postJson` 一处复用 `applyActive`（前者没有回填、没有 tick、没有换库后作废域缓存）。
+  'test/provider-loader.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
