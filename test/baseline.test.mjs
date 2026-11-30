@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 722 cases it arrived with', () => {
+test('the suite carries at least the 728 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 722, `expected ≥722 declared cases, got ${total}`)
+  assert.ok(total >= 728, `expected ≥728 declared cases, got \${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {

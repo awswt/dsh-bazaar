@@ -14,7 +14,16 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { bumpVersion, parseArgs, renderNotes, run, githubToken, pickPackedEntry } from '../scripts/release.mjs'
+import {
+  bumpVersion,
+  parseArgs,
+  renderNotes,
+  run,
+  githubToken,
+  credentialManagerToken,
+  passwordOf,
+  pickPackedEntry,
+} from '../scripts/release.mjs'
 import { tapPassCount } from '../scripts/spawn-util.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -170,6 +179,76 @@ test('githubToken reads the token from the environment and prefers GITHUB_TOKEN'
     if (savedGh === undefined) delete process.env.GH_TOKEN
     else process.env.GH_TOKEN = savedGh
   }
+})
+
+test('passwordOf parses credential output and refuses empty values', () => {
+  assert.equal(passwordOf('protocol=https\nhost=github.com\nusername=awswt\npassword=gho_abc\n'), 'gho_abc')
+  // 反向控制：没有 password 行、password 为空串，都必须判成「没拿到」，不能把空串当令牌发出去。
+  assert.equal(passwordOf('protocol=https\nhost=github.com\n'), null)
+  assert.equal(passwordOf('password=\n'), null)
+  assert.equal(passwordOf(undefined), null)
+})
+
+/** 造一个假的 spawnSync：按命令前缀决定返回什么，并记录每次调用。 */
+function fakeSpawn(byCommand) {
+  const calls = []
+  const spawn = (command, args, options) => {
+    calls.push({ command, args, options })
+    const handler = byCommand(command, args)
+    return handler === undefined ? { status: 1, stdout: '', stderr: '' } : handler
+  }
+  return { spawn, calls }
+}
+
+test('githubToken falls back to the credential-manager executable when git has no helper', () => {
+  // 真回归：本机 shell 的 git 是 niugit，`git credential fill` 报
+  // `git: 'credential-manager' is not a git command` 并以 1 退出，而 Windows
+  // 凭据管理器里存着可用令牌——不兜底就会在发版最后一步硬失败。
+  const { spawn, calls } = fakeSpawn(command => {
+    if (command === 'git') return { status: 1, stdout: '', stderr: "git: 'credential-manager' is not a git command" }
+    return { status: 0, stdout: 'protocol=https\nhost=github.com\npassword=gho_from_gcm\n', stderr: '' }
+  })
+  const env = { ProgramFiles: 'C:\\FakeProgramFiles' }
+  assert.equal(githubToken({ spawn, env, platform: 'win32' }), 'gho_from_gcm')
+  // 两次调用：先 git，再 GCM；且 GCM 拿到的是 `get` 子命令与 stdin 注入的凭据请求。
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1].args, ['get'])
+  assert.match(String(calls[1].options.input), /host=github\.com/)
+  assert.match(calls[1].command, /git-credential-manager\.exe$/)
+})
+
+test('githubToken does not touch the credential-manager executable when git answers', () => {
+  // 反向控制：上一条若只是「随便调一次就返回」，这条会失败——git 成功时不该再 spawn 第二个进程。
+  const { spawn, calls } = fakeSpawn(command =>
+    command === 'git' ? { status: 0, stdout: 'password=gho_from_git\n', stderr: '' } : undefined,
+  )
+  assert.equal(githubToken({ spawn, env: {}, platform: 'win32' }), 'gho_from_git')
+  assert.equal(calls.length, 1)
+})
+
+test('credentialManagerToken reports null when every candidate fails or throws', () => {
+  // 候选路径全部失败（非零退出）与 spawn 本身抛错（ENOENT）都必须折成 null，不能抛穿。
+  const failing = fakeSpawn(() => ({ status: 1, stdout: '', stderr: '' }))
+  assert.equal(credentialManagerToken({ spawn: failing.spawn, env: { GCM_PATH: 'C:\\nope\\gcm.exe' }, platform: 'win32' }), null)
+  // win32 上候选不止 GCM_PATH：给的那个失败后还会试 Git 的标准安装位置，
+  // 全部失败才返回 null——第一个必须是显式指定的那个。
+  assert.equal(failing.calls.length, 3)
+  assert.equal(failing.calls[0].command, 'C:\\nope\\gcm.exe')
+
+  const throwing = fakeSpawn(() => ({ error: new Error('ENOENT'), status: null, stdout: '', stderr: '' }))
+  assert.equal(credentialManagerToken({ spawn: throwing.spawn, env: {}, platform: 'linux' }), null)
+  // 非 Windows 且没给 GCM_PATH 时没有候选可试，不该 spawn 任何东西。
+  assert.equal(throwing.calls.length, 0)
+})
+
+test('credentialManagerToken prefers GCM_PATH over the well-known install paths', () => {
+  const { spawn, calls } = fakeSpawn(() => ({ status: 0, stdout: 'password=gho_env_path\n', stderr: '' }))
+  assert.equal(
+    credentialManagerToken({ spawn, env: { GCM_PATH: 'D:\\tools\\gcm.exe', ProgramFiles: 'C:\\Program Files' }, platform: 'win32' }),
+    'gho_env_path',
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].command, 'D:\\tools\\gcm.exe')
 })
 
 test('tapPassCount reads node:test output and refuses to guess', () => {

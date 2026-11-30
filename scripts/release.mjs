@@ -201,27 +201,79 @@ function renderNotes({ version, previous, artifact, testCount, testFilesCount, c
   return `${lines.join('\n')}\n`
 }
 
+const CREDENTIAL_INPUT = 'protocol=https\nhost=github.com\n\n'
+
 /**
- * GitHub token 只从环境变量或 git credential 动态读取——绝不写进源码、文档、日志或 commit。
- * 用 git credential fill 注入 stdin，避免 token 出现在命令行（`ps` 可见）。
+ * 从一次 credential 读取的输出里取出 password 字段；没有就返回 null。
+ * GCM 与 `git credential fill` 的输出格式一致（`key=value` 逐行），所以共用这一个解析。
  */
-function githubToken() {
-  for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) {
-    const value = process.env[name]
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
-  }
-  const input = 'protocol=https\nhost=github.com\n\n'
-  const result = spawnSync('git', ['credential', 'fill'], {
-    cwd: root, encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  if (result.status !== 0) return null
-  const line = String(result.stdout ?? '')
+function passwordOf(stdout) {
+  const line = String(stdout ?? '')
     .split('\n')
     .map(item => item.trim())
     .find(item => item.startsWith('password='))
   if (line === undefined) return null
   const token = line.slice('password='.length).trim()
   return token !== '' ? token : null
+}
+
+/**
+ * 直接问 Git Credential Manager 要令牌。
+ *
+ * 为什么需要这条路：`git credential fill` 依赖 PATH 里那个 git 发行版自带
+ * `git-credential-manager`。本机 DSH 的 shell 用 niugit（`--exec-path` 指向
+ * `opt/niugit/mingw64/libexec/git-core`），里面没有这个子命令，于是
+ * `git credential fill` 报 `git: 'credential-manager' is not a git command`
+ * 并以非零退出——而 Windows 凭据管理器里其实存着可用的 GitHub 令牌。
+ * 发版不该因为换了 shell 就卡在最后一步，所以这里按候选路径直接调 GCM 可执行文件。
+ *
+ * `spawn` / `env` / `platform` 是测试注入点（同 `providers.<id>.fetchImpl` 的约定）：
+ * 用例要能证明「git 那条路失败才轮到这条路」，不注入就只能靠本机恰好装了 GCM。
+ */
+function credentialManagerToken({ spawn = spawnSync, env = process.env, platform = process.platform } = {}) {
+  const candidates = []
+  if (typeof env.GCM_PATH === 'string' && env.GCM_PATH.trim() !== '') {
+    candidates.push(env.GCM_PATH.trim())
+  }
+  if (platform === 'win32') {
+    for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], 'C:\\Program Files']) {
+      if (typeof base === 'string' && base.trim() !== '') {
+        candidates.push(path.join(base, 'Git', 'mingw64', 'bin', 'git-credential-manager.exe'))
+        candidates.push(path.join(base, 'Git', 'mingw64', 'libexec', 'git-credential-manager.exe'))
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    const result = spawn(candidate, ['get'], {
+      cwd: root, encoding: 'utf8', input: CREDENTIAL_INPUT, stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    if (result?.error !== undefined || result?.status !== 0) continue
+    const token = passwordOf(result.stdout)
+    if (token !== null) return token
+  }
+  return null
+}
+
+/**
+ * GitHub token 只从环境变量或 git credential 动态读取——绝不写进源码、文档、日志或 commit。
+ * 用 stdin 注入凭据请求，避免 token 出现在命令行（`ps` 可见）。
+ *
+ * 两条读取路径按顺序尝试：PATH 里的 git（正常安装）→ GCM 可执行文件（niugit 这类
+ * 不含 credential helper 的 shell）。两者都拿不到才返回 null，由调用方给出可操作的提示。
+ */
+function githubToken({ spawn = spawnSync, env = process.env, platform = process.platform } = {}) {
+  for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) {
+    const value = env[name]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  const result = spawn('git', ['credential', 'fill'], {
+    cwd: root, encoding: 'utf8', input: CREDENTIAL_INPUT, stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  if (result?.status === 0) {
+    const token = passwordOf(result.stdout)
+    if (token !== null) return token
+  }
+  return credentialManagerToken({ spawn, env, platform })
 }
 
 /** 出网一律 https + 固定 host，URL 由代码拼，不接受外部输入，避免出网闸门被绕过。 */
@@ -404,7 +456,11 @@ async function main() {
   if (options.github === true) {
     forward('\n[7/7] GitHub Release\n')
     const token = githubToken()
-    if (token === null) throw new Error('no GitHub token: set GITHUB_TOKEN/GH_TOKEN or configure git credential')
+    if (token === null) {
+      throw new Error(
+        'no GitHub token: set GITHUB_TOKEN/GH_TOKEN, or configure git credential, or point GCM_PATH at git-credential-manager',
+      )
+    }
     releaseUrl = await publishGithubRelease({ tag, notes, artifact, token })
     forward(`  ${releaseUrl}\n`)
     // 发完立刻核对 latest：脚本自己先确认，不能等用户去网页上发现发错版本。
@@ -452,6 +508,8 @@ export {
   run,
   forward,
   githubToken,
+  credentialManagerToken,
+  passwordOf,
   publishGithubRelease,
   pickPackedEntry,
 }
