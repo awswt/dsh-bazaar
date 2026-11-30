@@ -130,6 +130,8 @@ searchMemory({ query, limit? })                 // → { items, total }
 
 ```js
 listConnectors({ query?, status?, sessionId? })  // → { items, total, categories }
+// status 取值 = CONNECTOR_STATUS_FILTERS（contract.js）：七个状态键 + enabled | disabled。
+// 状态键必须与 item.stateKey 同一套词表；筛选在 provider 侧完成，分组层不再按第二套词表重筛。
 getConnector({ id })                             // → { item }
 connectorAction({ action, id?, params? })        // → { action, result }
 ```
@@ -144,7 +146,8 @@ connectorAction({ action, id?, params? })        // → { action, result }
     authType: '',            // oauth | token | api-key | bearer | server-side | none | ''
     serverName, url, transport, timeoutMs,
     pluginSha256, pluginSize,
-    state,                   // connectable | needs-config | authorizing | connected | session-disabled | external
+    state,                   // 与 stateKey 同值（老形状只带 state）
+    stateKey,                // connectable | needs-config | authorizing | connected | session-disabled | external | unsupported
     toolCount, credentialRef, external, lastReason
   }
   ```

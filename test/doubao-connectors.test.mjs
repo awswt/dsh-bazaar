@@ -314,7 +314,7 @@ test('listConnectors 把 3 条夹具全列出来，并给出 source=live', async
   assert.deepEqual(outcome.categories, ['办公'])
 })
 
-test('listConnectors 的 query 只匹配展示字段，status 支持 state 与 enabled/disabled', async () => {
+test('listConnectors 的 query 只匹配展示字段，status 按 stateKey 与 enabled/disabled 筛', async () => {
   const domain = domainOf()
   const byQuery = await domain.listConnectors({ query: 'notion' })
   assert.equal(byQuery.items.length, 1)

@@ -416,6 +416,17 @@ serverName 前缀会让 `toolNamesFor()` 的前缀匹配失效，必须同步改
   └─► 已连接（外部管理，只读）
 ```
 
+七个状态键是**契约**（`lib/provider/contract.js` 的 `CONNECTOR_STATE_KEYS`），不是某一家库的
+内部表示：`item.stateKey` 只许取 `connectable` / `needs-config` / `authorizing` / `connected` /
+`session-disabled` / `external` / `unsupported`，判定顺序即优先级（外部管理 > 已连接 > 授权中 >
+本会话停用 > 非 MCP 套件 > 需填配置 > 可连接），写死在一处（`connector-store.js` 的
+`defaultView`），渲染层不再自己排一次。
+
+`listConnectors({ status })` 的合法取值是这七个状态键加 `enabled` / `disabled` 两个与状态正交的
+开关位（`CONNECTOR_STATUS_FILTERS`）。**筛选只发生在 provider 一侧**：分组层（`lib/provider/
+domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词表重筛——两层各筛一次且词表
+不同，`?status=connected` 会先被 provider 留下、再被分组层全部滤掉，HTTP 上永远返回空结果。
+
 每个状态都要有文字标签（`aria-*` 配合），颜色只做辅助——沿用 `DESIGN.md` 既有纪律。
 
 权限矩阵：
@@ -465,7 +476,8 @@ serverName 前缀会让 `toolNamesFor()` 的前缀匹配失效，必须同步改
   timeoutMs: 60000,
   pluginSha256: '…',
   pluginSize: 95988,
-  state: 'connectable',           // 见 §10.1
+  state: 'connectable',           // 见 §10.1；与 stateKey 同值，老形状才只带 state
+  stateKey: 'connectable',        // 状态判定点，七态之一（contract.js CONNECTOR_STATE_KEYS）
   toolCount: 0,
   credentialRef: null,            // 连上后为 BAZAAR_WORKBUDDY_QQ_MAIL_TOKEN
   external: false,                // true = 外部管理，只读
