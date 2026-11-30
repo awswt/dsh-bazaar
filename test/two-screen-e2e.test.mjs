@@ -381,6 +381,23 @@ function createBazaar(config) {
       sendJson(response, 200, { ok: true, providerId: body.providerId, slug: body.skillId })
       return true
     }
+    if (path === '/dsh-bazaar/skill-uninstall' && request.method === 'POST') {
+      const slug = body.slug
+      if (slug === undefined || slug === '') {
+        sendJson(response, 400, {
+          ok: false,
+          code: 'BAZAAR_PARAM_INVALID',
+          error: 'slug 必填',
+          field: 'slug',
+        })
+        return true
+      }
+      for (const key of Object.keys(state.installed)) {
+        if (key === slug || (state.skillSlugMap ?? {})[key] === slug) delete state.installed[key]
+      }
+      sendJson(response, 200, { ok: true, providerId: body.providerId, slug: slug })
+      return true
+    }
     if (path === '/dsh-bazaar/select' && request.method === 'POST') {
       state.expert = {
         id: body.expertId,
@@ -1591,5 +1608,57 @@ test('屏 A：defaultProvider 为空串时不误报未注册警告，配置未�
     )
   } finally {
     await missingDefault.close()
+  }
+})
+
+test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、确认才发一次', async () => {
+  const service = await startBazaar({
+    initialized: false,
+    disabledProviders: new Set(['demo']),
+    // 夹具里 pdf 技能已装（`installed.pdf`），行 id 与 slug 都是 `pdf`。
+    // 「slug 优先于市场 id」这条判据由 `test/client-skill-actions.test.mjs` 单测覆盖，
+    // 这里只验确认框这道闸。
+    installed: { pdf: 'workbuddy' },
+  })
+  try {
+    const ui = await bootScreen(service, 'composer')
+    await ui.click('data-kind', 'skill')
+
+    const uninstall = await ui.waitFor('data-uninstall-skill', 'workbuddy:pdf')
+    assert.notEqual(uninstall, null, '已安装的技能行必须有「卸载」入口')
+    await ui.harness.fire(uninstall, 'onClick', {})
+    await ui.settle()
+
+    const dialog = ui.tree.find(
+      (node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true',
+    )
+    assert.notEqual(dialog, null, '卸载会删磁盘目录，必须先弹确认')
+    assert.equal(dialog.text.includes('卸载技能'), true, '确认框标题要说明动作')
+    assert.equal(
+      dialog.text.includes('.dsh/skills/pdf/'),
+      true,
+      '确认文案要写出真正会被删的目录（按 slug，不是市场 id）',
+    )
+
+    // 取消：一个字节都不动。
+    const cancel = dialog.find(
+      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
+    )
+    assert.notEqual(cancel, null)
+    await ui.harness.fire(cancel, 'onClick', {})
+    await ui.settle()
+    assert.equal(requestsTo(service, '/skill-uninstall').length, 0, '取消后不得发出卸载请求')
+    assert.notEqual(ui.find('data-uninstall-skill', 'workbuddy:pdf'), null, '行还在')
+
+    // 确认：发一次，且 slug 是磁盘目录名。
+    await ui.harness.fire(ui.find('data-uninstall-skill', 'workbuddy:pdf'), 'onClick', {})
+    await ui.settle()
+    await ui.click('data-confirm', 'uninstall-skill')
+    await ui.settle()
+    const calls = requestsTo(service, '/skill-uninstall')
+    assert.equal(calls.length, 1, '确认后只发一次')
+    assert.equal(calls[0].body.slug, 'pdf', '卸载按 slug 定位目录，不能拿市场 id 去删')
+  } finally {
+    await service.close()
   }
 })
