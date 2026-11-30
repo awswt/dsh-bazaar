@@ -146,3 +146,42 @@ test('失败：报错原文透出，忙标记照样清掉，内容不刷新', as
     fetchScript.restore()
   }
 })
+
+test('退出专家：不收 row，请求只带 sessionId，回执与选择用同一套话术', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true } }])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    await instance.clearExpert()
+
+    assert.equal(fetchScript.calls.length, 1)
+    assert.equal(fetchScript.calls[0].payload.sessionId, 'sess-1', '退出只按会话退，不带专家 id')
+    assert.equal(
+      fetchScript.calls[0].payload.expertId,
+      undefined,
+      '反向控制：退出不该带 expertId——带上就等于「退这一个」，与「恢复默认助手」是两回事',
+    )
+    assert.equal(state.notices.at(-1).text, '已退出当前专家，恢复默认助手。')
+    assert.equal(state.refreshes, 1, '退出成功后要刷新一次')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
+test('退出失败：报「退出失败」而不是笼统的「操作失败」，且不刷新', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ status: 500, body: { ok: false, message: '会话已结束' } }])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    await instance.clearExpert()
+    assert.equal(state.notices.at(-1).kind, 'error')
+    assert.match(
+      state.notices.at(-1).text,
+      /退出失败：会话已结束/,
+      '文案要指向真正失败的那个动作，不能与选择失败共用「操作失败」',
+    )
+    assert.equal(state.refreshes, 0)
+  } finally {
+    fetchScript.restore()
+  }
+})
