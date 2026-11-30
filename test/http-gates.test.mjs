@@ -12,9 +12,10 @@
  */
 
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { acceptBody, requireMethod, requireSessionId, requireWrite } from '../lib/http.js'
+import { acceptBody, requireMethod, requireSessionId, requireWrite, send } from '../lib/http.js'
 
 /** 造一个只够 `readBody` 用的请求：`data`/`end`/`error` 三事件按序触发。 */
 function fakeRequest(method, options) {
@@ -229,4 +230,50 @@ test('requireSessionId 的错误信封可定制：provider 树要带 code，扁�
   })
   assert.equal(guarded.written[0].body.ok, false)
   assert.equal(guarded.written[0].body.error, 'sessionId is required')
+})
+
+test('send 收到 undefined 也必须写出一条完整响应，不能把连接挂住', async () => {
+  // 真实事故形态：`JSON.stringify(undefined)` 返回 undefined（不是字符串），
+  // `Buffer.byteLength(undefined)` 随即抛 TypeError，被 send 的 catch 吞掉 ——
+  // 于是 writeHead/end 一次都没调用，客户端只能等自己的超时，零字节返回。
+  // 反向控制先证明旧写法确实什么都不写，再证明现在写了。
+  const broken = fakeResponse()
+  const legacy = (response, status, body) => {
+    try {
+      const payload = JSON.stringify(body)
+      response.writeHead(status, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': Buffer.byteLength(payload),
+      })
+      response.end(payload)
+    } catch {
+      // 旧实现就是这里静默吞掉
+    }
+  }
+  legacy(broken, 200, undefined)
+  assert.deepEqual(broken.written, [], '旧写法在 undefined 上一个字节都不写')
+
+  const fixed = fakeResponse()
+  send(fixed, 200, undefined)
+  assert.equal(fixed.written.length, 1, '现在必须写出一条响应')
+  assert.equal(fixed.written[0].status, 200)
+  assert.equal(fixed.written[0].body, null)
+})
+
+test('send 对真 socket 写 undefined 时，客户端能立刻拿到响应而不是超时', async () => {
+  const server = http.createServer((request, response) => {
+    send(response, 200, undefined)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  try {
+    const response = await fetch('http://127.0.0.1:' + port + '/', {
+      signal: AbortSignal.timeout(2000),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), 'null')
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
