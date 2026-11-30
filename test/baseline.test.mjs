@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 882 cases it arrived with', () => {
+test('the suite carries at least the 886 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 882, `expected ≥882 declared cases, got ${total}`)
+  assert.ok(total >= 886, `expected ≥886 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -246,6 +246,10 @@ const ENFORCED_BY_CONSTRUCTION = [
   // `test/connector-credentials.test.mjs:66`。收敛到 lib/util.js 后由这条用例守着：一半驱函数，
   // 一半静态扫那 16 个文件，确认没人又长出第二份。
   'test/error-message.test.mjs',
+  // URL 拼接原先在 workbuddy 的 market.js:17 与 portal.js:7 各有一份逐字相同的实现。
+  // 它们拼出来的地址紧接着要过 assertAllowedUrl()，而白名单判的是 new URL(url).host ——
+  // 两份实现一旦分叉（少一个分隔斜杠），host 就会解析成别的值，白名单不是被绕过就是被误拦。
+  'test/url-join.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
