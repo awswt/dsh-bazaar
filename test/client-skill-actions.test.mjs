@@ -149,3 +149,34 @@ test('slug / installId 缺省时退回 row.id（边界）', async () => {
     fetchScript.restore()
   }
 })
+
+test('requestUninstallSkill：只弹确认框、不动磁盘，确认后才发卸载请求', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true } }])
+  try {
+    const confirms = []
+    const { kit: instance } = makeKit(kit, {
+      setConfirm(next) {
+        confirms.push(next)
+      },
+    })
+    instance.requestUninstallSkill(ROW)
+    assert.equal(confirms.length, 1, '点卸载只弹确认框')
+    const pending = confirms[0]
+    assert.equal(pending.action, 'uninstall-skill', '确认框要带可识别的 action 标识')
+    assert.equal(pending.confirmLabel, '卸载')
+    assert.equal(
+      pending.body,
+      '将从本机删除技能目录 .dsh/skills/pdf-tools-dir/，需要时须重新安装。',
+      '文案里的目录必须用 slug（真正被删的那个），不能用市场 id',
+    )
+    // 反向控制：只弹框时一个请求都不许发出——用户还没点确认。
+    assert.equal(fetchScript.calls.length, 0, '弹确认框本身不得发请求')
+
+    await pending.run()
+    assert.equal(fetchScript.calls.length, 1, '确认之后才发一次')
+    assert.equal(fetchScript.calls[0].payload.slug, 'pdf-tools-dir')
+  } finally {
+    fetchScript.restore()
+  }
+})
