@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 754 cases it arrived with', () => {
+test('the suite carries at least the 761 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 754, `expected ≥754 declared cases, got \${total}`)
+  assert.ok(total >= 761, `expected ≥761 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -169,6 +169,9 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 分片源在 `/lib/client/` 免检目录里（见 `test/client-build.test.mjs` 的登记），
   // 所以这里只登记它的用例；产物由构建核对守住。
   'test/connector-auth-kit.test.mjs',
+  // 1.2.15：两屏重复的显示名/冲突归属、技能安装卸载各收敛成一份实现。
+  'test/client-name-helpers.test.mjs',
+  'test/client-skill-actions.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
