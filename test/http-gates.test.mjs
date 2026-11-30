@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { acceptBody, requireMethod, requireWrite } from '../lib/http.js'
+import { acceptBody, requireMethod, requireSessionId, requireWrite } from '../lib/http.js'
 
 /** 造一个只够 `readBody` 用的请求：`data`/`end`/`error` 三事件按序触发。 */
 function fakeRequest(method, options) {
@@ -187,4 +187,46 @@ test('acceptBody 的 method 可改：GET 路由也能复用读体闸', async () 
   })
   assert.equal(deniedResult.ok, false)
   assert.equal(denied.written[0].status, 405)
+})
+
+test('requireSessionId 放行合法会话，缺/空/超长/非字符串一律 400', async () => {
+  const passed = fakeResponse()
+  assert.equal(requireSessionId(passed, 'sess-abc'), 'sess-abc')
+  assert.deepEqual(passed.written, [])
+  // 两头空白不算「没带」：真实调用方常把 URL 参数原样递进来。
+  assert.equal(requireSessionId(fakeResponse(), '  padded  '), 'padded')
+
+  // 反向控制：四种「等于没带」的输入都必须被拦，信封形状与文案要与手写版一致
+  // （既有前端按 `error` 字段展示，改文案等于改契约）。
+  for (const raw of [undefined, null, '', '   ', 'x'.repeat(257), 42]) {
+    const denied = fakeResponse()
+    assert.equal(requireSessionId(denied, raw), undefined, `expected ${String(raw)} to be rejected`)
+    assert.equal(denied.written.length, 1)
+    assert.equal(denied.written[0].status, 400)
+    assert.deepEqual(denied.written[0].body, { ok: false, error: 'sessionId is required' })
+  }
+})
+
+test('requireSessionId 的错误信封可定制：provider 树要带 code，扁平树不带', async () => {
+  // 默认（扁平路由）：只有 ok + error，客户端 requestJson 的兜底码是 HTTP_400。
+  const flat = fakeResponse()
+  requireSessionId(flat, '')
+  assert.deepEqual(Object.keys(flat.written[0].body).sort(), ['error', 'ok'])
+
+  // provider 路由：额外带 code，客户端能拿到 BAZAAR_PARAM_INVALID 而不是 HTTP_400。
+  const provider = fakeResponse()
+  requireSessionId(provider, '', { extra: { code: 'BAZAAR_PARAM_INVALID' } })
+  assert.deepEqual(provider.written[0].body, {
+    code: 'BAZAAR_PARAM_INVALID',
+    ok: false,
+    error: 'sessionId is required',
+  })
+
+  // 反向控制：extra 里的 ok/error 不许覆盖信封本体——否则一次笔误就能让闸门回 ok:true。
+  const guarded = fakeResponse()
+  requireSessionId(guarded, '', {
+    extra: { ok: true, error: 'nope', code: 'BAZAAR_PARAM_INVALID' },
+  })
+  assert.equal(guarded.written[0].body.ok, false)
+  assert.equal(guarded.written[0].body.error, 'sessionId is required')
 })

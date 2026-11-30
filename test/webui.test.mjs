@@ -189,6 +189,9 @@ function makeHarness(options = {}) {
     connector,
     accounts,
     portal,
+    // 连接器控制器是可选注入（宿主没挂连接器插件时是 undefined）。默认不注入，
+    // 需要它的用例（`connectors/session` 的两条闸）自己传一个桩进来。
+    connectors: options.connectors,
     mnemon: options.mnemon,
     oauthSessions: options.oauthSessions,
     onWebServer: options.onWebServer,
@@ -490,4 +493,56 @@ test('SessionManager.readActive 在只读 loadState 后仍识别全新会话为 
   // 显式清空写入磁盘（revision>=1）后，readActive 必须返回 [] 尊重用户选择。
   await manager.writeActive('s-fresh', [])
   assert.deepEqual(await manager.readActive('s-fresh'), [])
+})
+
+test('connectors/session：控制器缺失与缺 sessionId 是两个不同的答案', async () => {
+  // 控制器没注入：宿主没挂连接器插件。这不是「你没带 sessionId」——
+  // 此前两者并成一个 if，两者都回 400「sessionId is required」，排查会往错的参数上找。
+  const missing = makeHarness({ connectors: undefined })
+  const missingHandler = missing.routes.get('/dsh-bazaar/connectors/session')
+  const unavailable = await call(missingHandler, 'POST', '/dsh-bazaar/connectors/session', {
+    sessionId: 'sess-1',
+    disabled: [],
+  })
+  assert.equal(unavailable.status, 200)
+  assert.deepEqual(unavailable.body, { ok: false, error: 'connector controller unavailable' })
+  assert.equal(missing.calls.some(entry => entry[0] === 'setConnectorsSession'), false)
+
+  // 控制器在，但没带会话：现在才轮到 400 + sessionId is required。
+  const calls = []
+  const controller = {
+    setSession(sessionId, disabled) {
+      calls.push(['setConnectorsSession', sessionId, disabled])
+      return Array.isArray(disabled) ? disabled : []
+    },
+    // 成功后这条路由还要回 `panelState()`，面板状态会向控制器要停用表与视图；
+    // 桩只要形状够用即可（真实语义由 connector-* 那组用例守着）。
+    disabledOf() {
+      return []
+    },
+    connectorViews() {
+      return { items: [], total: 0 }
+    },
+    states() {
+      return {}
+    },
+    pendingOperations() {
+      return []
+    },
+  }
+  const wired = makeHarness({ connectors: controller })
+  const handler = wired.routes.get('/dsh-bazaar/connectors/session')
+  const badRequest = await call(handler, 'POST', '/dsh-bazaar/connectors/session', { disabled: [] })
+  assert.equal(badRequest.status, 400)
+  assert.deepEqual(badRequest.body, { ok: false, error: 'sessionId is required' })
+
+  // 反向控制：同一控制器 + 合法会话必须真的写进去，而不是被闸门连坐拦下。
+  const accepted = await call(handler, 'POST', '/dsh-bazaar/connectors/session', {
+    sessionId: 'sess-2',
+    disabled: ['amap'],
+  })
+  assert.equal(accepted.status, 200)
+  assert.equal(accepted.body.ok, true)
+  assert.deepEqual(accepted.body.disabled, ['amap'])
+  assert.deepEqual(calls, [['setConnectorsSession', 'sess-2', ['amap']]])
 })
