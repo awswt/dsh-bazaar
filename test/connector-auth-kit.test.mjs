@@ -74,6 +74,7 @@ function makeKit(kit, overrides) {
     authorized: [],
     disabled: null,
     enabled: [],
+    confirm: null,
   }
   const timers = []
   const scope = {
@@ -98,6 +99,9 @@ function makeKit(kit, overrides) {
         },
         setDisabledConnectors(value) {
           state.disabled = value
+        },
+        setConfirm(value) {
+          state.confirm = value
         },
         showNotice(text, kind) {
           state.notices.push({ text: text, kind: kind })
@@ -523,6 +527,63 @@ test('toggle：全量替换语义、只在「恢复」分支记常用、两屏�
     const input = ['notion']
     await instance.toggleConnector(ROW, input)
     assert.deepEqual(input, ['notion'], 'toggleConnector 不许改调用方的数组')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
+test('requestDisconnectConnector：只组装确认框，点确认前一个请求都不发', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true, removed: true } }])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    instance.requestDisconnectConnector({
+      providerId: 'workbuddy',
+      id: 'notion',
+      displayName: 'Notion',
+    })
+
+    // 反向控制：确认框只是「挂上去」，此时不该有任何出网请求。
+    assert.equal(fetchScript.calls.length, 0, '点确认前不许发请求')
+    assert.equal(state.confirm.title, '断开连接器')
+    assert.equal(state.confirm.confirmLabel, '断开')
+    assert.equal(state.confirm.action, 'disconnect-connector')
+    assert.match(state.confirm.body, /「Notion」/)
+    assert.match(state.confirm.body, /删除本机令牌/, '必须说清会删令牌')
+    assert.equal(typeof state.confirm.run, 'function', 'run 才是真正执行的那一步')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
+test('requestDisconnectConnector：没有 displayName 时退回 id，不能出现空引号', async () => {
+  const kit = await loadKit()
+  withFetchScript([])
+  const { kit: instance, state } = makeKit(kit)
+
+  instance.requestDisconnectConnector({ providerId: 'workbuddy', id: 'notion', displayName: '' })
+  // 反向控制：body 里必须出现 id，而不是只剩一对空引号「」——只报 id 时用户至少还能认。
+  assert.match(state.confirm.body, /notion/)
+  assert.doesNotMatch(state.confirm.body, /「」/, 'displayName 为空时不许渲染成空引号')
+})
+
+test('requestDisconnectConnector 的 run 走的是同一条 disconnect 判定', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true, removed: false } }])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    instance.requestDisconnectConnector({
+      providerId: 'workbuddy',
+      id: 'notion',
+      displayName: 'Notion',
+    })
+    await state.confirm.run()
+
+    assert.equal(fetchScript.calls.length, 1)
+    assert.equal(fetchScript.calls[0].payload.action, 'disconnect')
+    // 幂等成功（removed:false）不该被当成失败弹红——判据在 disconnectConnector 里。
+    assert.equal(state.notices.at(-1).text, '该连接器本来就没有挂载，无需断开。')
+    assert.equal(state.refreshed, 1)
   } finally {
     fetchScript.restore()
   }
