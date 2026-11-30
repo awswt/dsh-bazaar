@@ -746,14 +746,24 @@ async function bootScreen(service, screen, props) {
      * 这个包一层：它不放松断言（超时仍然失败），只是把「恰好这一帧」换成「有界等待」。
      */
     async waitFor(attr, value, timeoutMs) {
-      const deadline = Date.now() + (timeoutMs === undefined ? 3000 : timeoutMs)
-      let node = harness.tree.byAttr(attr, value)
-      while (node === null && Date.now() < deadline) {
+      const budget = timeoutMs === undefined ? 8000 : timeoutMs
+      const deadline = Date.now() + budget
+      for (;;) {
+        const node = harness.tree.byAttr(attr, value)
+        if (node !== null) return node
+        const left = deadline - Date.now()
+        if (left <= 0) return null
         await new Promise((resolve) => setTimeout(resolve, 10))
-        await ui.settle()
-        node = harness.tree.byAttr(attr, value)
+        // 每次只借一小段预算给 settle()：settle 自己的上限是 600 轮 × 5ms（≈3s），
+        // 而这里原先的默认预算也是 3000ms —— 一次 settle 撞上上限就能把整个等待窗口
+        // 吃干净，于是「再等一会儿就出现」被记成「永远不出现」（全量并发时 CPU 被几十个
+        // 文件抢，正是 settle 撞上限的条件）。切成小片后单次 settle 最多占 250ms，剩下的
+        // 预算仍然留给后续轮次；真不出现时照旧超时失败，断言强度不变。
+        await Promise.race([
+          ui.settle(),
+          new Promise((resolve) => setTimeout(resolve, Math.min(250, left))),
+        ])
       }
-      return node
     },
     texts() {
       return harness.tree.text
