@@ -89,17 +89,32 @@ function makeHarness(options = {}) {
   // 账号服务是注入依赖：这里只记「被以什么 region 调过」，好让登录区域的必选
   // 既能验证「被拒绝」，也能验证「合法值真的落到服务上」。
   const accounts = {
+    // region 校验的唯一判定点在服务对象这一层（见 lib/wb-accounts.js 的 start）。
+    // 夹具照抄这个语义：路由不再自己校验，所以这里不校验就等于用例失去意义。
     async start(region) {
-      calls.push(['accounts.start', region])
-      return { loginId: 'login-' + region, verificationUri: 'https://example.invalid/' + region, region }
+      const normalized = region === undefined || region === null || region === '' ? 'cn' : String(region)
+      if (normalized !== 'cn' && normalized !== 'global') {
+        return {
+          code: 'BAZAAR_PARAM_INVALID',
+          field: 'region',
+          admitted: ['cn', 'global'],
+          error: '认证区域参数非法：region 必须是 cn 或 global，收到 ' + JSON.stringify(normalized),
+        }
+      }
+      calls.push(['accounts.start', normalized])
+      return { loginId: 'login-' + normalized, verificationUri: 'https://example.invalid/' + normalized, region: normalized }
     },
     async list() {
       return { available: true, own: [], all: [], pending: [], summary: { count: 0, ownCount: 0, usableCount: 0, dir: '/tmp/bazaar' } }
     },
-    poll: async () => ({ done: false }),
-    cancel: () => ({ cancelled: true }),
-    refresh: async () => ({}),
-    remove: async () => ({ removed: true }),
+    async action(action, params = {}) {
+      if (action === 'login') return this.start(params.region)
+      if (action === 'poll') return { done: false }
+      if (action === 'cancel') return { cancelled: true }
+      if (action === 'refresh') return {}
+      if (action === 'remove') return { removed: true }
+      return { code: 'BAZAAR_PARAM_INVALID', field: 'action', error: 'unsupported account action: ' + String(action) }
+    },
   }
   const portal = { async available() { return true } }
   const ctx = {
@@ -142,6 +157,29 @@ function makeHarness(options = {}) {
     async installSkill(params) {
       calls.push(['installSkill', params])
       return { ok: true, providerId: params.providerId, slug: 'demo-skill', installedPath: '/tmp/demo-skill' }
+    },
+    // 账号域：扁平路由转发到这里，不再直连内置库的私有服务对象。
+    // 夹具把「分组信封」照实造出来——provider 的裸视图投影到 group 上，
+    // 与 lib/provider/domains.js 的 listAccounts 同形，路由的取数逻辑才有意义。
+    async listAccounts(params) {
+      calls.push(['listAccounts', params])
+      const view = await accounts.list()
+      const group = { providerId: 'workbuddy', displayName: 'WorkBuddy', capabilities: { account: true }, status: 'ok' }
+      group.own = view.own
+      group.items = view.all
+      group.pending = view.pending
+      group.summary = view.summary
+      group.total = view.all.length
+      group.matchedTotal = view.all.length
+      return { ok: true, groups: [group], items: view.all, activeProviders: ['workbuddy'] }
+    },
+    async accountAction(params) {
+      calls.push(['accountAction', params])
+      const outcome = await accounts.action(params.action, params)
+      if (outcome !== null && typeof outcome === 'object' && typeof outcome.code === 'string') {
+        return { ok: false, code: outcome.code, message: outcome.error, field: outcome.field, admitted: outcome.admitted }
+      }
+      return { ok: true, action: params.action, result: outcome }
     },
   }
   registerWebUi(ctx, {

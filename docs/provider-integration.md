@@ -170,22 +170,25 @@ accountAction({ action, accountId?, region?, token?, loginId? })  // → { actio
 - 1.0.5 起是**单凭证模型**：新授权覆盖旧凭证，没有多账号列表；`region` 未传时默认 `cn`，显式传非法值仍以 `BAZAAR_PARAM_INVALID` 拦截。
 - 已声明 `account` 但当前无人登录 = **正常空态**，返回未登录状态与登录入口，不是错误。
 
-#### 2.5.1 与扁平 `/dsh-bazaar/accounts*` 的差异（1.2.x 记录，未收口）
+#### 2.5.1 扁平 `/dsh-bazaar/accounts*` 已收口（1.2.19）
 
-仓库里同时存在两套账号接口：按 provider 分组的 `/dsh-bazaar/providers/<id>/accounts[/action]`（前端两屏在用）与最初的扁平 `/dsh-bazaar/accounts[/action]`（`lib/webui.js` 里仍在注册，当前**没有**任何客户端调用它）。
+仓库里曾有两条账号路径：按 provider 分组的 `/dsh-bazaar/providers/<id>/accounts[/action]`（前端两屏在用）与最初的扁平 `/dsh-bazaar/accounts[/action]`。1.2.19 起扁平路由不再直连内置库的账号服务对象，改为**对分组域的薄转发**——两条路径现在是同一套流程的两种入口，不是两套实现：
 
-两者是同一套流程的两种写法，差异是词表与信封，不是能力：
-
-| 项 | 扁平路由（`lib/webui.js`） | 五域契约（本节） |
+| 项 | 收口前 | 收口后 |
 | --- | --- | --- |
-| 第一步动词 | `start` | `login` |
-| 读取 | `GET /accounts` → `{ ok, available, own, all, pending, summary }` | `listAccounts()` → 同一个视图对象 |
-| 动作返回 | `{ ok, action, ...outcome }`，轮询成功时附 `accounts` 快照 | `{ action, result }`（由 `lib/provider/dispatch.js` 折叠失败） |
-| provider 定位 | 固定内置库 | 必须显式带 `providerId`（多库共存后唯一正确写法） |
+| 取数路径 | `deps.accounts.list()` / `.action()`（HTTP 层认识具体上游） | `viewsOf().listAccounts()` / `.accountAction()`（与专家、技能、连接器同一条域入口） |
+| 第一步动词 | `start` | `login`（`start` 在兼容期内仍被接受，服务端归一成 `login`） |
+| 读取 | `GET /accounts` → `{ ok, available, own, all, pending, summary }` | 同形状不变，值改由分组信封投影而来 |
+| 动作返回 | `{ ok, action, ...outcome }` | `{ ok, action, result, ...result }`：契约信封 `{ action, result }` 保留在 `result` 字段，同时把 `result` 的键平铺到顶层——兼容期双写，老调用方读到的字段名不变 |
+| 轮询快照 | 轮询成功时附 `accounts` | 同（`refresh` / `remove` 也附，`poll` 仅在带 `account` 时附） |
+| provider 定位 | 固定内置库 | 扁平路由固定 `deps.builtinProviderId`；分组路由必须显式带 `providerId` |
+| region 校验 | 路由层做一遍、服务对象再做一遍 | **只在服务对象**（`lib/wb-accounts.js` 的 `start()`）判定，路由不重复 |
 
-因此扁平路由**不能**简单转发到 `views.accountAction()`：形状对不上会把 `result` 包成 `ok`，调用方拿到的字段名全变。收口需要一次「动词统一到 `login` + 信封统一到 `{action, result}` + 兼容期双写」的迁移，属独立提案，不在 1.2.x 范围内。
+判定口径：
 
-判定口径不变：新代码一律走按 provider 分组的接口；发现有人新增对扁平 `/accounts` 的调用，按回归处理（`test/layering.test.mjs` 里的 `deps.accounts` 计数基线也会立刻变红）。
+- 新代码一律走按 provider 分组的接口；扁平 `/accounts` 只为老调用方保留，不新增能力。
+- 扁平路由不再 import 任何内置库的私有服务对象——`test/layering.test.mjs` 里 `WEBUI_DEPS_BASELINE.upstream.accounts` 条目已随本次收口删除，**再出现 `deps.accounts` 一律按回归处理**（计数基线已归零，新增一处即红）。
+- 动词归一与信封双写都只在 `lib/webui.js` 的扁平两条路由里做；分组路由与域方法始终是 `login` + `{ action, result }`，不掺兼容分支。
 
 ### 2.6 声明了域但没有数据 ≠ 错误
 

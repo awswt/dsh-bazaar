@@ -108,7 +108,7 @@ const WEBUI_DEPS_BASELINE = {
     'allowInsecureLoopback',
   ],
   // 存量耦合：值只许变小；清零即删条。
-  upstream: { portal: 3, market: 2, bundles: 1, accounts: 11 },
+  upstream: { portal: 3, market: 2, bundles: 1 },
 }
 
 export function countDepsRefs(source) {
@@ -178,8 +178,7 @@ test('反向控制：HTTP 层新增上游依赖 / 超出基线会被抓到', () 
   const base =
     'deps.portal.a(); deps.portal.b(); deps.portal.c();\n' +
     'deps.market.a(); deps.market.b();\n' +
-    'deps.bundles.a();\n' +
-    'deps.accounts.a()\n'.repeat(11)
+    'deps.bundles.a();\n'
   const beyond = webuiCouplingViolations(base + 'deps.portal.oneMore()\n')
   assert.equal(beyond.problems.length, 1)
   assert.match(beyond.problems[0], /deps\.portal 出现 4 次，超过基线 3/)
@@ -192,7 +191,6 @@ test('反向控制：HTTP 层新增上游依赖 / 超出基线会被抓到', () 
   const cleared = webuiCouplingViolations('deps.sessions.panelState()\n')
   assert.equal(cleared.problems.length, 0)
   assert.deepEqual(cleared.stale.sort(), [
-    'deps.accounts 已经清零，请删掉基线条目',
     'deps.bundles 已经清零，请删掉基线条目',
     'deps.market 已经清零，请删掉基线条目',
     'deps.portal 已经清零，请删掉基线条目',
