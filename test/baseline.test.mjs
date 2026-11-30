@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 874 cases it arrived with', () => {
+test('the suite carries at least the 882 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 874, `expected ≥874 declared cases, got ${total}`)
+  assert.ok(total >= 882, `expected ≥882 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -240,6 +240,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 收敛到 `lib/util.js` 的 clampPage/clampPageSize 后，这条用例除了驱函数本身，还静态扫
   // 那四个文件，确认没人又长出第五份。
   'test/pagination-clamp.test.mjs',
+  // 错误文案归一原先有 4 份同名 messageOf（connector / connector-credentials / wb-accounts /
+  // wb-login）加 22 处内联三元，另有一处 `String(error ?? '')`。同一个入参三种文案：null 得到
+  // "null" 或 ""，裸对象得到 "[object Object]" —— 这两串在本仓被当成事故形态登记在
+  // `test/connector-credentials.test.mjs:66`。收敛到 lib/util.js 后由这条用例守着：一半驱函数，
+  // 一半静态扫那 16 个文件，确认没人又长出第二份。
+  'test/error-message.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
