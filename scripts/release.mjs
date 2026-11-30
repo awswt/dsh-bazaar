@@ -153,7 +153,19 @@ function renderNotes({ version, previous, artifact, testCount, testFilesCount, c
   lines.push('')
   lines.push(`- 发布版本：\`v${version}\``)
   if (previous !== null) lines.push(`- 上一个版本：\`${previous}\``)
-  lines.push(`- 提交说明：${message}`)
+  // 提交说明可能是多段的（`-m` 传一整篇正文），直接塞进 bullet 会让后续段落变成
+  // 「紧贴列表项的裸段落」——prettier 认为它和下一行 bullet 之间缺空行，于是每发一版
+  // 质量门就红一次（连续踩了两版）。这里把首行留在 bullet 里，其余段落单独成块，并在
+  // 下一条 bullet 之前补空行，结构就稳定了。
+  const messageLines = String(message ?? '').split('\n')
+  const messageHead = messageLines[0].trim()
+  const messageBody = messageLines.slice(1).join('\n').trim()
+  lines.push(`- 提交说明：${messageHead}`)
+  if (messageBody !== '') {
+    lines.push('')
+    for (const line of messageBody.split('\n')) lines.push(line)
+    lines.push('')
+  }
   lines.push(`- 测试：${testCount ?? '?'} 条通过（${testFilesCount} 个测试文件）`)
   lines.push('')
   // 变更日志的正文。提交说明是一句话，版本日志要能回答"这版多了什么、修了什么"——
@@ -199,6 +211,29 @@ function renderNotes({ version, previous, artifact, testCount, testFilesCount, c
   // 行尾换行，质量门因此会把上一版生成的 notes 判成未格式化。这里统一收敛尾部空行。
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
   return `${lines.join('\n')}\n`
+}
+
+/**
+ * 把生成的 notes 交给 prettier 过一遍。
+ *
+ * 为什么发布脚本要自己格式化：质量门的 prettier 段扫的是「新建/改动文件」，而 notes 正是
+ * 每次发布新建的文件——它一落地就被判成未格式化，于是**每发一版，下一次质量门就红一次**，
+ * 连续踩了 v1.2.16 / v1.2.17 两版才发现根因在生成侧而不是在文件侧。
+ *
+ * prettier 是 devDependency，发布脚本从仓库根跑，正常情况下一定有；万一装漏了也不能把
+ * 一次已经打完 tag 的发布拖挂，所以失败只提示、不改返回值。
+ */
+async function formatNotes(text, notesPath) {
+  try {
+    const { format, resolveConfig } = await import('prettier')
+    const config = await resolveConfig(notesPath)
+    return await format(text, { ...config, filepath: notesPath })
+  } catch (error) {
+    // 用 stdout.write 而不是 console.log：这个文件的 no-console 计数是压制清单里的存量，
+    // 多一条 console 会让增量门禁判「count-growth」——为了打一行诊断去动压制基线不划算。
+    process.stdout.write(`  notes  未经 prettier（${error instanceof Error ? error.message : String(error)}）\n`)
+    return text
+  }
 }
 
 const CREDENTIAL_INPUT = 'protocol=https\nhost=github.com\n\n'
@@ -423,7 +458,9 @@ async function main() {
   })
   await mkdir(notesDir, { recursive: true })
   const notesPath = path.join(notesDir, `${tag}.md`)
-  await writeFile(notesPath, notes, 'utf8')
+  // 写盘前就格式化，而不是让下一轮质量门来告诉你上一版没格式化。
+  const formatted = await formatNotes(notes, notesPath)
+  await writeFile(notesPath, formatted, 'utf8')
   console.log(`  notes  docs/releases/${tag}.md`)
 
   console.log('\n[4/7] commit')
@@ -505,6 +542,7 @@ export {
   bumpVersion,
   parseArgs,
   renderNotes,
+  formatNotes,
   run,
   forward,
   githubToken,

@@ -18,6 +18,7 @@ import {
   bumpVersion,
   parseArgs,
   renderNotes,
+  formatNotes,
   run,
   githubToken,
   credentialManagerToken,
@@ -150,6 +151,32 @@ test('renderNotes lists each --what line under its own heading', () => {
   assert.match(notes, /## 本次新增与修复\n\n- 新增：设置页登录入口\n- 修复：release 脚本不再吞子进程 stderr\n/)
   // 空白行被丢掉，不会变成一条空 bullet。
   assert.doesNotMatch(notes, /^- *$/m)
+})
+
+test('renderNotes 的输出本身就过 prettier：多段提交说明不会让下一轮质量门变红', async () => {
+  // 真踩过两版：`-m` 传的是整篇正文时，首行之后会直接跟一段裸段落，prettier 认为
+  // 「列表项后面紧跟段落、段落后面又紧跟列表项」缺空行，于是每次发布生成的 notes
+  // 一落地就被判成未格式化——质量门红的是**上一次**发布留下的文件，排查方向完全错。
+  // 这条用例把「生成即合规」钉住，而不是靠人记得发完补 prettier。
+  const notes = renderNotes({
+    version: '1.2.18',
+    previous: 'v1.2.17',
+    artifact: { name: 'dsh-bazaar-1.2.18.tgz', bytes: 1, sha256: 'a'.repeat(64) },
+    testCount: 773,
+    testFilesCount: 71,
+    commits: ['abc1234 refactor: x'],
+    changes: ['M lib/a.js'],
+    message: 'refactor: 标题\n\n正文第一段说明为什么。\n第二行。\n\n第三段。',
+    what: ['新增 X'],
+  })
+  // 首行留在 bullet 里，正文另起一段。
+  assert.match(notes, /^- 提交说明：refactor: 标题$/m)
+  assert.match(notes, /正文第一段说明为什么。/)
+  const formatted = await formatNotes(notes, path.join(root, 'docs', 'releases', 'probe.md'))
+  assert.equal(formatted, notes, '生成的 notes 必须是 prettier 的固定点')
+  // 反向控制：把正文并回 bullet 的旧写法必须被判成不合规，否则这条用例是空转。
+  const broken = notes.replace('- 提交说明：refactor: 标题', '- 提交说明：refactor: 标题\n正文第一段说明为什么。')
+  assert.notEqual(await formatNotes(broken, path.join(root, 'docs', 'releases', 'probe.md')), broken)
 })
 
 test('renderNotes degrades cleanly when there is no artifact and no previous tag', () => {
