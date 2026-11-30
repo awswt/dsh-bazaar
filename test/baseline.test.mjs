@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 886 cases it arrived with', () => {
+test('the suite carries at least the 892 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 886, `expected ≥886 declared cases, got ${total}`)
+  assert.ok(total >= 892, `expected ≥892 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -250,6 +250,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 它们拼出来的地址紧接着要过 assertAllowedUrl()，而白名单判的是 new URL(url).host ——
   // 两份实现一旦分叉（少一个分隔斜杠），host 就会解析成别的值，白名单不是被绕过就是被误拦。
   'test/url-join.test.mjs',
+  // 二次确认框的挂载原先三个屏各抄一份十二行回调。里面藏着两条顺序：「先关框再执行 run」
+  // （反了会让 run 里弹出的下一个框被随后的 setConfirm(null) 清掉，用户看到框闪一下什么都没
+  // 发生），以及「run 缺失或不是函数时只关框不抛」。收敛到 openConfirmDialog 后，这条用例
+  // 一半驱函数、一半静态扫三屏，判据钉在「谁直接挂了 ConfirmDialog」而不是 onCancel 这个名字
+  // （后者别的对话框也在用，拿它当判据会误伤 ConnectorTokenDialog / InlineAuthBox）。
+  'test/confirm-dialog.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
