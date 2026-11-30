@@ -1,0 +1,190 @@
+/**
+ * 两条路由树共用的前置闸（`lib/http.js` 的 `requireMethod` / `requireWrite` /
+ * `acceptBody`）。
+ *
+ * 这三件此前在 `lib/webui.js` 抄了 15 处、`lib/provider/routes.js` 抄了 7 处，
+ * 文案与状态码只能靠人工同步——其中一处 400 信封连 `code` 字段都漏了。抽成公共件
+ * 之后，「405/403/400 长什么样」只有一处实现，所以这里守的是**形状**：
+ * 状态码、信封、以及「失败时调用方拿到 false 而不是抛错」。
+ *
+ * 每条用例都带反向控制：先证明错误输入确实被拦（不是无脑放行），再证明正确输入
+ * 确实被放行（不是无脑拦截）。
+ */
+
+import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+import { acceptBody, requireMethod, requireWrite } from '../lib/http.js'
+
+/** 造一个只够 `readBody` 用的请求：`data`/`end`/`error` 三事件按序触发。 */
+function fakeRequest(method, options) {
+  const settings = options ?? {}
+  const body = settings.body
+  const chunks = body === undefined ? [] : [Buffer.from(body, 'utf8')]
+  const stream = Readable.from(chunks)
+  const request = Object.assign(stream, {
+    method: method,
+    headers: settings.headers ?? {},
+  })
+  return request
+}
+
+/** 记录 `send()` 写了什么；`send` 只碰 writeHead/end 两个方法。 */
+function fakeResponse() {
+  const written = []
+  return {
+    written: written,
+    writeHead(status, headers) {
+      this.status = status
+      this.headers = headers
+    },
+    end(payload) {
+      written.push({ status: this.status, body: JSON.parse(payload) })
+    },
+  }
+}
+
+test('requireMethod 只放行指定方法，其余回 405 且不抛错', async () => {
+  const okResponse = fakeResponse()
+  assert.equal(requireMethod(fakeRequest('POST'), okResponse, 'POST'), true)
+  assert.deepEqual(okResponse.written, [])
+
+  // 反向控制：GET 打到 POST 闸上必须被拦，且拦得体面（返回 false 而不是抛）。
+  const deniedResponse = fakeResponse()
+  assert.equal(requireMethod(fakeRequest('GET'), deniedResponse, 'POST'), false)
+  assert.equal(deniedResponse.written.length, 1)
+  assert.equal(deniedResponse.written[0].status, 405)
+  assert.deepEqual(deniedResponse.written[0].body, { ok: false, error: 'method not allowed' })
+})
+
+test('requireWrite 拦跨源 POST，同源与无 Origin 放行', async () => {
+  const crossOrigin = fakeResponse()
+  const crossRequest = fakeRequest('POST', {
+    headers: { origin: 'https://evil.example', host: '127.0.0.1:8110' },
+  })
+  assert.equal(requireWrite(crossRequest, crossOrigin), false)
+  assert.equal(crossOrigin.written[0].status, 403)
+  assert.deepEqual(crossOrigin.written[0].body, {
+    ok: false,
+    error: 'cross-origin request rejected',
+  })
+
+  const sameOrigin = fakeResponse()
+  const sameRequest = fakeRequest('POST', {
+    headers: { origin: 'http://127.0.0.1:8110', host: '127.0.0.1:8110' },
+  })
+  assert.equal(requireWrite(sameRequest, sameOrigin), true)
+  assert.deepEqual(sameOrigin.written, [])
+
+  // 反向控制：无 Origin 的脚本/CLI 请求不能因为「没有 Origin」被当成跨源拦掉。
+  const noOrigin = fakeResponse()
+  assert.equal(requireWrite(fakeRequest('POST'), noOrigin), true)
+  assert.deepEqual(noOrigin.written, [])
+})
+
+test('acceptBody 三道闸按序生效：方法 → 同源 → 读体', async () => {
+  const wrongMethod = fakeResponse()
+  const wrongResult = await acceptBody(fakeRequest('GET', { body: '{"a":1}' }), wrongMethod, {})
+  assert.equal(wrongResult.ok, false)
+  assert.equal(wrongMethod.written[0].status, 405)
+
+  const crossOrigin = fakeResponse()
+  const crossResult = await acceptBody(
+    fakeRequest('POST', {
+      body: '{"a":1}',
+      headers: { origin: 'https://evil.example', host: '127.0.0.1:8110' },
+    }),
+    crossOrigin,
+    {},
+  )
+  assert.equal(crossResult.ok, false)
+  assert.equal(crossOrigin.written[0].status, 403)
+
+  // 解析失败与空体都落到 invalidBody，状态码 400。
+  const brokenJson = fakeResponse()
+  const brokenResult = await acceptBody(fakeRequest('POST', { body: '{oops' }), brokenJson, {})
+  assert.equal(brokenResult.ok, false)
+  assert.equal(brokenJson.written[0].status, 400)
+  assert.deepEqual(brokenJson.written[0].body, { ok: false, error: 'invalid JSON body' })
+
+  const emptyBody = fakeResponse()
+  const emptyResult = await acceptBody(fakeRequest('POST'), emptyBody, {})
+  assert.equal(emptyResult.ok, false)
+  assert.equal(emptyBody.written[0].status, 400)
+
+  // 反向控制：合法 JSON 必须放行并原样交出解析结果。
+  const goodResponse = fakeResponse()
+  const goodResult = await acceptBody(fakeRequest('POST', { body: '{"a":1}' }), goodResponse, {})
+  assert.equal(goodResult.ok, true)
+  assert.deepEqual(goodResult.body, { a: 1 })
+  assert.deepEqual(goodResponse.written, [])
+})
+
+test('acceptBody 的 empty 让「空体」不再是错误，且不影响解析失败', async () => {
+  const emptyResponse = fakeResponse()
+  const emptyResult = await acceptBody(fakeRequest('POST'), emptyResponse, { empty: {} })
+  assert.equal(emptyResult.ok, true)
+  assert.deepEqual(emptyResult.body, {})
+  assert.deepEqual(emptyResponse.written, [])
+
+  // 反向控制：传了 empty 之后，坏 JSON 仍然是 400——empty 只接管「空」，不接管「坏」。
+  const brokenResponse = fakeResponse()
+  const brokenResult = await acceptBody(fakeRequest('POST', { body: '{oops' }), brokenResponse, {
+    empty: {},
+  })
+  assert.equal(brokenResult.ok, false)
+  assert.equal(brokenResponse.written[0].status, 400)
+})
+
+test('acceptBody 的 invalidBody 与 sameOrigin 由调用方定制（两条树的策略差异）', async () => {
+  const customResponse = fakeResponse()
+  const customResult = await acceptBody(fakeRequest('POST', { body: '{oops' }), customResponse, {
+    invalidBody: { ok: false, code: 'BAZAAR_PARAM_INVALID', error: 'invalid JSON body' },
+  })
+  assert.equal(customResult.ok, false)
+  assert.equal(customResponse.written[0].body.code, 'BAZAAR_PARAM_INVALID')
+
+  // OAuth 回调那条路由不带 Origin，靠 state 防 CSRF：sameOrigin:false 时不得被 403。
+  const callbackResponse = fakeResponse()
+  const callbackResult = await acceptBody(
+    fakeRequest('POST', {
+      body: '{"state":"abc"}',
+      headers: { origin: 'https://accounts.example', host: '127.0.0.1:8110' },
+    }),
+    callbackResponse,
+    { sameOrigin: false },
+  )
+  assert.equal(callbackResult.ok, true)
+  assert.deepEqual(callbackResult.body, { state: 'abc' })
+  assert.deepEqual(callbackResponse.written, [])
+
+  // 反向控制：同一请求在默认（sameOrigin 未关）下必须被 403。
+  const guardedResponse = fakeResponse()
+  const guardedResult = await acceptBody(
+    fakeRequest('POST', {
+      body: '{"state":"abc"}',
+      headers: { origin: 'https://accounts.example', host: '127.0.0.1:8110' },
+    }),
+    guardedResponse,
+    {},
+  )
+  assert.equal(guardedResult.ok, false)
+  assert.equal(guardedResponse.written[0].status, 403)
+})
+
+test('acceptBody 的 method 可改：GET 路由也能复用读体闸', async () => {
+  const response = fakeResponse()
+  const result = await acceptBody(fakeRequest('GET', { body: '{"q":1}' }), response, {
+    method: 'GET',
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.body, { q: 1 })
+
+  // 反向控制：换成 POST 打进来必须 405。
+  const denied = fakeResponse()
+  const deniedResult = await acceptBody(fakeRequest('POST', { body: '{"q":1}' }), denied, {
+    method: 'GET',
+  })
+  assert.equal(deniedResult.ok, false)
+  assert.equal(denied.written[0].status, 405)
+})
