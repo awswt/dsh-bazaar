@@ -27,5 +27,6 @@ DESIGN.md
 # 开发规范（本地保留，不进仓库）
 AGENTS.md
 
-# �ύ��Ϣ��ʱ�ļ���Windows �¶��������� -F �ļ���
+# 提交信息临时文件（Windows 下多行中文用 -F 文件传）
 .git-commit-msg.txt
+.tmp-msg.txt

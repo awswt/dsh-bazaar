@@ -311,6 +311,15 @@ function createBazaar(config) {
       return true
     }
     if (path === '/dsh-bazaar/state' && request.method === 'GET') {
+      // 状态读失败是独立场景：不是某一家库报错，而是整份面板状态拿不到。
+      if (state.failState === true) {
+        sendJson(response, 500, {
+          ok: false,
+          code: 'BAZAAR_UPSTREAM_FAILED',
+          message: '状态读取失败：上游 503',
+        })
+        return true
+      }
       sendJson(response, 200, {
         ok: true,
         state: {
@@ -1784,6 +1793,37 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
       true,
       'removed:false 是幂等成功，不能说成失败',
     )
+  } finally {
+    await service.close()
+  }
+})
+
+test('屏 B：面板状态读不到时整屏说出来，且重试只重发一次状态请求', async () => {
+  const service = await startBazaar({ failState: true })
+  try {
+    const ui = await bootScreen(service, 'session')
+    const stateCalls = () =>
+      service.state.requests.filter((item) => item.pathname === '/dsh-bazaar/state')
+
+    // 失败态必须自己说出来：文案、角色、重试入口三样都要在。
+    assert.equal(ui.texts().includes('会话面板读取失败'), true, '失败原因要显示在界面上')
+    assert.equal(ui.texts().includes('状态读取失败：上游 503'), true, '要带上服务端给的原因')
+    const banner = ui.find('data-panel-error', 'true')
+    assert.notEqual(banner, null, '失败横幅要能被定位')
+    assert.equal(banner.props.role, 'alert', '失败横幅要能被告知给读屏')
+    assert.equal(ui.texts().includes('分类已退回内置表'), true, '要说清影响面：分类退回了内置表')
+
+    // 分类仍然可用，但必须带着失败提示——否则用户会以为这家库只有这几个分类。
+    const callsBeforeRetry = stateCalls().length
+    assert.equal(callsBeforeRetry >= 1, true)
+
+    // 重试：只重发一次状态请求，成功后横幅消失。
+    service.state.failState = false
+    await ui.harness.fire(ui.find('data-panel-retry', 'true'), 'onClick', {})
+    await ui.settle()
+    assert.equal(stateCalls().length, callsBeforeRetry + 1, '重试只重发一次状态请求')
+    assert.equal(ui.find('data-panel-error', 'true'), null, '成功后横幅要消失')
+    assert.equal(ui.texts().includes('会话面板读取失败'), false, '成功后错误文案要消失')
   } finally {
     await service.close()
   }
