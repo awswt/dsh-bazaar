@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 897 cases it arrived with', () => {
+test('the suite carries at least the 904 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 897, `expected ≥897 declared cases, got ${total}`)
+  assert.ok(total >= 904, `expected ≥904 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -264,6 +264,7 @@ const ENFORCED_BY_CONSTRUCTION = [
   // isAuthRequiredCode() 后，这条用例一半驱函数钉成员集，一半静态对账钉住「后端只剩一份
   // 清单」与「前端那份逐字一致」。
   'test/auth-required-codes.test.mjs',
+  'test/failure-status.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

@@ -13,8 +13,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
  * 成员各不相同：
  * - `lib/providers/workbuddy/index.js:333 isAuthFailure()`：三码
  * - `lib/providers/workbuddy/connector-store.js:557`：同一组三码，内联在 OAuth catch 里
- * - `lib/webui.js:63 FAILURE_STATUS`：**五**个码映射 401（多出 CREDENTIALS_MISSING /
- *   LOGIN_EXPIRED）
+ * - `lib/webui.js` 的 `FAILURE_STATUS`：**七**个码映射 401（多出 CREDENTIALS_MISSING /
+ *   LOGIN_EXPIRED / OAUTH_DENIED / OAUTH_TIMEOUT）
  * - `lib/client/20-utils.js:187`：三码（受单产物限制，只能各写一份）
  *
  * 分歧不是审美问题。前端拿 `isAuthRequiredCode()` 决定「渲染授权入口还是渲染错误条」：
@@ -109,16 +109,18 @@ test('注册层那份是唯一来源，且注明了两码为何被排除', () =>
 
 test('HTTP 面仍是 401：状态码口径与「弹不弹授权入口」是两件事', () => {
   const webui = read('lib/webui.js')
-  const start = webui.indexOf('const FAILURE_STATUS = {')
+  const start = webui.indexOf('export const FAILURE_STATUS = {')
   assert.notEqual(start, -1)
   const table = webui.slice(start, webui.indexOf('\n}', start))
-  // 五个码都映射 401（状态码只表达「你没被授权」这一大类）。
+  // 七个码都映射 401（状态码只表达「你没被授权」这一大类）。
   for (const code of [
     CODES.PORTAL_AUTH_REQUIRED,
     CODES.MARKET_AUTH_REQUIRED,
     CODES.AUTH_MISSING,
     CODES.CREDENTIALS_MISSING,
     CODES.LOGIN_EXPIRED,
+    CODES.OAUTH_DENIED,
+    CODES.OAUTH_TIMEOUT,
   ]) {
     assert.match(table, new RegExp(`${code}: 401`), `${code} 应映射 401`)
   }
