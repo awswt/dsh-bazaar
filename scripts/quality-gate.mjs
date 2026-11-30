@@ -33,13 +33,17 @@ import { forward, tapPassCount } from './spawn-util.mjs'
 // 1.2.29 把域取数状态的字面量收成 domainState()（八字段一次写全）、让单库重试复用
 // mergeDomainGroups()（原先另写一份只替换不去重，重试一次就让同一行出现两遍，还把
 // hasMore/page/total 一起丢了），补四条用例后升到 815；
+// 1.2.31 把「取数中 / 取数失败」的收场收成 domainLoading() / domainFailed()：旧实现里
+// 单库重试失败只弹提示不改 phase，那一域永久停在 loading（分组还在、hasMore 已是 false，
+// 界面一直转圈且没有出口）；换搜索词失败则整域换成错误页，把已经取好的内容一起抹掉。
+// 补三条用例后升到 822。
 // 1.2.30 把「本会话停用了哪些连接器」的读法收成 disabledIdsOf()（各分组挂的是同一份
 // 全量表，按并集去重取；原先三处只读 groups[0] 且「读到数组才写回」，分组为空时旧表
 // 留着不清，切库后新库的行被上一家的停用 id 误标成「本会话停用」），补四条用例后升到 819。
 // 门槛只升不降：它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
 // 口径取「行首 test(/it( 的静态声明数」，与 test/baseline.test.mjs 同一套计数；node --test 实跑会
 // 多 1 条（api-http-chain 的 CHAINS 循环把一条声明展开成两条），所以这里留 1 条余量而不是卡死。
-export const MIN_TESTS = 819
+export const MIN_TESTS = 822
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')

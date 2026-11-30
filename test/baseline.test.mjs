@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 819 cases it arrived with', () => {
+test('the suite carries at least the 822 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 819, `expected ≥819 declared cases, got ${total}`)
+  assert.ok(total >= 822, `expected ≥822 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -218,6 +218,9 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 「已停用」分类还会列出已经不属于当前集合的条目。各分组挂的本来就是同一份全量表，
   // 按并集去重取即可。
   'test/connector-disabled-ids.test.mjs',
+  // 取数中与取数失败的收场：旧实现三种写法——换搜索词保住全部字段、单库重试只保 groups、
+  // 胶囊整域加载连 groups 都不保；失败侧一处整域换错误页、一处只弹提示不改 phase。
+  'test/domain-carry.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
