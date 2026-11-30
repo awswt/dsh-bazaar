@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 815 cases it arrived with', () => {
+test('the suite carries at least the 819 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 815, `expected ≥815 declared cases, got ${total}`)
+  assert.ok(total >= 819, `expected ≥819 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -212,6 +212,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 只写三字段，hasMore 变 undefined，下游 `current.hasMore !== true` 静默早退——
   // 「点一次单库重试，加载更多按钮就没了」。合并分组也是两份，一份去重一份不去重。
   'test/domain-state.test.mjs',
+  // 同一份「本会话停用了哪些连接器」有三个回填点，都只读 `groups[0].disabled`，且都写成
+  // 「读到数组时才写回」。分组为空时（没启用任何库、或该域取数失败）什么都不写，旧表留在
+  // `disabledConnectors` 里——切库之后新库的行会被上一家的停用 id 误标成「本会话停用」，
+  // 「已停用」分类还会列出已经不属于当前集合的条目。各分组挂的本来就是同一份全量表，
+  // 按并集去重取即可。
+  'test/connector-disabled-ids.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
