@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 803 cases it arrived with', () => {
+test('the suite carries at least the 807 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 803, `expected ≥803 declared cases, got ${total}`)
+  assert.ok(total >= 807, `expected ≥807 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -200,6 +200,9 @@ const ENFORCED_BY_CONSTRUCTION = [
   // timer」这一步少清一次就会按旧词、新词各查一遍。两条都不是渲染问题，两屏 e2e
   // 照不到——只能直接驱动 scope。
   'test/notice-scope.test.mjs',
+  // 两个屏各写一份「这个域还能不能问远端」，四处已经漂移：屏 B 的搜索框那份
+  // 忘了判域，连接器域的输入也会排一次远端请求。抽成三个函数后由这条用例守着。
+  'test/market-remote-search.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
