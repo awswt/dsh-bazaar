@@ -116,3 +116,32 @@ test('directory promotes go through renameWithRetry, not a bare fs.rename', asyn
   assert.match(bundle, /renameWithRetry\(staging, root\)/)
   assert.match(bundle, /renameWithRetry\(sourceRoot, root\)/)
 })
+
+test('profile patch 的原子替换也走 renameWithRetry，注入的 io.rename 不被绕过', async () => {
+  // 反向控制：裸 io.rename 必须被这条检查抓到（`io` 是 connector-provision 的文件操作注入口，
+  // 上面那条只查 `fs.rename`，抓不到 `io.rename`——这正是它能潜伏到偶发红的原因）。
+  const offenders = (source) =>
+    source
+      .split('\n')
+      .map((line, index) => [line, index + 1])
+      .filter(([line]) => /(^|[^.\w])io\.rename\s*\(/.test(line) && !/^\s*\/\//.test(line))
+  assert.equal(
+    offenders('await renameWithRetry(tmp, patchPath, { rename: io.rename })\n').length,
+    0,
+  )
+  assert.equal(
+    offenders('await io.rename(tmp, patchPath)\n').length,
+    1,
+    'the check must catch a bare io.rename',
+  )
+
+  const provision = await fs.readFile(path.join(ROOT, 'lib/connector-provision.js'), 'utf8')
+  assert.deepEqual(
+    offenders(provision),
+    [],
+    'lib/connector-provision.js must replace the patch atomically through renameWithRetry',
+  )
+  // 注入点仍然生效：换名走重试循环，但真正执行的 rename 是 `io.rename`（测试可以替换它）。
+  assert.match(provision, /renameWithRetry\(tmp, patchPath, \{/)
+  assert.match(provision, /rename: typeof io\.rename === 'function' \? io\.rename : undefined/)
+})

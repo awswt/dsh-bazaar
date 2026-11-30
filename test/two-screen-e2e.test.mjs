@@ -624,13 +624,35 @@ async function bootScreen(service, screen, props) {
   globalThis.window = {}
   // settle() 必须等真实 HTTP 往返结束，而不是靠「多刷几轮」猜：
   // 这里给 fetch 记在途计数，只有归零后 index 还会再走几轮把 json()/setState 收干净。
+  // 在途计数必须把「读 body」也算进去：fetch() 只等到响应头就 resolve，`await response.json()`
+  // 还要再排一次队。只数 fetch 的话，响应头到了、inflight 已归零，而组件卡在 json() 里，下一个
+  // 请求还没发出——全量跑时 CPU 被别的文件抢，settle 的静默窗口正好落在这段空档里，于是提前返回
+  // 半渲染的树（表现为「提示文案还没出现」这种偶发红）。这里把 json()/text() 也包进同一计数，
+  // 计数归零就意味着整条取数链真的走完了。
   let inflight = 0
   const realFetch = globalThis.fetch
+  function countBody(response) {
+    if (response === null || typeof response !== 'object') return response
+    for (const method of ['json', 'text']) {
+      if (typeof response[method] !== 'function') continue
+      const real = response[method].bind(response)
+      response[method] = function countedBodyRead() {
+        inflight += 1
+        return real().finally(function () {
+          inflight -= 1
+        })
+      }
+    }
+    return response
+  }
   globalThis.fetch = function patchedFetch(...args) {
     inflight += 1
-    return realFetch.apply(globalThis, args).finally(function () {
-      inflight -= 1
-    })
+    return realFetch
+      .apply(globalThis, args)
+      .then(countBody)
+      .finally(function () {
+        inflight -= 1
+      })
   }
   const loaded = await loadClientModule(harness, { document: document, window: globalThis.window })
   const internals = loaded.exports.__internals
@@ -650,11 +672,11 @@ async function bootScreen(service, screen, props) {
       return harness.tree
     },
     async settle() {
-      // 判「静了」要同时满足两件事：没有在途请求，且连续几轮渲染出来的文本不再变化。
-      // 只看 inflight 会漏一类竞态：第一个请求刚 resolve、inflight 已归零，而组件还在
-      // `await response.json()` 里，下一个请求尚未发出——全量跑用例时 CPU 被 59 个文件
-      // 抢，5ms 的静默窗口可能在 json() 排队期间就走完了，settle 提前返回，断言就撞上
-      // 半渲染的树（表现为「空态文案还没出现」这种偶发红）。
+      // 判「静了」要同时满足两件事：没有在途的取数动作，且连续几轮渲染出来的文本不再变化。
+      // 「在途」由上面 patchedFetch 数——注意它把 `response.json()` 也计进去了：只数 fetch
+      // 的话，响应头一到 inflight 就归零，而组件还卡在 json() 排队里，下一个请求尚未发出；
+      // 全量跑用例时 CPU 被几十个文件抢，5ms 的静默窗口正好落进这段空档，settle 就会提前
+      // 返回半渲染的树（表现为「提示/空态文案还没出现」这类偶发红，单独跑永远复现不出来）。
       let quiet = 0
       let previous = null
       for (let round = 0; round < 600; round += 1) {
@@ -686,6 +708,22 @@ async function bootScreen(service, screen, props) {
     },
     find(attr, value) {
       return harness.tree.byAttr(attr, value)
+    },
+    /**
+     * 等某个控件出现。`settle()` 判静用的是「在途归零 + 文本连续不变」，它能覆盖绝大多数
+     * 取数链，但覆盖不了「这一轮 flush 里控件还没被渲染、而下一次渲染要等某个微任务」的
+     * 边界——全量跑（几十个文件抢 CPU）时偶发，单独跑永远复现不出来。控件存在性断言用
+     * 这个包一层：它不放松断言（超时仍然失败），只是把「恰好这一帧」换成「有界等待」。
+     */
+    async waitFor(attr, value, timeoutMs) {
+      const deadline = Date.now() + (timeoutMs === undefined ? 3000 : timeoutMs)
+      let node = harness.tree.byAttr(attr, value)
+      while (node === null && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        await ui.settle()
+        node = harness.tree.byAttr(attr, value)
+      }
+      return node
     },
     texts() {
       return harness.tree.text
@@ -901,7 +939,7 @@ test('屏 A：清理缓存与退出登录都要二次确认，取消不执行', 
   })
   try {
     const ui = await bootScreen(service, 'settings')
-    const clear = ui.find('data-clear-cache', 'workbuddy')
+    const clear = await ui.waitFor('data-clear-cache', 'workbuddy')
     assert.notEqual(clear, null)
     await ui.harness.fire(clear, 'onClick', {})
     await ui.settle()
