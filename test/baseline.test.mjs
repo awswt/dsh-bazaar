@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 856 cases it arrived with', () => {
+test('the suite carries at least the 862 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 856, `expected ≥856 declared cases, got ${total}`)
+  assert.ok(total >= 862, `expected ≥862 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -229,6 +229,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 渲染（三个胶囊的数字全变 0，看起来像「我什么都没选」）、自动全选一处内联
   // `postJson` 一处复用 `applyActive`（前者没有回填、没有 tick、没有换库后作废域缓存）。
   'test/provider-loader.test.mjs',
+  // 「读本会话面板状态」原先两个屏各一份，装成两种形状：屏 A 带 `{phase, data, message}`
+  // 信封、失败把 `messageOf(error)` 落进 `message`；屏 B 是裸 payload、失败 `setPanel(null)`
+  // 且 `void error`——「读失败」与「还没取」都是 `null`，专家胶囊的副标题在失败时退化成
+  // 空串，和「一个专家都没用过」长得一样。而面板承载专家与分类两组数据，读不到就整片
+  // 退回「没有专家」+「内置分类」，是一个看起来完全正常的空态。
+  'test/panel-loader.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
