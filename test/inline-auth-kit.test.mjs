@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
@@ -295,3 +296,106 @@ test('patchInlineAuth：null 删键、对象与旧值合并', async () => {
   made.kit.patchInlineAuth('workbuddy', null)
   assert.equal('workbuddy' in made.state.auth, false)
 })
+
+/**
+ * 手动补一次轮询的判据（会话第四刀）。
+ *
+ * 这段「先经 getCurrent 读最新槽、再判 loginId 是否非空」原先在两屏的 onPoll 回调里
+ * 各写一遍，且与 cancelInlineAuth 里的同一条判据是三份复制。收进 kit 之后，
+ * `pollCurrentInlineAuth` 与 `cancelInlineAuth` 共用同一个 `currentLoginId`。
+ *
+ * 这里钉住两件事：判空（没 loginId 就不发，避免服务端收到 `loginId: undefined`）、
+ * 以及「发给服务端的是原值不 trim」——那是收口时特意保住的既有语义（判据用 textOf，
+ * 发送值必须仍是 startInlineAuth 存进去的那个）。
+ */
+test('pollCurrentInlineAuth：有 loginId 才发、发的是原值不 trim（含反向控制）', async () => {
+  const kit = await loadKit()
+  // 反向控制：没 loginId 时若照发，服务端会收到一个 `loginId: undefined` 的 poll——
+  // 这正是判空要挡的静默请求。空脚本 + 断言零请求，证明判空生效。
+  const empty = withFetchScript([])
+  try {
+    const made = makeKit(kit)
+    made.state.auth = { workbuddy: { busy: true } } // 无 loginId
+    const sent = made.kit.pollCurrentInlineAuth('workbuddy')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent, false, '没有 loginId 不该发出去')
+    assert.equal(empty.calls.length, 0, '判空必须真的挡住请求')
+  } finally {
+    empty.restore()
+  }
+
+  // 有 loginId：发一条 poll，且 payload.loginId 是存进去的原值。
+  const withId = withFetchScript([{ body: { ok: true, result: {} } }]) // pending → 单次请求即止
+  try {
+    const made = makeKit(kit)
+    made.state.auth = { workbuddy: { loginId: 'login-9' } }
+    const sent = made.kit.pollCurrentInlineAuth('workbuddy')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent, true, '有 loginId 必须发')
+    assert.equal(withId.calls.length, 1)
+    assert.equal(withId.calls[0].payload.action, 'poll')
+    assert.equal(withId.calls[0].payload.loginId, 'login-9')
+  } finally {
+    withId.restore()
+  }
+
+  // 反向控制：空白 loginId（`'   '`）按「没有」处理——判据用 textOf 会 trim，
+  // 但这是「发不发」的判据，不是「发什么」；两者刻意分开。
+  const blank = withFetchScript([])
+  try {
+    const made = makeKit(kit)
+    made.state.auth = { workbuddy: { loginId: '   ' } }
+    const sent = made.kit.pollCurrentInlineAuth('workbuddy')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent, false, '空白 loginId 不该发')
+    assert.equal(blank.calls.length, 0)
+  } finally {
+    blank.restore()
+  }
+
+  // 关键语义：发送值不 trim。若哪天有人把 currentLoginId 改成返回 textOf(...)，
+  // 这条会红——因为带空格的 loginId 原样存进来就该原样发出去，trim 属于夹带改动。
+  const spaced = withFetchScript([{ body: { ok: true, result: {} } }])
+  try {
+    const made = makeKit(kit)
+    made.state.auth = { workbuddy: { loginId: ' login-9 ' } }
+    made.kit.pollCurrentInlineAuth('workbuddy')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(spaced.calls[0].payload.loginId, ' login-9 ', '发送值必须保序不 trim')
+  } finally {
+    spaced.restore()
+  }
+})
+
+test('cancelInlineAuth 与 pollCurrentInlineAuth 共用同一处读槽判据（静态守卫）', async () => {
+  const source = readFileSync(new URL('../lib/client/27-inline-auth.js', import.meta.url), 'utf8')
+  // 反向控制：旧写法是两处各读各的 `getCurrent()[providerId]` + 各判各的 loginId。
+  const legacyTwoReads = [
+    'var a = getCurrent()[providerId]',
+    'var b = getCurrent()[providerId]',
+  ].join('\n')
+  assert.equal(countOccurrences(legacyTwoReads, 'getCurrent()[providerId]'), 2)
+
+  // 正向：现在只有一个 `currentLoginId` 读点，poll 与 cancel 各调一次（`= ` 前缀把
+  // 调用点与函数定义行分开——否则 `currentLoginId(providerId)` 这个子串在定义行里也有）。
+  assert.equal(countOccurrences(source, 'function currentLoginId(providerId) {'), 1)
+  assert.equal(countOccurrences(source, 'getCurrent()[providerId]'), 1, '读槽只此一处')
+  assert.equal(
+    countOccurrences(source, '= currentLoginId(providerId)'),
+    2,
+    'poll + cancel 各调一次 currentLoginId',
+  )
+  // cancel 不许再自己写 `textOf(current.loginId)`，否则判据又长出第二份。
+  assert.equal(countOccurrences(source, 'textOf(current.loginId)'), 0)
+})
+
+/** 子串出现次数。 */
+function countOccurrences(source, needle) {
+  let count = 0
+  let index = source.indexOf(needle)
+  while (index !== -1) {
+    count += 1
+    index = source.indexOf(needle, index + needle.length)
+  }
+  return count
+}

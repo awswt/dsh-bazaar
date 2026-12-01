@@ -2,7 +2,7 @@
 
 > 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
 > 起于 2026-11-28，最后一次更新见文末「更新记录」。
-> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十九轮整改，目标是**同一件事只判定一处**。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的四十轮整改，目标是**同一件事只判定一处**。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.64`                                 | `package.json`                          |
-| 用例         | **970 条 / 105 个 `.test.mjs`**          | `npm test` 报 971（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 970`                        | `scripts/quality-gate.mjs:54`           |
+| 版本         | `1.2.65`                                 | `package.json`                          |
+| 用例         | **972 条 / 105 个 `.test.mjs`**          | `npm test` 报 973（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 972`                        | `scripts/quality-gate.mjs:54`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 392849 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 395059 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.64`                                | `docs/releases/v1.2.64.md`              |
+| 最近发布     | `v1.2.65`                                | `docs/releases/v1.2.65.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -24,7 +24,7 @@
 
 ## 2. 判定标准：什么算「该重构的问题」
 
-三十九轮下来，真正值得动的问题只有一类：
+四十轮下来，真正值得动的问题只有一类：
 
 > **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
 
@@ -39,12 +39,13 @@
 
 ---
 
-## 3. 已完成（三十九轮，按时间倒序）
+## 3. 已完成（四十轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
 | 版本     | 收成了什么                                                                                                                                                                                                                                                                                                                                      | 分叉的后果                                                                                                                                                                                |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v1.2.65  | 「读最新槽 + 判 loginId」的判据 → `27-inline-auth.js` 的 `currentLoginId()`（`pollCurrentInlineAuth` 与 `cancelInlineAuth` 共用），两屏 onPoll 接线各写的那份删掉                                                                                                                                                                               | 点「我已完成授权」时漏判空，就发一个 `loginId: undefined` 的请求——空 loginId 服务端怎么回不在前端契约里，症状是「有时报错有时什么都不发生」，且两屏各查各的                               |
 | v1.2.64  | 授权弹层接线 → `lib/client/25-connector-auth.js` 的 `authDialogProps(request, { afterClose })`：`ConnectorAuthDialog` 的七个属性原先在会话面板与胶囊各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路那三行文案两屏逐字重复，「读当前授权 + 判空」每份里各散三处 | 同一次授权在两个入口关弹层后刷的不是同一份数据；某处漏判空就是 `Cannot read properties of null (reading 'row')`；退路文案改一处忘一处                                                     |
 | v1.2.63  | `SessionPanel` 第三刀：剩下五块纯渲染也切进 `createPanelRenderers()`——**三域页签与键盘漫游**（`renderTabs`，含 `PANEL_TABS` 提到模块级）、**Provider 前置三态**（`renderProviderGate`）、**面板失败横幅**（`renderPanelErrorBanner`）、**工作台正文三支**（`renderPanelBody`）、**加载更多**（`renderLoadMore`）。面板体 844 → **645 行**       | 切之前页签的左右键走法与 Home/End 两端只在体内写一份、和页签渲染共读同一个 `tabDefs`；「面板读取失败」那一层读了 `panel.phase` 却没有渲染分支，失败时与「真的一个专家都没选」长得一模一样 |
 | v1.2.62  | `SessionPanel` 第二刀：**来源开关组**（`renderProviderSwitches`）与**库卡**（`renderProviderCard` / `renderProviderCards`）也切进 `createPanelRenderers()`；`SessionPanel` 从 `:208` 移到 `:371`，面板体 969 → **844 行**                                                                                                                       | 切之前「开关点亮态」「六种收场（认证 / 局部故障 / 未声明 / 筛空 / 有行 / 未分区）」全埋在 `items.map` 里，只能整屏回放才测得到                                                            |
@@ -129,11 +130,11 @@
 
 这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
 
-| 位置                                                     | 体量                                                                                               | 状况                                     |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过               |
-| `lib/client/70-session-panel.js:671 SessionPanel`        | 面板体 **617 行**（文件 1287 行，前 670 行是渲染工厂）                                             | 纯渲染已切完（三刀），弹层接线另收进 kit |
-| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 还没动                                   |
+| 位置                                                     | 体量                                                                                               | 状况                                          |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过                    |
+| `lib/client/70-session-panel.js:669 SessionPanel`        | 面板体 **618 行**（文件 1286 行，前 668 行是渲染工厂）                                             | 纯渲染已切完（三刀），弹层/读槽判空另收进 kit |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 还没动                                        |
 
 #### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
 
@@ -226,11 +227,27 @@
 
 护栏在 `test/connector-auth-kit.test.mjs`（14 → **18 条**）：三处判空（先反证 `null.row` 真的会 TypeError）、`onClose` 的**先清态再刷新**顺序（反了会让刷新里新开的下一次授权被随后那次 `setConnectorAuth(null)` 一起清掉，与 `confirm-dialog` 那条「先关框再执行 run」是同一类坑）、`afterClose` 存在时不许再跑一遍默认 `refresh`、令牌原样透传，加一条静态守卫钉住「两屏不许再手拼 `h(ConnectorAuthDialog, {…})`、`needs-token` 三行文案全仓只在 kit 里出现一次」。
 
-> 一条记录：**判据搬进 kit 之后面板体行数会跟着降**（645 → 617），但这是「换个文件长」不是「总量变小」——那 33 行只是从一片挪进另一片。所以 v1.2.63 那行「面板体 844 → 645 行」保留原值（那是那一刀发布时的状态），当前实测 617 行 / 文件 1287 行写在体量表与下一步候选里。
+> 一条记录：**判据搬进 kit 之后面板体行数会跟着降**（645 → 617 → 618），但这是「换个文件长」不是「总量变小」——搬走的行只是从一片挪进另一片。所以 v1.2.63 那行「面板体 844 → 645 行」保留原值（那是那一刀发布时的状态），当前实测写在体量表里。
+
+#### 4.3.1e 第五刀：两屏各写的「读槽判 loginId」收进 kit（v1.2.65）
+
+这一刀的落点不在 `SessionPanel` 也不在弹层，而是搬渲染时**顺出来**的第三份判据：`renderInlineAuthFor` 的 `onPoll` 与胶囊 `MarketPopover` 接线的 `onPollAuth`，各自手写「先读 `inlineAuthRef.current[pid]`、再判 `textOf(loginId) !== ''`、才调 `pollInlineAuth`」——和 `cancelInlineAuth` 里那条「槽里没有 loginId 就不发请求」本是同一件事，一共三份。
+
+| 位置                           | 收之前                                                    | 收之后                                                                               |
+| ------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `27-inline-auth.js`            | `cancelInlineAuth` 内联 `getCurrent()[providerId]` + 判空 | 唯一读法 `currentLoginId(providerId)`；新增 `pollCurrentInlineAuth(providerId)` 走它 |
+| 会话面板 `renderInlineAuthFor` | `onPoll` 手抄三步                                         | `void actions.pollCurrentInlineAuth(pid)` 一行委派，工厂**不再解构 `inlineAuthRef`** |
+| 胶囊 `MarketPopover` 接线      | `onPollAuth` 手抄同样三步                                 | `void pollCurrentInlineAuth(providerId)` 一行委派                                    |
+
+一个**特意保住的语义**，差点在收口时夹带改掉：原代码判空用 `textOf(loginId)`（会 trim），但发给服务端的 `loginId` 是**原值不 trim**。第一版 `currentLoginId` 直接 `return textOf(current.loginId)`，等于顺手把发送值也 trim 了——那是行为改动，不是去重。改回「判据归一、发送值保序」，并专门加一条用例钉住：`loginId: ' login-9 '` 发出去必须还是 `' login-9 '`。
+
+护栏：`test/inline-auth-kit.test.mjs` 5 → **7 条**——`pollCurrentInlineAuth` 的判空（空脚本反证「没 loginId 照发会打出一个 `loginId: undefined` 请求」）、原值不 trim、以及一条静态守卫（`currentLoginId` 只声明一次、`getCurrent()[providerId]` 只出现一次、`poll + cancel` 各调一次、cancel 不许再自己写 `textOf(current.loginId)`）。`test/panel-renderers.test.mjs` 那条 onPoll 用例从「验工厂自己读 ref 判空」改成「验工厂只委派 providerId」，并反向钉住「工厂不再解构 `inlineAuthRef`」。
+
+> 为什么这一刀值得做：它不是"为了让面板变短"，是文档 §2 判据里那类——**同一件事写三遍、后果静默**。判空漏一处，点「我已完成授权」就发一个空 loginId 请求，服务端怎么回不在前端契约里，症状是"有时报错有时什么都不发生"，排查时两屏还各查各的。
 
 #### 4.3.2 下一步候选
 
-- `SessionPanel` 的纯渲染已经切干净了。剩下 617 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），这一步的风险等级远高于前三刀。
+- `SessionPanel` 的纯渲染已经切干净了。剩下 618 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），这一步的风险等级远高于前三刀。
 - 真正的硬骨头仍是 `ComposerEntry`：16 个 `useState` 互相纠缠，先要把「市场浏览」「技能安装」「连接器授权」三条线各自的状态圈出来，再逐条切子组件——否则会切出一堆互相传递 setState 的空壳。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
@@ -361,3 +378,4 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.62（第三十七刀）：`SessionPanel` 第二刀——来源开关组（`renderProviderSwitches`）与库卡（`renderProviderCard` / `renderProviderCards`）切进 `createPanelRenderers()`，面板体 969 → 844 行。`test/panel-renderers.test.mjs` 从 7 条扩到 10 条（开关的切换语义、库卡六种收场、按 provider 过滤行），静态守卫扩到六个渲染器并反向钉住「面板体不许再取工厂内部互调的渲染器」。基线抬到 961 条静态声明 / `npm test` 962 条。                                                                                                                                                                                                                                                                                  |
 | 2026-12-01 | v1.2.63（第三十八刀）：`SessionPanel` 第三刀——剩下五块纯渲染（页签与键盘漫游、Provider 前置三态、面板失败横幅、工作台正文三支、加载更多）全部切进 `createPanelRenderers()`，`PANEL_TABS` 提到模块级，面板体 844 → 645 行；纯渲染至此切干净。`test/panel-renderers.test.mjs` 从 10 条扩到 15 条，静态守卫扩到十一个渲染器并新增「页签定义只写一处」。顺带把 `test/panel-load-more.test.mjs` 的扫描口径从「按接收者名」改成「按参数内容」，因为调用点搬进了工厂。基线抬到 966 条静态声明 / `npm test` 967 条。                                                                                                                                                                                                |
 | 2026-12-01 | v1.2.64（第三十九刀）：授权弹层接线收成 `25-connector-auth.js` 的 `authDialogProps(request, { afterClose })` 一处——`ConnectorAuthDialog` 七个属性原先两屏各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路三行文案两屏逐字重复，`onPoll`/`onRetry`/`onFallbackToken` 的「读当前授权 + 判空」每份各散三处。差异收成注入项 `afterClose`，其余只有一份。两屏各删三个随之无人引用的 kit 别名（`pollConnectorAuth` / `cancelConnectorAuth` / `submitConnectorToken`）。`test/connector-auth-kit.test.mjs` 新增四条（判空、关弹层先清态再刷、令牌透传、静态守卫钉住两屏不许再手拼）。基线抬到 970 条静态声明 / `npm test` 971 条。 |
+| 2026-12-01 | v1.2.65（第四十刀）：两屏 onPoll 的「读最新槽 + 判 loginId」收进 `27-inline-auth.js` 的 `currentLoginId()`——它与 `cancelInlineAuth` 里的同一条判据本是三处复制（会话面板工厂、胶囊接线、kit 取消）。新增 `pollCurrentInlineAuth(providerId)`，两屏各一行委派；工厂随之不再解构 `inlineAuthRef`（那是第二处「读最新槽」的入口），面板体各删一个变死的 `pollInlineAuth` 别名。收口时特意保住既有语义：**判据用 `textOf` 归一，发给服务端的仍是原值不 trim**（写成返回 trim 值就是夹带行为改动，用例有一条专门钉它）。`test/inline-auth-kit.test.mjs` 5 → 7 条（判空、原值不 trim、读槽只一处），`test/panel-renderers.test.mjs` 那条 onPoll 用例改成验委派。基线抬到 972 条静态声明 / `npm test` 973 条。     |

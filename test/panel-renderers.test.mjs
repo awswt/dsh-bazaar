@@ -50,7 +50,6 @@ const ACTION_NAMES = [
   'openConnectorNeedsToken',
   'requestDisconnectConnector',
   'startInlineAuth',
-  'pollInlineAuth',
   'cancelInlineAuth',
   'retryGroup',
   'applyActive',
@@ -61,6 +60,9 @@ const ACTION_NAMES = [
   'showNotice',
   'gotoSettings',
   'bumpTick',
+  // 手动补轮询：判空与「读最新槽」在 kit 的 `pollCurrentInlineAuth` 一处，
+  // 工厂只委派 providerId（原先 `pollInlineAuth` 桩配着两屏各写的判空，已收进 kit）。
+  'pollCurrentInlineAuth',
 ]
 
 function makeActions(calls, overrides) {
@@ -346,34 +348,33 @@ test('needs-config 走「先连一次」，ready 走授权流，onConnect 恒走
   assert.deepEqual(calls, [['openConnectorNeedsToken', ready]])
 })
 
-test('内联认证框的 onPoll 读 ref 里的最新 loginId，没有就不发（含反向控制）', async () => {
+test('内联认证框的 onPoll 委派给 kit 的 pollCurrentInlineAuth（判空在 kit 一处）', async () => {
   const internals = await loadInternals()
   const calls = []
-  const inlineAuthRef = { current: {} }
-  const renderers = makeRenderers(internals, {
-    tab: 'skill',
-    calls: calls,
-    inlineAuthRef: inlineAuthRef,
-  })
+  const renderers = makeRenderers(internals, { tab: 'skill', calls: calls })
 
-  // ① 还没有 loginId：一个请求都不发（发出去就是空轮询）。
   const box = renderers.renderInlineAuthFor(provider, null)
   const node = findAllByName(box, 'InlineAuthBox')[0]
   assert.equal(node.props.providerId, 'workbuddy', '认证框要知道是哪一家库')
-  node.props.onPoll()
-  assert.deepEqual(calls, [], '没有 loginId 时不该发轮询')
 
-  // ② 反向控制：把 loginId 写进 ref 之后，**同一个节点**的回调就必须发——证明它读的是
-  // `ref.current` 而不是创建时捕获的旧值。
-  inlineAuthRef.current = { workbuddy: { loginId: 'login-1' } }
+  // 工厂不再自己读 ref / 判 loginId——那段判据与会话面板、与 `cancelInlineAuth` 共用
+  // kit 的 `pollCurrentInlineAuth`（见 test/inline-auth-kit.test.mjs）。这里只钉住
+  // 「委派 + 传对 providerId」，两屏不许再各写一遍判空。
   node.props.onPoll()
-  assert.deepEqual(calls, [['pollInlineAuth', 'workbuddy', 'login-1']])
+  assert.deepEqual(
+    calls,
+    [['pollCurrentInlineAuth', 'workbuddy']],
+    'onPoll 必须原样委派 providerId',
+  )
 
-  // ③ 空白 loginId（`'   '`）也按「没有」处理：`textOf` 会 trim。
-  calls.length = 0
-  inlineAuthRef.current = { workbuddy: { loginId: '   ' } }
-  node.props.onPoll()
-  assert.deepEqual(calls, [], '空白 loginId 不该发轮询')
+  // 反向控制：工厂不接收 inlineAuthRef 这个 dep——传了也不该影响 onPoll 的委派目标。
+  assert.equal(
+    readFileSync(new URL('../lib/client/70-session-panel.js', import.meta.url), 'utf8').includes(
+      'var inlineAuthRef = deps.inlineAuthRef',
+    ),
+    false,
+    '工厂不该再解构 inlineAuthRef：判空已收进 kit，留着就是第二处「读最新槽」的入口',
+  )
 })
 
 test('来源开关组：开关态按 activeIds 现算，点击翻一位交给 applyActive（含反向控制）', async () => {
