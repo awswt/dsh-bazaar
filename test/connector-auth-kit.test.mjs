@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { withFetchQueue } from './kit-fixtures.mjs'
 
 /**
  * 连接器授权五动作的共用实现（`lib/client/25-connector-auth.js`）。
@@ -37,33 +38,6 @@ async function loadKit() {
  * 按顺序回放响应。每条 `{ body, status }`；记录每次请求的 path+payload。
  * `fetch` 是全局的（`requestJson` 直接用它），所以这里自己存还原点。
  */
-function withFetchScript(script) {
-  const realFetch = globalThis.fetch
-  const steps = script.slice()
-  const calls = []
-  globalThis.fetch = async function scriptedFetch(url, init) {
-    const payload =
-      init !== undefined && typeof init.body === 'string' ? JSON.parse(init.body) : null
-    calls.push({ url: String(url), method: init?.method ?? 'GET', payload: payload })
-    const step = steps.shift()
-    if (step === undefined) throw new Error('脚本用尽：' + String(url))
-    const status = step.status ?? 200
-    return {
-      ok: status >= 200 && status < 300,
-      status: status,
-      async json() {
-        return step.body
-      },
-    }
-  }
-  return {
-    calls: calls,
-    remaining: () => steps.length,
-    restore() {
-      globalThis.fetch = realFetch
-    },
-  }
-}
 
 /** 造一套 kit 依赖：scope 只记 key，不排真定时器。 */
 function makeKit(kit, overrides) {
@@ -133,7 +107,7 @@ const AUTH_KEY = 'connector-auth:workbuddy:notion'
 
 test('authorize：device-code 分支取 verificationUriComplete 优先，并按间隔下限排轮询', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     {
       body: {
         ok: true,
@@ -176,7 +150,7 @@ test('authorize：device-code 分支取 verificationUriComplete 优先，并按�
 
 test('authorize：oauth 无链接时 manual=true，但照样排轮询', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     { body: { ok: true, mode: 'oauth', sessionId: 'auth-2', authorizeUrl: '', interval: 5 } },
     {
       body: {
@@ -210,7 +184,7 @@ test('authorize：oauth 无链接时 manual=true，但照样排轮询', async ()
 
 test('authorize：manual 模式只给链接不轮询，老形状无链接只提示并刷新', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     { body: { ok: true, mode: 'manual', authorizeUrl: 'https://x.test/manual' } },
     { body: { ok: true } },
   ])
@@ -235,7 +209,7 @@ test('authorize：manual 模式只给链接不轮询，老形状无链接只提�
 
 test('authorize：失败时按 fallbackToToken 决定弹层给不给「改填令牌」的出口', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     {
       status: 400,
       body: { ok: false, code: 'BAZAAR_X', error: '上游拒绝', fallbackToToken: true },
@@ -261,7 +235,7 @@ test('authorize：失败时按 fallbackToToken 决定弹层给不给「改填令
 test('poll：判据只看 done；success 三档文案，expired/aborted 归 aborted', async () => {
   const kit = await loadKit()
   const request = { row: ROW, phase: 'pending', sessionId: 'auth-9' }
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     // 1) 还没完成：什么都不改，也不停轮询。
     { body: { ok: true, done: false, state: 'pending' } },
     // 2) 完成且 providerSide：豆包侧可用。
@@ -342,7 +316,7 @@ test('poll：判据只看 done；success 三档文案，expired/aborted 归 abor
 test('poll：抛错也要停轮询并落 failed，不许留着定时器继续打服务端', async () => {
   const kit = await loadKit()
   const request = { row: ROW, phase: 'pending', sessionId: 'auth-9' }
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     { status: 500, body: { ok: false, code: 'BOOM', error: '炸了' } },
   ])
   try {
@@ -359,7 +333,7 @@ test('poll：抛错也要停轮询并落 failed，不许留着定时器继续打
 
 test('cancel：先关弹层再作废会话；sessionId 为空时不发请求', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([{ body: { ok: true } }])
+  const fetchScript = withFetchQueue([{ body: { ok: true } }])
   try {
     const { kit: instance, state, timers } = makeKit(kit)
     state.auth = { row: ROW, phase: 'pending', sessionId: 'auth-7' }
@@ -388,7 +362,7 @@ test('cancel：先关弹层再作废会话；sessionId 为空时不发请求', a
 
 test('needsToken：服务端说 needsToken 就弹表单，否则直接 granted 并刷新', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     {
       body: {
         ok: true,
@@ -421,7 +395,7 @@ test('needsToken：服务端说 needsToken 就弹表单，否则直接 granted �
 
 test('submitToken：令牌走 String(token)，ok:false 折成 failed 且清 busy', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     { body: { ok: true, serverName: 'mcp__x__notion', applied: true } },
     { status: 400, body: { ok: false, code: 'BAZAAR_TOKEN_BAD', error: '令牌无效' } },
   ])
@@ -448,7 +422,7 @@ test('submitToken：令牌走 String(token)，ok:false 折成 failed 且清 busy
 
 test('四个注入点各司其职：refresh / onAuthorized / getCurrent / scope', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     // authorize 成功（老形状无链接 → 走 refresh）
     { body: { ok: true } },
     // poll 未完成
@@ -499,7 +473,7 @@ test('四个注入点各司其职：refresh / onAuthorized / getCurrent / scope'
 
 test('toggle：全量替换语义、只在「恢复」分支记常用、两屏文案一致', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     { body: { ok: true, disabled: ['notion'] } },
     { body: { ok: true, disabled: [] } },
   ])
@@ -535,7 +509,7 @@ test('toggle：全量替换语义、只在「恢复」分支记常用、两屏�
 
 test('requestDisconnectConnector：只组装确认框，点确认前一个请求都不发', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([{ body: { ok: true, removed: true } }])
+  const fetchScript = withFetchQueue([{ body: { ok: true, removed: true } }])
   try {
     const { kit: instance, state } = makeKit(kit)
     instance.requestDisconnectConnector({
@@ -559,7 +533,7 @@ test('requestDisconnectConnector：只组装确认框，点确认前一个请求
 
 test('requestDisconnectConnector：没有 displayName 时退回 id，不能出现空引号', async () => {
   const kit = await loadKit()
-  withFetchScript([])
+  withFetchQueue([])
   const { kit: instance, state } = makeKit(kit)
 
   instance.requestDisconnectConnector({ providerId: 'workbuddy', id: 'notion', displayName: '' })
@@ -570,7 +544,7 @@ test('requestDisconnectConnector：没有 displayName 时退回 id，不能出�
 
 test('requestDisconnectConnector 的 run 走的是同一条 disconnect 判定', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([{ body: { ok: true, removed: false } }])
+  const fetchScript = withFetchQueue([{ body: { ok: true, removed: false } }])
   try {
     const { kit: instance, state } = makeKit(kit)
     instance.requestDisconnectConnector({
@@ -670,7 +644,7 @@ test('authDialogProps：onClose 先清授权再刷新，afterClose 缺失时退�
 
 test('authDialogProps：onSubmitToken 透传令牌给 submitConnectorToken', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([{ body: { ok: true, serverName: 'notion', applied: true } }])
+  const fetchScript = withFetchQueue([{ body: { ok: true, serverName: 'notion', applied: true } }])
   try {
     const { kit: instance, state } = makeKit(kit)
     // 先放一条 needs-token 的当前授权，让提交路径拿得到 row。

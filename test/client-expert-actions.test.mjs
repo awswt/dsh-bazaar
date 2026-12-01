@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { loadActionKit, makeKit, withFetchScript } from './kit-fixtures.mjs'
 
 /**
  * 专家选择的共用实现（`lib/client/28-expert-actions.js`）。
@@ -18,61 +18,9 @@ import { createDocument, createHarness, loadClientModule } from './ui-harness.mj
  * 边界（labelOf 缺省只报专家名、失败不刷新内容但必须报错）。
  */
 
+/** 装载专家动作 kit 工厂（壳：工厂名归 `loadActionKit`）。 */
 async function loadKit() {
-  const harness = createHarness()
-  const document = createDocument('http://127.0.0.1:0/')
-  globalThis.document = document
-  const loaded = await loadClientModule(harness, { document: document, window: {} })
-  const kit = loaded.exports.__internals.createExpertActionKit
-  assert.equal(typeof kit, 'function', 'createExpertActionKit 应该被导出到 __internals')
-  return kit
-}
-
-/** 按序回放 fetch 响应，并记录每次请求的 url / method / payload。 */
-function withFetchScript(script) {
-  const realFetch = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async (url, init) => {
-    const index = calls.length
-    const payload = init !== undefined && init.body !== undefined ? JSON.parse(init.body) : null
-    calls.push({ url: String(url), method: init === undefined ? 'GET' : init.method, payload })
-    const step = script[index] === undefined ? { body: { ok: true } } : script[index]
-    return {
-      ok: step.status === undefined ? true : step.status < 400,
-      status: step.status === undefined ? 200 : step.status,
-      headers: { get: () => 'application/json' },
-      json: async () => step.body,
-      text: async () => JSON.stringify(step.body),
-    }
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = realFetch
-    },
-  }
-}
-
-function makeKit(kit, overrides) {
-  const state = { busy: [], notices: [], refreshes: 0 }
-  const instance = kit(
-    Object.assign(
-      {
-        sessionId: 'sess-1',
-        setBusy(value) {
-          state.busy.push(value)
-        },
-        showNotice(text, kind) {
-          state.notices.push({ text, kind: kind === undefined ? 'ok' : kind })
-        },
-        async refresh() {
-          state.refreshes += 1
-        },
-      },
-      overrides,
-    ),
-  )
-  return { kit: instance, state }
+  return loadActionKit('createExpertActionKit')
 }
 
 const ROW = {

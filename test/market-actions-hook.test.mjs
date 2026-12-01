@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetchPayload } from './kit-fixtures.mjs'
 
 /**
  * `useMarketActions` 的用例：两屏（`ComposerEntry` / `SessionPanel`）共用的
@@ -27,24 +28,6 @@ const PROVIDERS_READY = {
   items: [{ id: 'workbuddy', enabled: true }],
   activeProviders: ['workbuddy'],
   message: null,
-}
-
-/** 装一个假的 `fetch`，按 URL 片段回给定 body；同时记录调用。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url, init) {
-    const payload =
-      init !== undefined && typeof init.body === 'string' ? JSON.parse(init.body) : null
-    calls.push({ url: String(url), payload: payload })
-    return handler(String(url), payload)
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
 }
 
 function okResponse(body) {
@@ -172,7 +155,7 @@ async function bootHook(inputOverrides) {
 }
 
 test('两个授权 state 归 hook 持有，槽读写与「当前授权清空」判据都走 kit', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('accounts/action')) {
       if (payload.action === 'login') {
         // 走 loginId 轮询路的发起回执：`readLoginStart` 只认 `result.loginId`
@@ -227,7 +210,7 @@ test('两个授权 state 归 hook 持有，槽读写与「当前授权清空」�
 })
 
 test('四类注入真的被传进 kit：refresh / labelOf / onAuthorized / onEnabled', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('/connectors/action') && payload.action === 'authorize') {
       return okResponse({ mode: 'manual', authorizeUrl: 'https://x/auth' })
     }
@@ -259,7 +242,7 @@ test('四类注入真的被传进 kit：refresh / labelOf / onAuthorized / onEna
 })
 
 test('toggleConnector 带上调用方手里的当前停用表（全量替换语义）', async () => {
-  const stub = stubFetch(() => okResponse({ ok: true }))
+  const stub = stubFetchPayload(() => okResponse({ ok: true }))
   try {
     const ui = await bootHook()
     const actions = await ui.render({ providers: PROVIDERS_READY })
@@ -303,7 +286,7 @@ test('toggleConnector 带上调用方手里的当前停用表（全量替换语�
 })
 
 test('connectorAuthKit 的 refresh 经 ref 转发：kit 引用稳定但调的是新闭包', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('/connectors/action') && payload.action === 'disconnect') {
       return okResponse({ removed: true, applied: true })
     }
@@ -333,7 +316,7 @@ test('connectorAuthKit 的 refresh 经 ref 转发：kit 引用稳定但调的是
 })
 
 test('setBusy / setConfirm 注入被 kit 用上（行级忙标记与卸载确认框）', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('/connectors/action') && payload.action === 'disconnect') {
       return okResponse({ removed: true, applied: true })
     }

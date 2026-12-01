@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetchInit } from './kit-fixtures.mjs'
 
 /**
  * 「读 Provider 集合」这一件事只写一处。
@@ -25,22 +26,6 @@ async function bootHelpers() {
   return internals
 }
 
-/** 装一个假的 `fetch`，返回给定 body 或抛错；同时记录调用次数与 URL。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url, init) {
-    calls.push({ url: String(url), init })
-    return handler(String(url), init)
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
-}
-
 function okResponse(body) {
   return { ok: true, status: 200, json: async () => body }
 }
@@ -58,7 +43,7 @@ function makeState(initial) {
 
 test('成功分支把四个字段一次写全，message 归 null', async () => {
   const { createProviderLoader } = await bootHelpers()
-  const stub = stubFetch(() =>
+  const stub = stubFetchInit(() =>
     okResponse({
       items: [{ id: 'workbuddy', enabled: true }],
       activeProviders: ['workbuddy'],
@@ -93,7 +78,7 @@ test('成功分支把四个字段一次写全，message 归 null', async () => {
 
 test('失败分支把原因写进 message，且不吞错', async () => {
   const { createProviderLoader } = await bootHelpers()
-  const stub = stubFetch(() => {
+  const stub = stubFetchInit(() => {
     throw new Error('providers 走不通')
   })
   try {
@@ -127,7 +112,7 @@ test('失败分支把原因写进 message，且不吞错', async () => {
 
 test('成功但不需要自动全选时，一条写请求都不发', async () => {
   const { createProviderLoader } = await bootHelpers()
-  const stub = stubFetch(() =>
+  const stub = stubFetchInit(() =>
     okResponse({ items: [{ id: 'workbuddy' }], activeProviders: ['workbuddy'], initialized: true }),
   )
   try {
@@ -153,7 +138,7 @@ test('成功但不需要自动全选时，一条写请求都不发', async () =>
 
 test('要自动全选时只标记一次，且把 id 数组交给注入的 autoActivate', async () => {
   const { createProviderLoader } = await bootHelpers()
-  const stub = stubFetch(() =>
+  const stub = stubFetchInit(() =>
     okResponse({
       items: [
         { id: 'workbuddy', enabled: true },
@@ -192,7 +177,7 @@ test('要自动全选时只标记一次，且把 id 数组交给注入的 autoAc
 
 test('空 sessionId 不触发自动全选', async () => {
   const { createProviderLoader } = await bootHelpers()
-  const stub = stubFetch(() =>
+  const stub = stubFetchInit(() =>
     okResponse({
       items: [{ id: 'workbuddy', enabled: true }],
       activeProviders: [],

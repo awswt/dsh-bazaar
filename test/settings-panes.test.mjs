@@ -5,25 +5,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetch } from './kit-fixtures.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const readClient = (name) => readFileSync(path.join(here, '..', 'lib', 'client', name), 'utf8')
-
-/** 装一个假的 `fetch`，按 URL 片段回给定 body；同时记录调用次数与 URL。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url) {
-    calls.push(String(url))
-    return handler(String(url))
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
-}
 
 function okResponse(body) {
   return { ok: true, status: 200, json: async () => body }

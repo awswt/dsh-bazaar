@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetchInit } from './kit-fixtures.mjs'
 
 /**
  * 「读本会话面板状态」这一件事只写一处。
@@ -26,22 +27,6 @@ async function bootHelpers() {
   return internals
 }
 
-/** 装一个假的 `fetch`，返回给定 body 或抛错；同时记录调用次数与 URL。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url, init) {
-    calls.push({ url: String(url), init })
-    return handler(String(url), init)
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
-}
-
 function okResponse(body) {
   return { ok: true, status: 200, json: async () => body }
 }
@@ -60,7 +45,7 @@ function makeState(initial) {
 test('成功分支把信封三字段一次写全，data 是解包后的 payload', async () => {
   const { createPanelLoader } = await bootHelpers()
   const payload = { expert: { id: 'e1' }, experts: [{ id: 'e1' }], categories: [{ id: 'c1' }] }
-  const stub = stubFetch(() => okResponse({ ok: true, state: payload }))
+  const stub = stubFetchInit(() => okResponse({ ok: true, state: payload }))
   try {
     const state = makeState({ phase: 'loading', data: null, message: null })
     const loader = createPanelLoader({ getSessionId: () => 's-1', setPanel: state.set })
@@ -79,7 +64,7 @@ test('成功分支把信封三字段一次写全，data 是解包后的 payload'
 test('成功分支调用 onStateChange，把同一份 payload 往上传', async () => {
   const { createPanelLoader } = await bootHelpers()
   const payload = { expert: null, experts: [], categories: [] }
-  const stub = stubFetch(() => okResponse({ ok: true, state: payload }))
+  const stub = stubFetchInit(() => okResponse({ ok: true, state: payload }))
   try {
     const state = makeState({ phase: 'loading', data: null, message: null })
     const seen = []
@@ -98,7 +83,7 @@ test('成功分支调用 onStateChange，把同一份 payload 往上传', async 
 
 test('失败分支把原因写进 message，data 归 null，返回 null', async () => {
   const { createPanelLoader } = await bootHelpers()
-  const stub = stubFetch(() => {
+  const stub = stubFetchInit(() => {
     throw new Error('state 读不到')
   })
   try {
@@ -128,7 +113,7 @@ test('失败不把上一份 data 留在 state 里', async () => {
   // 先成功一次拿到 payload，再让第二次失败——旧实现若写 `setPanel(null)` 还好，
   // 但若照抄「只改 phase」的写法就会留着旧 experts，界面继续显示早已失效的专家。
   let mode = 'ok'
-  const stub = stubFetch(() => {
+  const stub = stubFetchInit(() => {
     if (mode === 'fail') throw new Error('第二次失败')
     return okResponse({ ok: true, state: { expert: { id: 'e1' }, experts: [{ id: 'e1' }] } })
   })
@@ -150,7 +135,7 @@ test('响应里没有 state 信封时，把整个 body 当成 payload', async ()
   const { createPanelLoader } = await bootHelpers()
   // 有些宿主/旧路由直接回裸 payload，不带 `{ok, state}` 信封。两屏原先都写了这条兜底
   // （`body.state === undefined ? body : body.state`），抽出来后必须一并保留。
-  const stub = stubFetch(() => okResponse({ expert: null, experts: [{ id: 'x' }] }))
+  const stub = stubFetchInit(() => okResponse({ expert: null, experts: [{ id: 'x' }] }))
   try {
     const state = makeState({ phase: 'loading', data: null, message: null })
     const loader = createPanelLoader({ getSessionId: () => 's-1', setPanel: state.set })
@@ -165,7 +150,7 @@ test('响应里没有 state 信封时，把整个 body 当成 payload', async ()
 
 test('sessionId 为空也照发一次请求（服务端会拒，但错误要落到 message）', async () => {
   const { createPanelLoader } = await bootHelpers()
-  const stub = stubFetch(() => ({ ok: false, status: 400, json: async () => ({ ok: false }) }))
+  const stub = stubFetchInit(() => ({ ok: false, status: 400, json: async () => ({ ok: false }) }))
   try {
     const state = makeState({ phase: 'loading', data: null, message: null })
     const loader = createPanelLoader({ getSessionId: () => '', setPanel: state.set })

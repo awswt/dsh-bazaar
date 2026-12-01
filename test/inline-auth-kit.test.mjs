@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { withFetchQueue } from './kit-fixtures.mjs'
 
 /**
  * 市场内联认证四动作的共用实现（`lib/client/27-inline-auth.js`）。
@@ -39,33 +40,6 @@ async function loadKit() {
  * 按顺序回放响应。每条 `{ body, status }`；记录每次请求的 path+payload。
  * `fetch` 是全局的（`requestJson` 直接用它），所以这里自己存还原点。
  */
-function withFetchScript(script) {
-  const realFetch = globalThis.fetch
-  const steps = script.slice()
-  const calls = []
-  globalThis.fetch = async function scriptedFetch(url, init) {
-    const payload =
-      init !== undefined && typeof init.body === 'string' ? JSON.parse(init.body) : null
-    calls.push({ url: String(url), method: init?.method ?? 'GET', payload: payload })
-    const step = steps.shift()
-    if (step === undefined) throw new Error('脚本用尽：' + String(url))
-    const status = step.status ?? 200
-    return {
-      ok: status >= 200 && status < 300,
-      status: status,
-      async json() {
-        return step.body
-      },
-    }
-  }
-  return {
-    calls: calls,
-    remaining: () => steps.length,
-    restore() {
-      globalThis.fetch = realFetch
-    },
-  }
-}
 
 /** 造一套 kit 依赖：scope 只记 key，不排真定时器。 */
 function makeKit(kit, overrides) {
@@ -125,7 +99,7 @@ function providerWithActions(id, actions) {
 
 test('startInlineAuth：有 login 动作时走 providerAction，不发 accounts/action', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([{ body: { ok: true, result: { message: '已保存登录态' } } }])
+  const fetchScript = withFetchQueue([{ body: { ok: true, result: { message: '已保存登录态' } } }])
   try {
     const made = makeKit(kit, {
       providers: { items: [providerWithActions('doubao', ['login'])], activeProviders: [] },
@@ -148,7 +122,7 @@ test('startInlineAuth：有 login 动作时走 providerAction，不发 accounts/
 
 test('startInlineAuth：没有 login 动作时走 accounts/action，拿 loginId 并起轮询', async () => {
   const kit = await loadKit()
-  const fetchScript = withFetchScript([
+  const fetchScript = withFetchQueue([
     {
       body: {
         ok: true,
@@ -180,7 +154,7 @@ test('startInlineAuth：没有 login 动作时走 accounts/action，拿 loginId 
 
     // 反向控制：返回里没有 loginId 时必须报错，而不是起一个空轮询。
     fetchScript.restore()
-    const second = withFetchScript([{ body: { ok: true, result: {} } }])
+    const second = withFetchQueue([{ body: { ok: true, result: {} } }])
     try {
       const broken = makeKit(kit)
       await broken.kit.startInlineAuth('workbuddy')
@@ -199,7 +173,7 @@ test('pollInlineAuth：done 不为 true 时静默返回，done + code 才是终�
   const kit = await loadKit()
 
   // 还没完成：done 缺失 → 什么都不做（既不清槽也不报错）。
-  const pending = withFetchScript([{ body: { ok: true, result: {} } }])
+  const pending = withFetchQueue([{ body: { ok: true, result: {} } }])
   try {
     const made = makeKit(kit, { getCurrent: () => ({ workbuddy: { loginId: 'login-9' } }) })
     made.state.auth = { workbuddy: { loginId: 'login-9' } }
@@ -213,7 +187,7 @@ test('pollInlineAuth：done 不为 true 时静默返回，done + code 才是终�
   }
 
   // 完成且带 code：按失败处理，停定时器、清槽、报错。
-  const failed = withFetchScript([
+  const failed = withFetchQueue([
     { body: { ok: true, result: { done: true, code: 'BAZAAR_OAUTH_DENIED', error: '被拒绝' } } },
   ])
   try {
@@ -231,7 +205,7 @@ test('pollInlineAuth：done 不为 true 时静默返回，done + code 才是终�
   }
 
   // 完成且无 code：成功，刷新。
-  const granted = withFetchScript([{ body: { ok: true, result: { done: true } } }])
+  const granted = withFetchQueue([{ body: { ok: true, result: { done: true } } }])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { loginId: 'login-9' } }
@@ -248,7 +222,7 @@ test('pollInlineAuth：done 不为 true 时静默返回，done + code 才是终�
 test('cancelInlineAuth：先停定时器再清槽，loginId 为空时不发请求', async () => {
   const kit = await loadKit()
 
-  const withId = withFetchScript([{ body: { ok: true } }])
+  const withId = withFetchQueue([{ body: { ok: true } }])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { loginId: 'login-9' } }
@@ -268,7 +242,7 @@ test('cancelInlineAuth：先停定时器再清槽，loginId 为空时不发请�
   }
 
   // 反向控制：槽里没有 loginId 时只清本地、不发请求（否则服务端会收到一个空 cancel）。
-  const noId = withFetchScript([])
+  const noId = withFetchQueue([])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { busy: true } }
@@ -312,7 +286,7 @@ test('pollCurrentInlineAuth：有 loginId 才发、发的是原值不 trim（含
   const kit = await loadKit()
   // 反向控制：没 loginId 时若照发，服务端会收到一个 `loginId: undefined` 的 poll——
   // 这正是判空要挡的静默请求。空脚本 + 断言零请求，证明判空生效。
-  const empty = withFetchScript([])
+  const empty = withFetchQueue([])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { busy: true } } // 无 loginId
@@ -325,7 +299,7 @@ test('pollCurrentInlineAuth：有 loginId 才发、发的是原值不 trim（含
   }
 
   // 有 loginId：发一条 poll，且 payload.loginId 是存进去的原值。
-  const withId = withFetchScript([{ body: { ok: true, result: {} } }]) // pending → 单次请求即止
+  const withId = withFetchQueue([{ body: { ok: true, result: {} } }]) // pending → 单次请求即止
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { loginId: 'login-9' } }
@@ -341,7 +315,7 @@ test('pollCurrentInlineAuth：有 loginId 才发、发的是原值不 trim（含
 
   // 反向控制：空白 loginId（`'   '`）按「没有」处理——判据用 textOf 会 trim，
   // 但这是「发不发」的判据，不是「发什么」；两者刻意分开。
-  const blank = withFetchScript([])
+  const blank = withFetchQueue([])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { loginId: '   ' } }
@@ -355,7 +329,7 @@ test('pollCurrentInlineAuth：有 loginId 才发、发的是原值不 trim（含
 
   // 关键语义：发送值不 trim。若哪天有人把 currentLoginId 改成返回 textOf(...)，
   // 这条会红——因为带空格的 loginId 原样存进来就该原样发出去，trim 属于夹带改动。
-  const spaced = withFetchScript([{ body: { ok: true, result: {} } }])
+  const spaced = withFetchQueue([{ body: { ok: true, result: {} } }])
   try {
     const made = makeKit(kit)
     made.state.auth = { workbuddy: { loginId: ' login-9 ' } }

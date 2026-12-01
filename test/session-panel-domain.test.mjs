@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetch } from './kit-fixtures.mjs'
 
 /**
  * `useSessionPanelDomain` 的用例：从 `SessionPanel` 里切出来的「单域取数线」hook。
@@ -35,22 +36,6 @@ const READY_DOMAIN = {
 
 function readyDomain(extra) {
   return { ...READY_DOMAIN, ...(extra === undefined ? {} : extra) }
-}
-
-/** 装一个假的 `fetch`，按 URL 片段回给定 body；同时记录调用次数与 URL。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url) {
-    calls.push(String(url))
-    return handler(String(url))
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
 }
 
 function okResponse(body) {

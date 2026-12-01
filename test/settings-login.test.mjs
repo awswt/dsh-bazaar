@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import { stubFetchPayload } from './kit-fixtures.mjs'
 
 /**
  * `useSettingsLogin` 的用例：设置页（`SettingsScreen`）的「动作线」hook。
@@ -31,24 +32,6 @@ const PROVIDERS_DOUBAO = {
   items: [{ id: 'doubao', enabled: true, actions: ['login'] }],
   activeProviders: ['doubao'],
   message: null,
-}
-
-/** 装一个假的 `fetch`，按 URL 片段回给定 body；同时记录调用。 */
-function stubFetch(handler) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async function (url, init) {
-    const payload =
-      init !== undefined && typeof init.body === 'string' ? JSON.parse(init.body) : null
-    calls.push({ url: String(url), payload: payload })
-    return handler(String(url), payload)
-  }
-  return {
-    calls,
-    restore() {
-      globalThis.fetch = original
-    },
-  }
 }
 
 function okResponse(body) {
@@ -155,7 +138,7 @@ async function bootHook(inputOverrides) {
 }
 
 test('三份 state 归 hook 持有：ui 经渲染可见、confirm 初始 null、tokenTarget 初始 null', async () => {
-  const stub = stubFetch(() => okResponse({}))
+  const stub = stubFetchPayload(() => okResponse({}))
   try {
     const ui = await bootHook()
     const actions = await ui.render()
@@ -174,7 +157,7 @@ test('三份 state 归 hook 持有：ui 经渲染可见、confirm 初始 null、
 })
 
 test('直登分流走 readListItems：带 login 动作的库走 provider 自定义动作，不走 accounts/action', async () => {
-  const stub = stubFetch((url) => {
+  const stub = stubFetchPayload((url) => {
     if (url.includes('/providers/doubao/actions/')) {
       return okResponse({ ok: true, message: '直登完成' })
     }
@@ -215,7 +198,7 @@ test('直登分流走 readListItems：带 login 动作的库走 provider 自定�
 })
 
 test('轮询路：发起回执落 login 槽 + 定时器排进 scope，pending 不落状态，成功清槽并重取账号', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('accounts/action')) {
       if (payload.action === 'login') {
         return okResponse({
@@ -262,7 +245,7 @@ test('轮询路：发起回执落 login 槽 + 定时器排进 scope，pending �
 })
 
 test('poll 的 pending 不算失败：不落状态不清槽不重取（判据在 27-inline-auth 一处）', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (payload !== undefined && payload.action === 'login') {
       return okResponse({ ok: true, result: { loginId: 'lg-2' } })
     }
@@ -300,7 +283,7 @@ test('poll 的 pending 不算失败：不落状态不清槽不重取（判据在
 })
 
 test('cancelLogin 先读当前槽再清：uiRef 镜像保证闭包外读到最新 loginId', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (payload !== undefined && payload.action === 'login') {
       return okResponse({ ok: true, result: { loginId: 'lg-3' } })
     }
@@ -345,7 +328,7 @@ test('cancelLogin 先读当前槽再清：uiRef 镜像保证闭包外读到最�
 })
 
 test('connectConnectorHere 的 needsToken 弹令牌表单；submitToken 经 tokenTargetRef 提交后清空', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (
       url.includes('/connectors/action') ||
       (url.includes('/providers/') && payload.action === 'connect')
@@ -395,7 +378,7 @@ test('connectConnectorHere 的 needsToken 弹令牌表单；submitToken 经 toke
 })
 
 test('runConnectorAction 按动作分文案并重取连接器域；remove 走同一入口', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('/connectors/action') && payload.action === 'authorize') {
       return okResponse({ authorizeUrl: 'https://x/auth', message: '' })
     }
@@ -421,7 +404,7 @@ test('runConnectorAction 按动作分文案并重取连接器域；remove 走同
 })
 
 test('resumePendingLogin 的守卫序：pane/accounts/pending 空早退，isDriven 或已有等待态不覆盖', async () => {
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (payload !== undefined && payload.action === 'login') {
       return okResponse({ ok: true, result: { loginId: 'lg-9' } })
     }
@@ -484,7 +467,7 @@ test('resumePendingLogin 的守卫序：pane/accounts/pending 空早退，isDriv
 
 test('toggleProviderEnabled 成功后调 loadProviders 重取整份列表；失败给错误提示', async () => {
   let mode = 'ok'
-  const stub = stubFetch((url, payload) => {
+  const stub = stubFetchPayload((url, payload) => {
     if (url.includes('/enabled') && payload.enabled !== undefined) {
       if (mode === 'fail') return { ok: false, status: 500, json: async () => ({ error: '炸了' }) }
       return okResponse({ ok: true })

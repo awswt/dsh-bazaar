@@ -417,6 +417,22 @@ useSessionPanelDomain({
 ---
 
 ## 5. 环境铁律（踩过的坑，省下一次返工）
+### 4.5 【已完成】测试基建的逐字重复归一（v1.2.81，第二十一刀）
+
+`node scripts/find-dups.mjs test` 在 lib 面清零之后报 test 面 **19 块**跨文件逐字重复——全是测试夹具各写一份。本刀收掉 5 组（→14 块）：
+
+| 夹具 | 原本 | 现在 |
+| --- | --- | --- |
+| `withFetchScript`（索引式回放） | `client-expert-actions` / `client-skill-actions` 逐字同两份；`connector-auth-kit` / `inline-auth-kit` 队列式另两份 | `test/kit-fixtures.mjs` 导出 `withFetchScript`（用尽回退默认 ok）与 `withFetchQueue`（`shift` 严格用尽抛错 + `remaining()`）——两种语义刻意不合并，统一要么放松严格版要么重写全部回退版用例 |
+| `stubFetch` | 8 份分三个形状：url-only（3 份逐字同）/ payload（2 份）/ init（2 份） | 同文件导出 `stubFetch` / `stubFetchPayload` / `stubFetchInit`——handler 合同是断言写法的一部分，统一签名会重写 A 类 `calls` 断言，按 §2 判「同名真差异」只归一「装回原 fetch + restore」壳 |
+| `loadKit` | 两份只差工厂名 | `loadActionKit(name, label)` |
+| `makeKit` | 两份逐字同 | `makeKit(kit, overrides)` 原名导出 |
+
+改动 12 个文件全部是**纯搬家**：删本地定义 + import 接线 + B/C 形状调用点改名（`withFetchScript(`→`withFetchQueue(`、`stubFetch(`→`stubFetchPayload(`/`stubFetchInit(`），用例数与断言强度零变化。剩余 14 块按 §2 逐条判过：CATALOG 目录数据（32L，`connector-provider-store` 与 `api-http-server` 各自的货架夹具，内容真的不同）、假 active-set（23L，状态形状随用例分叉）、HTTP 请求辅助（22L，`provider-routes` 与 `provider-accounts-route` 的 chunked 请求写法）等，均为「真差异，不并」或收益不足，留档不再追。
+
+---
+
+## 5. 环境铁律（踩过的坑，省下一次返工）
 
 ### 5.1 改前端
 
