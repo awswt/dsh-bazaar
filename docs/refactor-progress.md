@@ -2,7 +2,7 @@
 
 > 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
 > 起于 2026-11-28，最后一次更新见文末「更新记录」。
-> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的四十轮整改，目标是**同一件事只判定一处**。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的四十一轮整改，目标是**同一件事只判定一处**。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.65`                                 | `package.json`                          |
-| 用例         | **972 条 / 105 个 `.test.mjs`**          | `npm test` 报 973（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 972`                        | `scripts/quality-gate.mjs:54`           |
+| 版本         | `1.2.66`                                 | `package.json`                          |
+| 用例         | **979 条 / 106 个 `.test.mjs`**          | `npm test` 报 980（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 979`                        | `scripts/quality-gate.mjs:56`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 395059 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 397233 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.65`                                | `docs/releases/v1.2.65.md`              |
+| 最近发布     | `v1.2.66`                                | `docs/releases/v1.2.66.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -24,7 +24,7 @@
 
 ## 2. 判定标准：什么算「该重构的问题」
 
-四十轮下来，真正值得动的问题只有一类：
+四十一轮下来，真正值得动的问题只有一类：
 
 > **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
 
@@ -39,12 +39,13 @@
 
 ---
 
-## 3. 已完成（四十轮，按时间倒序）
+## 3. 已完成（四十一轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
 | 版本     | 收成了什么                                                                                                                                                                                                                                                                                                                                      | 分叉的后果                                                                                                                                                                                |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v1.2.66  | 两屏各自手拼的「候选列表」→ `20-utils.js` 的 `providerNamer(enabled, all)`：`client-name-helpers` 记的「同一技能两屏徽标不一样」在 v1.2.15 只收敛了取名动作，**列表拼法仍是两份**（工作台写了 `.concat(全量)`、胶囊没写）                                                                                                                       | 已禁用但装过某技能的库，在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`——`providerNameOf` 查不到就退回 id，分叉只是挪了位置没被消除                                                    |
 | v1.2.65  | 「读最新槽 + 判 loginId」的判据 → `27-inline-auth.js` 的 `currentLoginId()`（`pollCurrentInlineAuth` 与 `cancelInlineAuth` 共用），两屏 onPoll 接线各写的那份删掉                                                                                                                                                                               | 点「我已完成授权」时漏判空，就发一个 `loginId: undefined` 的请求——空 loginId 服务端怎么回不在前端契约里，症状是「有时报错有时什么都不发生」，且两屏各查各的                               |
 | v1.2.64  | 授权弹层接线 → `lib/client/25-connector-auth.js` 的 `authDialogProps(request, { afterClose })`：`ConnectorAuthDialog` 的七个属性原先在会话面板与胶囊各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路那三行文案两屏逐字重复，「读当前授权 + 判空」每份里各散三处 | 同一次授权在两个入口关弹层后刷的不是同一份数据；某处漏判空就是 `Cannot read properties of null (reading 'row')`；退路文案改一处忘一处                                                     |
 | v1.2.63  | `SessionPanel` 第三刀：剩下五块纯渲染也切进 `createPanelRenderers()`——**三域页签与键盘漫游**（`renderTabs`，含 `PANEL_TABS` 提到模块级）、**Provider 前置三态**（`renderProviderGate`）、**面板失败横幅**（`renderPanelErrorBanner`）、**工作台正文三支**（`renderPanelBody`）、**加载更多**（`renderLoadMore`）。面板体 844 → **645 行**       | 切之前页签的左右键走法与 Home/End 两端只在体内写一份、和页签渲染共读同一个 `tabDefs`；「面板读取失败」那一层读了 `panel.phase` 却没有渲染分支，失败时与「真的一个专家都没选」长得一模一样 |
@@ -245,6 +246,36 @@
 
 > 为什么这一刀值得做：它不是"为了让面板变短"，是文档 §2 判据里那类——**同一件事写三遍、后果静默**。判空漏一处，点「我已完成授权」就发一个空 loginId 请求，服务端怎么回不在前端契约里，症状是"有时报错有时什么都不发生"，排查时两屏还各查各的。
 
+#### 4.3.1f 第六刀：两屏各拼的「候选列表」收进 providerNamer（v1.2.66）
+
+它由 §6 那条重复块自查暴露：原先的内联 N=6 滑窗全是样板噪声，换成求 pairwise **极大连续相同块**（≥12 行、去空白 ≥180 字符）后跨文件只剩 4 处——3 处是 kit 装配脚手架（真差异，不并），第 4 处就是这里。该扫描现已固化成 `scripts/find-dups.mjs`（用例 `test/find-dups.test.mjs`），不再是一次性内联脚本。
+
+`client-name-helpers.test.mjs` 开头记着一个已经发生过的分叉：冲突徽标「谁装过」在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`。v1.2.15 的处理是把**取名动作**收成 `providerNameOf(items, id)`——但**候选列表怎么拼**仍是两屏各自手写的：
+
+| 位置                     | 收之前                                                      | 分叉表现                               |
+| ------------------------ | ----------------------------------------------------------- | -------------------------------------- |
+| 会话面板 `displayNameOf` | `providerNameOf(enabledProviders.concat(allProviders), id)` | 已禁用的库也能查到名字                 |
+| 胶囊 `displayNameOf`     | `providerNameOf(props.providers, id)`（只有已启用）         | 已禁用的冲突来源查不到 → **退回裸 id** |
+
+`installedBy`（谁装过这个技能）与报错来源都可能是**当前已禁用**的库：它装过技能，后来被关掉。`providerNameOf` 找不到就退回 id，于是同一个技能在两屏的徽标说法不一样——**v1.2.15 只是把分叉挪了个位置，没消除它**。
+
+收成一座工厂，「先查哪份、退回落哪份」只有一处能决定：
+
+```js
+function providerNamer(enabled, all) {
+  var candidates = (Array.isArray(enabled) ? enabled : []).concat(Array.isArray(all) ? all : [])
+  return function nameOf(providerId) {
+    return providerNameOf(candidates, providerId)
+  }
+}
+```
+
+胶囊因此必须拿到退回档：`MarketPopover` 新增 `allProviders: providers.items` 入参（只有一个渲染点，已核对）。`concat` 只做一次——返回的 `nameOf` 在渲染里被多次调用（每行冲突、每个报错分组），不能在热路径上反复拼数组。
+
+护栏在 `test/client-name-helpers.test.mjs`（3 → **6 条**）：已启用优先、**未命中退回全量**（这条正向钉住被禁用库要显示名字）、坏入参不抛、已启用压过全量同 id 的不同名字；反向控制拿 `providerNamer(ENABLED, [])` 复现胶囊旧错法（吐裸 id），并断言两屏对同一来源不许给出不同名字；再加一条静态守卫钉住「两屏不许再出现 `.concat(allProviders)` 手拼、且胶囊必须真的传了 `allProviders: providers.items`」。
+
+> 一条方法记录：**同名的两个函数不等于同一件事，但同名 + 同构 + 只差一个入参，几乎一定是**。这次两侧都叫 `displayNameOf`、都是 `return providerNameOf(<列表>, id)`，只有列表不同——这种形状比"文件很大"更值得先扫。用极大连续相同块（≥12 行）扫全 `lib/`，跨文件只出 4 处，其中 3 处是 kit 装配脚手架（真差异，不并），第 4 处就是这里。**别用 N=6 的滑窗**——`var xPair = React.useState(...)` 这种三行样板会淹没结果，本次先跑了 N=6/N=10 都是噪声，改成 pairwise 极大块才干净。
+
 #### 4.3.2 下一步候选
 
 - `SessionPanel` 的纯渲染已经切干净了。剩下 618 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），这一步的风险等级远高于前三刀。
@@ -323,7 +354,7 @@ node scripts/release.mjs -m "$(cat /e/DSH/workspace/.dsh-msg.txt)" -w "<本次�
 - `-m` / `-w` 参数**必须单引号**。
 - 发布前删 `CON`：`node /e/DSH/workspace/.tmp-con.mjs`（输出 `CON removed` 或 `no CON`）。
 - 核对 Release 用 `GET /repos/awswt/dsh-bazaar/releases/tags/vX.Y.Z`——`/releases/latest` 与 `?per_page=N` 有 CDN 缓存会滞后。
-- 抬基线三件套：`scripts/quality-gate.mjs:49` 的 `MIN_TESTS`、`test/baseline.test.mjs` 的用例名与断言消息（两处同值），以及 `ENFORCED_BY_CONSTRUCTION` 数组追加新用例文件名。`MIN_TESTS` = `npm test` 实跑数 − 1。
+- 抬基线三件套：`scripts/quality-gate.mjs` 里的 `export const MIN_TESTS`、`test/baseline.test.mjs` 的用例名与断言消息（两处同值），以及 `ENFORCED_BY_CONSTRUCTION` 数组追加新用例文件名。`MIN_TESTS` = `npm test` 实跑数 − 1。
 
 ### 5.5 `AGENTS.md` 六处计数（该文件不入 git，但会重注入）
 
@@ -331,7 +362,7 @@ node scripts/release.mjs -m "$(cat /e/DSH/workspace/.dsh-msg.txt)" -w "<本次�
 
 1. 顶部命令表的「N 个文件 / M 条」
 2. 「质量门六步」那段的 `MIN_TESTS = X`
-3. 文件索引表里「质量门本身」行的 `MIN_TESTS = X 在 :49`
+3. 文件索引表里「质量门本身」行的 `MIN_TESTS = X 在 :N`（`N` 按实际行号写，别照抄旧值）
 4. 「用例索引」标题的「N 个 `.test.mjs`」
 5. 「工程约束」里「X 条静态声明底线 … 报 Y，差 1」
 6. 「三条验证路径」里的「`npm test`（Y 条，约 15s）」
@@ -345,17 +376,11 @@ node scripts/release.mjs -m "$(cat /e/DSH/workspace/.dsh-msg.txt)" -w "<本次�
 ```bash
 cd /e/DSH/workspace/dsh-bazaar
 
-# 1. 有没有新的「同一件事写两遍」（跨文件重复块，N=6）
-#    排除 lib/client.js 产物；过滤空行与注释；只看 >= 120 字符的块
-node -e "
-const {readdirSync,readFileSync}=require('fs');const p=require('path');
-const files=[];(function w(d){for(const e of readdirSync(d,{withFileTypes:true})){const r=d+'/'+e.name;e.isDirectory()?w(r):e.name.endsWith('.js')&&!r.startsWith('lib/client')&&files.push(r)}})('lib');
-const seen=new Map();
-for(const f of files){const ls=readFileSync(f,'utf8').split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('//')&&!s.startsWith('*')&&!s.startsWith('/*'));
-for(let i=0;i+6<=ls.length;i++){const k=ls.slice(i,i+6).join('\n');if(k.length<120)continue;if(!seen.has(k))seen.set(k,[]);seen.get(k).push(f)}}
-const dup=[...seen].filter(([,v])=>new Set(v).size>1);console.log('cross-file duplicate blocks (N=6):',dup.length);
-for(const [k,v] of dup)console.log(' -',[...new Set(v)].join(' | '),'::',k.split('\n')[0].slice(0,80));
-"
+# 1. 有没有新的「同一件事写两遍」——求两两文件之间的**极大连续相同块**
+#    为什么不用 N=6/N=10 定长滑窗：'var xPair = React.useState([])' 这类三行样板
+#    会把结果淹成几十条噪声（实测踩过）。极大块 + >=12 行 + 有效字符下限，跨文件
+#    通常只剩个位数，且每一处都能立刻判断是不是「真差异不该并」。
+node scripts/find-dups.mjs            # 阈值/排除规则见文件头；用例 test/find-dups.test.mjs
 
 # 2. 还有多少手写 typeof 归一（可选，只在 26/28/60 三个文件扫）
 #    期望：只有 1 条，且必须是 28-expert-actions.js 的 labelOf（见 4.1 的保留判定）
@@ -369,13 +394,14 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 
 ## 7. 更新记录
 
-| 日期       | 变更                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。                                                                                                                                                                                                                                                                                 |
-| 2026-12-01 | v1.2.61（第三十六刀）：待办 4.3 开工——`SessionPanel` 的三块无状态渲染切进 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections`），顺带把行渲染里各写两遍的 `displayNameOf` / `conflictOwnerOf` 归一。新增 `test/panel-renderers.test.mjs`（7 条，全部带反向控制 + 一条静态守卫）。基线抬到 958 条静态声明 / `npm test` 959 条。剩余：`SessionPanel` 的开关组与页签两块、`ComposerEntry`、`SettingsScreen`，以及待办 4.4。                                                                                                                                                                                                                                        |
-| 2026-12-01 | v1.2.62（第三十七刀）：`SessionPanel` 第二刀——来源开关组（`renderProviderSwitches`）与库卡（`renderProviderCard` / `renderProviderCards`）切进 `createPanelRenderers()`，面板体 969 → 844 行。`test/panel-renderers.test.mjs` 从 7 条扩到 10 条（开关的切换语义、库卡六种收场、按 provider 过滤行），静态守卫扩到六个渲染器并反向钉住「面板体不许再取工厂内部互调的渲染器」。基线抬到 961 条静态声明 / `npm test` 962 条。                                                                                                                                                                                                                                                                                  |
-| 2026-12-01 | v1.2.63（第三十八刀）：`SessionPanel` 第三刀——剩下五块纯渲染（页签与键盘漫游、Provider 前置三态、面板失败横幅、工作台正文三支、加载更多）全部切进 `createPanelRenderers()`，`PANEL_TABS` 提到模块级，面板体 844 → 645 行；纯渲染至此切干净。`test/panel-renderers.test.mjs` 从 10 条扩到 15 条，静态守卫扩到十一个渲染器并新增「页签定义只写一处」。顺带把 `test/panel-load-more.test.mjs` 的扫描口径从「按接收者名」改成「按参数内容」，因为调用点搬进了工厂。基线抬到 966 条静态声明 / `npm test` 967 条。                                                                                                                                                                                                |
-| 2026-12-01 | v1.2.64（第三十九刀）：授权弹层接线收成 `25-connector-auth.js` 的 `authDialogProps(request, { afterClose })` 一处——`ConnectorAuthDialog` 七个属性原先两屏各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路三行文案两屏逐字重复，`onPoll`/`onRetry`/`onFallbackToken` 的「读当前授权 + 判空」每份各散三处。差异收成注入项 `afterClose`，其余只有一份。两屏各删三个随之无人引用的 kit 别名（`pollConnectorAuth` / `cancelConnectorAuth` / `submitConnectorToken`）。`test/connector-auth-kit.test.mjs` 新增四条（判空、关弹层先清态再刷、令牌透传、静态守卫钉住两屏不许再手拼）。基线抬到 970 条静态声明 / `npm test` 971 条。 |
-| 2026-12-01 | v1.2.65（第四十刀）：两屏 onPoll 的「读最新槽 + 判 loginId」收进 `27-inline-auth.js` 的 `currentLoginId()`——它与 `cancelInlineAuth` 里的同一条判据本是三处复制（会话面板工厂、胶囊接线、kit 取消）。新增 `pollCurrentInlineAuth(providerId)`，两屏各一行委派；工厂随之不再解构 `inlineAuthRef`（那是第二处「读最新槽」的入口），面板体各删一个变死的 `pollInlineAuth` 别名。收口时特意保住既有语义：**判据用 `textOf` 归一，发给服务端的仍是原值不 trim**（写成返回 trim 值就是夹带行为改动，用例有一条专门钉它）。`test/inline-auth-kit.test.mjs` 5 → 7 条（判空、原值不 trim、读槽只一处），`test/panel-renderers.test.mjs` 那条 onPoll 用例改成验委派。基线抬到 972 条静态声明 / `npm test` 973 条。     |
+| 日期       | 变更                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 2026-12-01 | v1.2.61（第三十六刀）：待办 4.3 开工——`SessionPanel` 的三块无状态渲染切进 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections`），顺带把行渲染里各写两遍的 `displayNameOf` / `conflictOwnerOf` 归一。新增 `test/panel-renderers.test.mjs`（7 条，全部带反向控制 + 一条静态守卫）。基线抬到 958 条静态声明 / `npm test` 959 条。剩余：`SessionPanel` 的开关组与页签两块、`ComposerEntry`、`SettingsScreen`，以及待办 4.4。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 2026-12-01 | v1.2.62（第三十七刀）：`SessionPanel` 第二刀——来源开关组（`renderProviderSwitches`）与库卡（`renderProviderCard` / `renderProviderCards`）切进 `createPanelRenderers()`，面板体 969 → 844 行。`test/panel-renderers.test.mjs` 从 7 条扩到 10 条（开关的切换语义、库卡六种收场、按 provider 过滤行），静态守卫扩到六个渲染器并反向钉住「面板体不许再取工厂内部互调的渲染器」。基线抬到 961 条静态声明 / `npm test` 962 条。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 2026-12-01 | v1.2.63（第三十八刀）：`SessionPanel` 第三刀——剩下五块纯渲染（页签与键盘漫游、Provider 前置三态、面板失败横幅、工作台正文三支、加载更多）全部切进 `createPanelRenderers()`，`PANEL_TABS` 提到模块级，面板体 844 → 645 行；纯渲染至此切干净。`test/panel-renderers.test.mjs` 从 10 条扩到 15 条，静态守卫扩到十一个渲染器并新增「页签定义只写一处」。顺带把 `test/panel-load-more.test.mjs` 的扫描口径从「按接收者名」改成「按参数内容」，因为调用点搬进了工厂。基线抬到 966 条静态声明 / `npm test` 967 条。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 2026-12-01 | v1.2.64（第三十九刀）：授权弹层接线收成 `25-connector-auth.js` 的 `authDialogProps(request, { afterClose })` 一处——`ConnectorAuthDialog` 七个属性原先两屏各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路三行文案两屏逐字重复，`onPoll`/`onRetry`/`onFallbackToken` 的「读当前授权 + 判空」每份各散三处。差异收成注入项 `afterClose`，其余只有一份。两屏各删三个随之无人引用的 kit 别名（`pollConnectorAuth` / `cancelConnectorAuth` / `submitConnectorToken`）。`test/connector-auth-kit.test.mjs` 新增四条（判空、关弹层先清态再刷、令牌透传、静态守卫钉住两屏不许再手拼）。基线抬到 970 条静态声明 / `npm test` 971 条。                                                                                                                                                                                                                                                                                                                                                 |
+| 2026-12-01 | v1.2.65（第四十刀）：两屏 onPoll 的「读最新槽 + 判 loginId」收进 `27-inline-auth.js` 的 `currentLoginId()`——它与 `cancelInlineAuth` 里的同一条判据本是三处复制（会话面板工厂、胶囊接线、kit 取消）。新增 `pollCurrentInlineAuth(providerId)`，两屏各一行委派；工厂随之不再解构 `inlineAuthRef`（那是第二处「读最新槽」的入口），面板体各删一个变死的 `pollInlineAuth` 别名。收口时特意保住既有语义：**判据用 `textOf` 归一，发给服务端的仍是原值不 trim**（写成返回 trim 值就是夹带行为改动，用例有一条专门钉它）。`test/inline-auth-kit.test.mjs` 5 → 7 条（判空、原值不 trim、读槽只一处），`test/panel-renderers.test.mjs` 那条 onPoll 用例改成验委派。基线抬到 972 条静态声明 / `npm test` 973 条。                                                                                                                                                                                                                                                                                                                                                     |
+| 2026-12-01 | v1.2.66（第四十一刀）：两屏各自手拼的「先查已启用、再退回全量」候选列表收成 `20-utils.js` 的 `providerNamer(enabled, all)` 一处。`client-name-helpers.test.mjs` 开头记的「同一技能两屏徽标不一样」在 v1.2.15 只收敛了**取名动作**，**列表拼法**仍是两份——工作台写了 `.concat(allProviders)`、胶囊只传已启用列表，于是「装过技能但已被禁用」的库在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`。胶囊随带补 `allProviders: providers.items` 入参（唯一渲染点已核对），`concat` 只做一次、不在渲染热路径上反复拼数组。`test/client-name-helpers.test.mjs` 3 → 6 条（未命中退回全量、已启用压过全量、反向控制用 `providerNamer(ENABLED, [])` 复现胶囊旧错法、静态守卫钉住两屏不许再出现 `.concat(allProviders)`）。顺带把 §6 的第 1 条自查从内联 N=6 滑窗提成 `scripts/find-dups.mjs`——旧写法跑出来全是 `useState` 样板噪声（两屏天然相同），已等于「扫描器写坏了照样全绿」；脚本求两两文件的**极大连续相同块**，配 4 条可证伪用例（极大长度、阈值挡噪声、`client.js` 排除、注释不算分叉）。基线抬到 979 条静态声明 / `npm test` 980 条（106 个用例文件）。 |

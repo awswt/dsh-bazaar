@@ -48,10 +48,14 @@ import { forward, tapPassCount } from './spawn-util.mjs'
 // 1.2.64 把授权弹层接线（authDialogProps 七个属性）从两屏各写一遍收进 25-connector-auth.js
 // 一处（onClose 已分叉、needs-token 退路文案两屏各写、「读当前授权 + 判空」各散三处），
 // 补四条用例后升到 970。
+// 1.2.65 把两屏各手拼的「先查已启用、再退回全量」候选列表收成 providerNamer() 一处
+// （胶囊漏了退回档，会让已禁用的冲突来源显示成裸 id），补三条用例后升到 975。
+// 1.2.66 把 §6 的重复块扫描提成 scripts/find-dups.mjs（极大连续相同块，替掉
+// 全是样板噪声的内联 N=6 滑窗），配套四条可证伪用例后升到 979。
 // 门槛只升不降：它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
 // 口径取「行首 test(/it( 的静态声明数」，与 test/baseline.test.mjs 同一套计数；node --test 实跑会
 // 多 1 条（api-http-chain 的 CHAINS 循环把一条声明展开成两条），所以这里留 1 条余量而不是卡死。
-export const MIN_TESTS = 972
+export const MIN_TESTS = 979
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')

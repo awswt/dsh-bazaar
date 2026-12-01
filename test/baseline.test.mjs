@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 972 cases it arrived with', () => {
+test('the suite carries at least the 979 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 972, `expected ≥972 declared cases, got ${total}`)
+  assert.ok(total >= 979, `expected ≥979 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -188,6 +188,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 两个内联入口的四个函数里各写一遍且逐字相同。真分叉的后果是：同一个库在
   // 设置页能登录、在工作台把「还没扫码」当失败，用户扫完码那个入口永远停在未认证。
   'test/login-judgement.test.mjs',
+  // 1.2.66：跨文件重复块扫描从 §6 的内联 N=6 滑窗提成脚本——旧写法跑出来全是
+  // `useState` 样板噪声（两屏天然相同），等于「扫描器写坏了照样全绿」。脚本本身
+  // 必须可证伪：极大长度、阈值挡噪声、client.js 排除、注释不算分叉，各带反向控制。
+  'scripts/find-dups.mjs',
+  'test/find-dups.test.mjs',
   // 1.2.61：工作台三块无状态渲染（一行条目 / 内联认证框 / 技能分区）从 `SessionPanel`
   // 这个一千多行单函数里切出来。分片源在 `/lib/client/` 免检目录里，所以只登记用例。
   // 切它的理由是可测性：切之前「连接器行带不带工具数」「市场未认证退不退到认证框」
