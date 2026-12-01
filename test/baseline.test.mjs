@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 909 cases it arrived with', () => {
+test('the suite carries at least the 913 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 909, `expected ≥909 declared cases, got ${total}`)
+  assert.ok(total >= 913, `expected ≥913 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -265,6 +265,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 清单」与「前端那份逐字一致」。
   'test/auth-required-codes.test.mjs',
   'test/failure-status.test.mjs',
+  // 「取下一页」必须按域取数：`createDomainPager()` 收 `loadMore(kind)`，而会话面板
+  // 原先的调用点是零参 `loadMore()`、`readDomain` 也忽略入参——两边各让一步恰好能跑。
+  // 任一侧对齐（把 `readDomain` 改成按入参取，这本来是正确写法）就会让按钮永久失效
+  // 且不报错，而且没有任何既有用例会变红。
+  'test/panel-load-more.test.mjs',
   'test/connector-refresh-guard.test.mjs',
 ]
 
