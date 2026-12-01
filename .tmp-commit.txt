@@ -1,7 +1,0 @@
-fix: 包体穷尽报错列出全部候选 plugin.json（第三十七刀）
-
-- lib/bundle.js readPluginJson 穷尽 PLUGIN_DIRS 两目录后，报错文案硬编码第一目录名——把「两个目录都没有 plugin.json」说成「没有 .codebuddy-plugin/plugin.json」（误导排障：真实包可能只带另一目录名）；
-- 改为列出全部找过的位置：expert bundle has no plugin.json in: .codebuddy-plugin/plugin.json, .workbuddy-plugin/plugin.json；
-- test/core.test.mjs +1 条钉死两候选路径（空目录直调 store.readPluginJson）；
-- catch 转发形态盘点 49 处：其余判档（throw 转发/toEnvelope/wrapOAuthFailure/lastError 归档等非吞错），留档不追；
-- 用例 1081→1082，MIN_TESTS/baseline 三处抬 1081。
