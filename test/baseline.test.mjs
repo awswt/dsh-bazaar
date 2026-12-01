@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 921 cases it arrived with', () => {
+test('the suite carries at least the 925 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 921, `expected ≥921 declared cases, got ${total}`)
+  assert.ok(total >= 925, `expected ≥925 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -192,6 +192,10 @@ const ENFORCED_BY_CONSTRUCTION = [
   // `aria-pressed` / `busyLabel` / onClick 包一层各只有一边有。收敛到
   // `connectorActionButtons()` 后，缺 handler 也不再静默——`missing` 会报出来。
   'test/connector-action-buttons.test.mjs',
+  // 1.2.53：注入点归一。`typeof settings.x === 'function' ? x : 空实现` 在两个
+  // auth kit 里共写七遍，漏归一的后果是 `settings.refresh()` 直接 TypeError，
+  // 而正确形态是「没注入就不刷新」的静默降级。
+  'test/optional-injection.test.mjs',
   // 1.2.23：死导出守卫。`CONNECTOR_STATES` 与 `providerRouteOf` 都曾长期零消费——
   // 前者被改成转发后没人 import，后者从写下的那天起没人调过。
   'test/dead-exports.test.mjs',
