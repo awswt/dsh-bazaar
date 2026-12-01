@@ -1,0 +1,7 @@
+test: 路由测试假宿主归一（第三十五刀）
+
+- 新增 test/provider-route-helpers.mjs：FakeResponse（17L 逐字同两份）、fakeWebServer（逐字同两份）、fakeRequest（唯一真差异 = headers 可选参，收语义超集）三件收拢，provider-accounts-route 与 provider-routes 改 import 接线；
+- find-dups test 面 14→12 块；Readable 死导入随搬家清理（eslint no-unused-vars 曾报 2）；
+- 切割边界按实际类体结束行核对，不照 find-dups 报的行号硬切（accounts 侧 fakeWebServer 多两行嵌套尾，硬切残了三行尾巴——已手清）；
+- 用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
+- docs/refactor-progress.md §3/§7 归档 v1.2.97 行。

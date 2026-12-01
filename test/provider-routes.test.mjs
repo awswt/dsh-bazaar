@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { Readable } from 'node:stream'
+import { FakeResponse, fakeRequest, fakeWebServer } from './provider-route-helpers.mjs'
 import { test } from 'node:test'
 
 import { readFileSync } from 'node:fs'
@@ -21,53 +21,6 @@ import { PROVIDER_PREFIX, PROVIDER_ROUTES, registerProviderRoutes } from '../lib
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const fn = async function () {
   return {}
-}
-
-class FakeResponse {
-  constructor() {
-    this.statusCode = undefined
-    this.headers = undefined
-    this.body = ''
-  }
-  writeHead(status, headers) {
-    this.statusCode = status
-    this.headers = headers
-  }
-  end(payload) {
-    this.body = String(payload ?? '')
-  }
-  json() {
-    return JSON.parse(this.body)
-  }
-}
-
-function fakeRequest(method, url, body, headers = {}) {
-  const request = new Readable({ read() {} })
-  request.method = method
-  request.url = url
-  request.headers = { host: '127.0.0.1:3080', ...headers }
-  if (body !== undefined) {
-    setImmediate(() => {
-      request.push(JSON.stringify(body))
-      request.push(null)
-    })
-  } else {
-    setImmediate(() => request.push(null))
-  }
-  return request
-}
-
-function fakeWebServer() {
-  const routes = new Map()
-  return {
-    routes,
-    webServer: {
-      register(spec) {
-        routes.set(spec.kind + ' ' + spec.path, spec.handler)
-        return () => routes.delete(spec.kind + ' ' + spec.path)
-      },
-    },
-  }
 }
 
 async function harness(options = {}) {

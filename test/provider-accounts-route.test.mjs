@@ -14,7 +14,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { Readable } from 'node:stream'
+import { FakeResponse, fakeRequest, fakeWebServer } from './provider-route-helpers.mjs'
 import { test } from 'node:test'
 import { tempDirSync } from './temp.mjs'
 
@@ -25,53 +25,6 @@ import { createDomainDispatcher } from '../lib/provider/dispatch.js'
 import { createDomainViews } from '../lib/provider/domains.js'
 import { PROVIDER_PREFIX, registerProviderRoutes } from '../lib/provider/routes.js'
 import { createWorkbuddyProvider } from '../lib/providers/workbuddy/index.js'
-
-class FakeResponse {
-  constructor() {
-    this.statusCode = undefined
-    this.headers = undefined
-    this.body = ''
-  }
-  writeHead(status, headers) {
-    this.statusCode = status
-    this.headers = headers
-  }
-  end(payload) {
-    this.body = String(payload ?? '')
-  }
-  json() {
-    return JSON.parse(this.body)
-  }
-}
-
-function fakeRequest(method, url, body) {
-  const request = new Readable({ read() {} })
-  request.method = method
-  request.url = url
-  request.headers = { host: '127.0.0.1:3080' }
-  if (body !== undefined) {
-    setImmediate(() => {
-      request.push(JSON.stringify(body))
-      request.push(null)
-    })
-  } else {
-    setImmediate(() => request.push(null))
-  }
-  return request
-}
-
-function fakeWebServer() {
-  const routes = new Map()
-  return {
-    routes,
-    webServer: {
-      register(spec) {
-        routes.set(spec.kind + ' ' + spec.path, spec.handler)
-        return () => routes.delete(spec.kind + ' ' + spec.path)
-      },
-    },
-  }
-}
 
 const ACCOUNT = {
   accountId: 'bce4b8fixtureaccountid',
