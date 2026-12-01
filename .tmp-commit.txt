@@ -1,6 +1,0 @@
-refactor: refreshFor 两路收场归一 finishRefresh（第二十九刀）
-
-- lib/providers/workbuddy/connector-store.js：server-side 代取与刷新令牌交换两条路的五行收场块（tokenExpiresAt + updatedAt + 写回 + save + refresh 终态信封）逐字同形，收进 finishRefresh(providerId, store, id, record, expiresAt) 一处，两处各改一行调用；
-- +14/-10 纯提取零行为变化，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
-- 全文件 6 处 store.configs 两行写回块键/变量名各异（item.id / session.connectorId / id / next），收益薄不收留档；
-- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.91 行。
