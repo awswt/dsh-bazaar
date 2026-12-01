@@ -71,6 +71,7 @@ test('各库的支持集由契约派生，不再自带字面量清单', () => {
   const store = read('lib/providers/workbuddy/connector-store.js')
   const shared = read('lib/providers/workbuddy/connector-store-shared.js')
   const doubao = read('lib/providers/doubao/connectors.js')
+  const doubaoShared = read('lib/providers/doubao/connectors-shared.js')
 
   // workbuddy 实现全部十二个，直接引用全集。v1.2.73 起 `const SUPPORTED_ACTIONS =
   // CONNECTOR_ACTIONS` 搬进 connector-store-shared.js（只读切分），源码锚随实现搬家。
@@ -80,10 +81,13 @@ test('各库的支持集由契约派生，不再自带字面量清单', () => {
   assert.match(store, /\n {2}SUPPORTED_ACTIONS,\n/)
   assert.match(store, /supportedActions: \(\) => SUPPORTED_ACTIONS\.slice\(\)/)
 
-  // doubao 少实现 remove，差异只能表达成拒绝表 + 从全集派生。
-  assert.equal(literalsOf(doubao, 'SUPPORTED_ACTIONS'), null, 'doubao 侧不该再有动作字面量')
-  assert.deepEqual(literalsOf(doubao, 'UNSUPPORTED_ACTIONS'), ['remove'])
-  assert.match(doubao, /CONNECTOR_ACTIONS\.filter\(/)
+  // doubao 少实现 remove，差异只能表达成拒绝表 + 从全集派生。v1.2.74 起两张清单
+  // 都搬进 connectors-shared.js（只读切分），源码锚随实现搬家。
+  assert.equal(literalsOf(doubaoShared, 'SUPPORTED_ACTIONS'), null, 'doubao 侧不该再有动作字面量')
+  assert.deepEqual(literalsOf(doubaoShared, 'UNSUPPORTED_ACTIONS'), ['remove'])
+  assert.match(doubaoShared, /CONNECTOR_ACTIONS\.filter\(/)
+  // connectors.js 侧不再有清单字面量，只剩具名 import（UNSATUPPORTED 例外：拒绝表仍被工厂体消费）
+  assert.equal(literalsOf(doubao, 'SUPPORTED_ACTIONS'), null)
 
   // 账号动作只有 workbuddy 一家实现，同样引用契约。
   const workbuddy = read('lib/providers/workbuddy/index.js')

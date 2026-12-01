@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 1033 cases it arrived with', () => {
+test('the suite carries at least the 1042 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 1033, `expected ≥1033 declared cases, got ${total}`)
+  assert.ok(total >= 1042, `expected ≥1042 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -333,6 +333,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 工厂体内函数全部闭包共享（stores Map + options 注入），无第二切线。
   'lib/providers/workbuddy/connector-store-shared.js',
   'test/connector-store-shared.test.mjs',
+  // 1.2.74：doubao 连接器上游的顶层纯段（25 个常量与纯函数）抽成
+  // lib/providers/doubao/connectors-shared.js——只读切分，行为零变化；
+  // PROVIDER_ID / describeConnector / buildPatchSnippet 经 connectors.js re-export，
+  // 测试契约面不变。切分脚本一次性锚点成刀（行号无关），避免逐段删的行号漂移。
+  'lib/providers/doubao/connectors-shared.js',
+  'test/connectors-shared-doubao.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
