@@ -1,0 +1,248 @@
+# 重构进度与待办
+
+> 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
+> 起于 2026-11-28，最后一次更新见文末「更新记录」。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十三轮整改，目标是**同一件事只判定一处**。
+
+---
+
+## 1. 现在的状态（基线）
+
+| 项           | 值                                       | 位置                                    |
+| ------------ | ---------------------------------------- | --------------------------------------- |
+| 版本         | `1.2.57`                                 | `package.json`                          |
+| 用例         | **944 条 / 103 个 `.test.mjs`**          | `npm test` 报 945（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 944`                        | `scripts/quality-gate.mjs:49`           |
+| 质量门       | 7/7 全绿                                 | `npm run check`                         |
+| 客户端产物   | `lib/client.js` 377093 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
+| 最近发布     | `v1.2.57`（tgz 643046 bytes）            | `docs/releases/v1.2.57.md`              |
+
+**每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
+
+---
+
+## 2. 判定标准：什么算「该重构的问题」
+
+三十三轮下来，真正值得动的问题只有一类：
+
+> **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
+
+反例（查过、明确判定**不做**，别再重复调研）：
+
+- 纯 JSX 形状重复（`h('button', { className: 'bz-btn bz-btn--sm' })` 21 处、`bz-btn bz-btn--primary bz-btn--sm` 17 处）——抽象收益低于维护成本。
+- 一行工具函数重复（`nowMs`、`nowIso`）——抽出来只是多一层跳转。
+- 语义不同的同名函数（`safeJoin` 两份返回类型不同、`text` 一份带 `trim` 一份不带、`describeConnector` 两处取不同字段集）——合并会把差异藏进参数。
+- **已判定保留的 7 处 `catch {}`**：`lib/client/20-utils.js` 4 处（`window.open`、`clearInterval`、`JSON.parse`、`setItem`）、`lib/client/25-connector-auth.js:257 cancelConnectorAuth`、`lib/client/27-inline-auth.js:179 cancelInlineAuth`、`lib/client/60-market-data.js:322` 停用表读取。各有正当降级理由。
+- **18 处 `{ ok: false, error: … }` 旧信封**：`lib/webui.js` 13 处是 1.x 兼容面（`test/webui.test.mjs:508` 深相等锁着）、`lib/http.js` 4 处是另一条路由树自己的策略（该文件头明确写了「两条树各自保留错误映射策略」）、`lib/client/20-utils.js` 1 处。
+- 后端跨文件重复块（N=6 行窗口、排除 `lib/client*`、跳过空行与注释、过滤 <120 字符的块）只数出 3–4 块，且**全部是同一段** `.filter(v => typeof v === 'string').join(' ').toLowerCase()` 查询归一（`lib/provider/domains.js` 与 `lib/providers/workbuddy/connector-store.js` 各一份），不同窗口数出几个只是切分位置不同。
+
+---
+
+## 3. 已完成（三十三轮，按时间倒序）
+
+每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
+
+| 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                     |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                           |
+| v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                        |
+| v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴） |
+| v1.2.54  | Windows DPAPI 子进程调用 → `lib/dpapi.js`                                                                                                                                                                                                                      | 环境变量白名单两份，改一边等于有一份泄露宿主 API Key                                                           |
+| v1.2.53  | 注入点归一 → `lib/client/20-utils.js` 的 `optional()`（两个 auth kit 共 7 处）                                                                                                                                                                                 | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError                                                          |
+| v1.2.52  | 连接器按钮组装 → `connectorActionButtons` / `connectorStateTag`                                                                                                                                                                                                | 设置页只认 3 个 data、会话面板认 5 个；`aria-pressed` / `busyLabel` 各只有一边有                               |
+| v1.2.51  | 「加载更多」按域取数（`createDomainPager` 补空库守卫）                                                                                                                                                                                                         | 胶囊漏守卫把分组清空                                                                                           |
+| v1.2.50  | 连接器状态刷新失败要说话 + 不许把当前页签灌成别的域                                                                                                                                                                                                            | 授权完关弹层，连接器行不翻状态且一个字不说                                                                     |
+| v1.2.49  | `FAILURE_STATUS` 补齐 12 个缺失码并导出                                                                                                                                                                                                                        | 表 28 项 vs 码 40 项，12 个码一律落到默认 500                                                                  |
+| v1.2.48  | 授权码清单 → `isAuthRequiredCode()`                                                                                                                                                                                                                            | 前端与后端各列一遍码表                                                                                         |
+| ≤v1.2.47 | 依次收口：二次确认框、URL 拼接、错误文案、分页归一、会话闸、面板/Provider 两个 loader、域重取、map 型 state、连接器停用表、域状态字面量、会话闸、远端搜索判定、提示条与搜索防抖、`usePopoverAnchor`、连接器状态判定、市场内联认证、HTTP 前置闸、账号路由脱敏…… | 详见 `git log --oneline` 与 `docs/releases/`                                                                   |
+
+**这一批的共同特征**：都是在「消除静默不一致」，不是「缩短行长」。
+
+---
+
+## 4. 待办（按性价比排序，建议按此顺序做）
+
+### 4.1 【小 · 零风险】7 处 `typeof opts.X === 'function'` 换成 `optional()`
+
+`optional(settings, name, fallbackValue)` 已在 `lib/client/20-utils.js`，v1.2.53 只清了两个 auth kit，动作 kit 里还留着：
+
+| 文件                              | 行                      | 字段                                          | 备注                          |
+| --------------------------------- | ----------------------- | --------------------------------------------- | ----------------------------- |
+| `lib/client/26-skill-actions.js`  | `:25` `:26` `:27` `:28` | `setBusy` `showNotice` `refresh` `setConfirm` | 四处都是 `… : function () {}` |
+| `lib/client/28-expert-actions.js` | `:30` `:31` `:32`       | 同上三个                                      | 同上                          |
+
+**两处不能直接换**（换之前先改语义）：
+
+- `lib/client/28-expert-actions.js:33-37` 的 `labelOf`：默认值是 `function (row) { return textOf(row.name) }`，带真实逻辑，`optional` 表达不了。若要换，得先把「默认取 `row.name`」这个决定上提到调用方。
+- `lib/client/60-market-data.js:191` 的 `onError`：默认 `null`，下游写的是 `if (onError !== null) onError(error)`。换成 `optional` 会得到一个永远可调用的空函数 → `null` 判据恒真，语义变了。要么改成「传空实现时下游不再判 null」，要么保留原样。
+
+预期：新建或扩展一份用例（`test/optional-injection.test.mjs` 已存在，可扩），断言两个 kit 里 `typeof opts.` 归零、`optional(` 计数从 7 抬到 14，并带反向控制。
+
+### 4.2 【中】登录三段式判据归一
+
+两份逐字相同的判据：
+
+| 位置                                   | 函数              |
+| -------------------------------------- | ----------------- |
+| `lib/client/27-inline-auth.js:68-95`   | `pollInlineAuth`  |
+| `lib/client/27-inline-auth.js:110-175` | `startInlineAuth` |
+| `lib/client/50-settings.js:510-542`    | `pollLogin`       |
+| `lib/client/50-settings.js:543-624`    | `startLogin`      |
+
+**相同的判据**（四步，逐字）：
+
+1. `var result = body.result === undefined || body.result === null ? {} : body.result`
+2. `if (result.done !== true) return`（等待不是失败）
+3. `var failure = pendingLoginError(result); if (failure !== null) throw httpError(String(failure.code), messageOf(failure.error), failure)`
+4. `if (typeof result.loginId !== 'string' || result.loginId === '') throw httpError('BAZAAR_LOGIN_UNEXPECTED', …)`
+
+还有 `hasProviderAction(provider, 'login')` 的分流（豆包这类同步动作，用 `direct.result ?? direct` 兼容两种形状、`outcome.code !== undefined` 折异常）也写了两遍。
+
+**真实差异只有三处**（抽的时候保留成注入项）：
+
+1. **定时器作用域**：kit 用 `scope.markDriven / start / stop('inline-auth:' + providerId)`，设置页用 `loginScope.markDriven / start / stop(providerId)`。
+2. **落状态的方式**：kit 写 `patchInlineAuth(providerId, { busy: false, loginId, url })` 或 `null`；设置页写 `patchUi(providerId, { busy: 'login', notice: null })` 与 `{ busy: null, login: { loginId, url, region } }`。
+3. **文案与成功后的刷新**：kit 是「认证失败 / 市场认证成功，已自动加载最新数据 / 未能发起认证」+ `await refresh()`；设置页是「登录失败 / 登录成功：已保存该专家库的账号 / 登录没有发起」+ `await reloadAccounts` + `await loadPane`。
+
+**文案是否统一是产品判断**，建议保留为注入的 `labels` 对象，别在重构里顺手改文案。
+
+抽法建议：在 `lib/client/27-inline-auth.js` 里加一层「只判据、不落状态」的核心（如 `beginLogin` / `pollLoginOnce` 返回结构化 outcome：`{ state: 'pending' }` / `{ state: 'failed', error }` / `{ state: 'ok', loginId, url, region }`），两个调用方只保留 scope 与落状态。
+
+### 4.3 【大】三个超大单体函数
+
+这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
+
+| 位置                                                     | 体量                                                                                               | 状况                       |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
+| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过 |
+| `lib/client/70-session-panel.js:19 SessionPanel`         | **1114 行，文件里只有这一个函数**                                                                  | 无任何子组件边界           |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 同上                       |
+
+**为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
+
+**建议先切 `SessionPanel`**，不是 `ComposerEntry`：
+
+- 它是单函数 1114 行，没有 `ComposerEntry` 那 16 个状态互相纠缠，切开后每块的输入输出更容易看清楚。
+- 它对应屏 A 的四块（Provider 集合 / 账号 / 专家 / 技能 / 连接器 / 版本），块与块之间本来就该有边界。
+- 已有 `test/two-screen-e2e.test.mjs` 的「屏 A 四块/页签」用例可以做回归护栏。
+
+**施工纪律**（每条都是踩过的坑）：
+
+- 每次只切**一条交互线**，切完立刻 `npm run build:client` + 跑 `node scripts/e2e.mjs --plan ui`，再 `npm test`。
+- 钩子只能在函数顶层：拆出去的子组件里，每个 `return` 必须排在全部 `React.use*` 之后（`test/hook-order.test.mjs` 守着）。
+- 状态必须有文字：加载 / 空 / 出错 / 禁用 / 只读都用文字标签 + `aria-*`，颜色只做辅助（`test/a11y-semantics.test.mjs` 守着）。
+- 对外契约不许动：`conversation.input.left` / `settings.section` / `settings.section.icon` 三个 slot 名、`order`（25 / 26）、id（`bazaar-account` / `bazaar-expert-picker`）、CSS 前缀只用 `bz-`。
+
+### 4.4 【中·需先调研】后端两个超大文件
+
+| 文件                                         | 行数     | 现状                                                                                                    |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `lib/providers/workbuddy/connector-store.js` | **2011** | 单 provider 的存储 + 12 个动作 + 授权流程 + patch 全塞在一起                                            |
+| `lib/connectors.js`                          | **1741** | 含门控 `connectorNamesFor()`（`:980`）与 `applyNow()`（`:1060`），12 处 `catch {}` 多数是尽力而为的回滚 |
+| `lib/webui.js`                               | **1241** | 13 条 `register()`（`:459`–`:1149`）                                                                    |
+
+这三处**不要盲拆**：
+
+- `lib/connectors.js` 的门控是「只判定一处」的红线（见 `AGENTS.md` 的两条铁律），拆文件必须保持「deny 集合只在 `connectorNamesFor()` 里算、`applyNow()` 只调一次 `restrict`」。
+- `lib/webui.js` 的 13 条路由里有 12 处 `{ ok: false, error: … }` 是 1.x 兼容面。
+- `connector-store.js` 的 `load` / `save` 与 `lib/connectors.js` 的 `loadStore` / `saveStore` **不是同一件事**（前者按 `providerId` 分文件、`{version, configs, sessions}` 两区；后者全局单 store、`{version:1, configs, sessions, uiOpens}` 三区），判定不合并。
+
+建议先做**只读切分**（按职责把函数分组到同文件的区块，或抽成 `connector-store/*.js` 但保持导出面不变），不要顺手改行为。
+
+---
+
+## 5. 环境铁律（踩过的坑，省下一次返工）
+
+### 5.1 改前端
+
+```bash
+# 改的是 lib/client/*.js 分片，不是 lib/client.js（那是产物）
+npm run build:client
+node scripts/build-client.mjs --check   # 应为 "client bundle is up to date (14 fragments, N bytes)"
+node scripts/e2e.mjs --plan ui          # 21 passed
+```
+
+- 分片**不能** `node --check`（`lib/client/90-exports.js` 末尾是 `return module.exports`）。
+- `lib/client.js` 手改会在下一次构建被覆盖。
+
+### 5.2 质量门
+
+```bash
+npm run check > /tmp/qg.txt 2>&1   # 必须重定向，否则看不到前面几步的输出
+```
+
+失败多半是 prettier：
+
+```bash
+npx prettier --write <改动文件>
+```
+
+**注意 prettier 会折行**：长字符串拼接（如 `'  account [accountAction=' + ACCOUNT_ACTIONS.join('|')`）会被折成三行，把断言写成逐字匹配会红。判据要允许 `\s*` 跨行，并配一条反向控制。
+
+**质量门报 `FAIL` 时先看日志里 `FAIL node --test（pass N / fail 1…）` 后面那段**，那里有 `expected:` 的原文；不要因为单文件跑过了就当成偶发。
+
+### 5.3 临时脚本
+
+- `.tmp-*.mjs` / `.tmp-*.py` 用完**立刻** `rm -f`，prettier 的强制面会扫仓库根的新建文件。
+- python 补丁脚本后缀写 `.py`；写成 `.mjs` 会 `SyntaxError: Unexpected identifier`。
+- 补丁脚本分两批跑比写一个大脚本稳：第一批失败时前面成功的替换已经落盘，第二批只补剩余。`rep()` 报 `MISS path expected N got M` 就是锚点已经被前一批改过。
+
+### 5.4 提交与发布
+
+```bash
+# Windows 上多行中文 commit message 必须走文件
+node scripts/release.mjs -m "$(cat /e/DSH/workspace/.dsh-msg.txt)" -w "<本次新增>" -w "<本次修复>"
+```
+
+- `-m` / `-w` 参数**必须单引号**。
+- 发布前删 `CON`：`node /e/DSH/workspace/.tmp-con.mjs`（输出 `CON removed` 或 `no CON`）。
+- 核对 Release 用 `GET /repos/awswt/dsh-bazaar/releases/tags/vX.Y.Z`——`/releases/latest` 与 `?per_page=N` 有 CDN 缓存会滞后。
+- 抬基线三件套：`scripts/quality-gate.mjs:49` 的 `MIN_TESTS`、`test/baseline.test.mjs` 的用例名与断言消息（两处同值），以及 `ENFORCED_BY_CONSTRUCTION` 数组追加新用例文件名。`MIN_TESTS` = `npm test` 实跑数 − 1。
+
+### 5.5 `AGENTS.md` 六处计数（该文件不入 git，但会重注入）
+
+改完用例数要同步这六处，否则规范与实际脱节：
+
+1. 顶部命令表的「N 个文件 / M 条」
+2. 「质量门六步」那段的 `MIN_TESTS = X`
+3. 文件索引表里「质量门本身」行的 `MIN_TESTS = X 在 :49`
+4. 「用例索引」标题的「N 个 `.test.mjs`」
+5. 「工程约束」里「X 条静态声明底线 … 报 Y，差 1」
+6. 「三条验证路径」里的「`npm test`（Y 条，约 15s）」
+
+外加用例索引里那一行新条目。**往表格行插入时，新内容接在旧行最后一个 ` |` 之前，不要新增 `|` 前缀。**
+
+---
+
+## 6. 立即可跑的三条自查
+
+```bash
+cd /e/DSH/workspace/dsh-bazaar
+
+# 1. 有没有新的「同一件事写两遍」（跨文件重复块，N=6）
+#    排除 lib/client.js 产物；过滤空行与注释；只看 >= 120 字符的块
+node -e "
+const {readdirSync,readFileSync}=require('fs');const p=require('path');
+const files=[];(function w(d){for(const e of readdirSync(d,{withFileTypes:true})){const r=d+'/'+e.name;e.isDirectory()?w(r):e.name.endsWith('.js')&&!r.startsWith('lib/client')&&files.push(r)}})('lib');
+const seen=new Map();
+for(const f of files){const ls=readFileSync(f,'utf8').split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('//')&&!s.startsWith('*')&&!s.startsWith('/*'));
+for(let i=0;i+6<=ls.length;i++){const k=ls.slice(i,i+6).join('\n');if(k.length<120)continue;if(!seen.has(k))seen.set(k,[]);seen.get(k).push(f)}}
+const dup=[...seen].filter(([,v])=>new Set(v).size>1);console.log('cross-file duplicate blocks (N=6):',dup.length);
+for(const [k,v] of dup)console.log(' -',[...new Set(v)].join(' | '),'::',k.split('\n')[0].slice(0,80));
+"
+
+# 2. 还有多少手写 typeof 归一（可选，只在 26/28/60 三个文件扫）
+grep -n "typeof opts\.\w* === 'function'" lib/client/26-skill-actions.js lib/client/28-expert-actions.js lib/client/60-market-data.js
+
+# 3. 当前基线
+node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quality-gate.mjs | head -1
+```
+
+---
+
+## 7. 更新记录
+
+| 日期       | 变更                                                                                           |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。 |
