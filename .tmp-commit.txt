@@ -1,6 +1,0 @@
-refactor: oauth-flow 超时脚手架与宽松 JSON 解析归一（第二十五刀）
-
-- lib/oauth-flow.js：6 处 AbortController+setTimeout+sendFetch+清 timer 脚手架与宽松 JSON 解析归一 requestJsonWithTimeout 一处（fetchJson 严格 JSON、probeChallenge 返 null、pollDeviceToken 五分支业务逻辑按原样保留，零行为变化）；
-- 5 处 catch 包装归一 wrapOAuthFailure 一处：OAuthError 原样透传、AbortError 折超时文案（{timeoutMs} 槽位）、其余走 errorDetailText；registerClient 经 errorText 槽位保住旧文案不附 cause（统一 errorDetailText 属顺手改行为，对账 diff 拦下后还原）；
-- 测试 40→43（H 段：网络失败折错带 where 前缀、超时文案默认 15000ms 与自定义 1234ms、透传与旧文案钉死）；
-- 计数抬升：MIN_TESTS 1076→1079 三处（quality-gate / baseline test 名与 total 断言），AGENTS 同步（不入库）。
