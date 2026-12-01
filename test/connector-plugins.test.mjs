@@ -334,10 +334,13 @@ test('D 空 id 与批量里的失败互不影响', async () => {
     'broken-mcp',
     'does-not-exist',
     'tdx-connector',
+    ' qq-mail ',
   ])
   assert.equal(map.size, 2, '批量里只应留下两个能解出配置的')
   assert.equal(map.get('qq-mail')?.serverName, 'qq-mail')
   assert.equal(map.get('tdx-connector')?.serverName, 'tdx-finance')
+  // 带空格的目录名与裸名落同一个归一键（v1.2.96 行为修复：外层 map 键走 dirKey）。
+  assert.equal(map.size, 2, '带空格的重复目录不许多出一行')
 })
 
 test('E 索引落盘可冷启动复用，TTL 内不重复建索引', async () => {
