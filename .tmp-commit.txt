@@ -1,0 +1,6 @@
+refactor: 动作入口目录前置归一 requireCatalogItem（第二十七刀）
+
+- lib/providers/workbuddy/connector-store.js：authorize / enable-disable / copy-config / connect 四处「findItem(await catalogItems(), id) + CONNECTOR_NOT_FOUND 六行信封」逐字同形前置块收进 requireCatalogItem(providerId, id) 一处，调用方统一三行写法；
+- getConnectorFor（state 分支）文案带 provider 前缀、disconnectFor 块形不同（item 缺席仍继续），两处刻意不收留档；
+- +28/-28 纯提取零行为变化，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
+- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.89 行。
