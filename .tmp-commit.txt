@@ -1,0 +1,6 @@
+refactor: connectors.js 写回与字段更新归一（第三十刀）
+
+- lib/connectors.js：六个动作入口的「record.updatedAt = nowMs(); await saveStore()」两行块收进 touchAndSave(record) 一处；updateHeaders / updateEnv 两份同形更新线（归一字段→写回→patch 管理时修复重连/否则广播）收进 updateConnectorField(id, field, value) 一处，两个导出名保留一行壳（对外面不变）；
+- +24/-21 纯提取零行为变化，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
+- 脚本教训留档：折叠扫描必须排除刚插入的 helper 区间（helper 体内同形两行被误算成第 7 处）；
+- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.92 行。
