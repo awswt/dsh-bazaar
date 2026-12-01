@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 939 cases it arrived with', () => {
+test('the suite carries at least the 944 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 939, `expected ≥939 declared cases, got ${total}`)
+  assert.ok(total >= 944, `expected ≥944 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -203,6 +203,8 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 1.2.56：未注册 provider 的信封（码 / 文案 / 已注册清单）收成
   // lib/provider/errors.js 的 unknownProviderFailure() 一处。
   'test/unknown-provider-shared.test.mjs',
+  // 1.2.57：连接器/账号动作集收成契约层一处
+  'test/action-sets-shared.test.mjs',
   // 1.2.23：死导出守卫。`CONNECTOR_STATES` 与 `providerRouteOf` 都曾长期零消费——
   // 前者被改成转发后没人 import，后者从写下的那天起没人调过。
   'test/dead-exports.test.mjs',
