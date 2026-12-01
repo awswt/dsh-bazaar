@@ -395,3 +395,23 @@ test('safeJoin rejects traversal and accepts descendants', () => {
   assert.equal(safeJoin(root, '../outside'), undefined)
   assert.equal(safeJoin(root, '/absolute'), undefined)
 })
+
+test('readPluginJson exhaustion names every candidate plugin.json', async () => {
+  // 穷尽全部候选目录后报错，文案必须列出**所有**找过的位置——
+  // 旧文案硬编码第一个目录名，会把「两个目录都没有」说成「没有 .codebuddy-plugin/plugin.json」。
+  const root = await tempDir()
+  const store = new BundleStore({
+    cacheDir: path.join(root, 'cache'),
+    localRoots: [path.join(root, 'experts')],
+    market: { bundleUrl: () => { throw new Error('should not be called') } },
+    maxPromptChars: 500,
+  })
+  await assert.rejects(
+    () => store.readPluginJson(path.join(root, 'experts', 'empty')),
+    error => {
+      assert.match(error.message, /\.codebuddy-plugin\/plugin\.json/)
+      assert.match(error.message, /\.workbuddy-plugin\/plugin\.json/)
+      return true
+    },
+  )
+})
