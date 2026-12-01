@@ -2,7 +2,7 @@
 
 > 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
 > 起于 2026-11-28，最后一次更新见文末「更新记录」。
-> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十三轮整改，目标是**同一件事只判定一处**。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十四轮整改，目标是**同一件事只判定一处**。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.57`                                 | `package.json`                          |
-| 用例         | **944 条 / 103 个 `.test.mjs`**          | `npm test` 报 945（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 944`                        | `scripts/quality-gate.mjs:49`           |
+| 版本         | `1.2.59`                                 | `package.json`                          |
+| 用例         | **946 条 / 103 个 `.test.mjs`**          | `npm test` 报 947（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 946`                        | `scripts/quality-gate.mjs:49`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 377093 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 377958 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.57`（tgz 643046 bytes）            | `docs/releases/v1.2.57.md`              |
+| 最近发布     | `v1.2.59`                                | `docs/releases/v1.2.59.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -39,12 +39,13 @@
 
 ---
 
-## 3. 已完成（三十三轮，按时间倒序）
+## 3. 已完成（三十四轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
 | 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                     |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据              |
 | v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                           |
 | v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                        |
 | v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴） |
@@ -63,21 +64,22 @@
 
 ## 4. 待办（按性价比排序，建议按此顺序做）
 
-### 4.1 【小 · 零风险】7 处 `typeof opts.X === 'function'` 换成 `optional()`
+### ~~4.1 【小 · 零风险】7 处 `typeof opts.X === 'function'` 换成 `optional()`~~ ✅ v1.2.59 已完成
 
-`optional(settings, name, fallbackValue)` 已在 `lib/client/20-utils.js`，v1.2.53 只清了两个 auth kit，动作 kit 里还留着：
+`optional(settings, name, fallbackValue)` 已在 `lib/client/20-utils.js`，v1.2.53 只清了两个 auth kit，动作 kit 里的八处已在本轮归零：
 
-| 文件                              | 行                      | 字段                                          | 备注                          |
-| --------------------------------- | ----------------------- | --------------------------------------------- | ----------------------------- |
-| `lib/client/26-skill-actions.js`  | `:25` `:26` `:27` `:28` | `setBusy` `showNotice` `refresh` `setConfirm` | 四处都是 `… : function () {}` |
-| `lib/client/28-expert-actions.js` | `:30` `:31` `:32`       | 同上三个                                      | 同上                          |
+| 文件                              | 改动                                                                                          |
+| --------------------------------- | --------------------------------------------------------------------------------------------- |
+| `lib/client/26-skill-actions.js`  | `setBusy` `showNotice` `refresh` `setConfirm` 四处 → `optional(opts, '…')`                    |
+| `lib/client/28-expert-actions.js` | `setBusy` `showNotice` `refresh` 三处 → `optional(opts, '…')`；`labelOf` **保留**手写（见下） |
+| `lib/client/60-market-data.js`    | `onError` → `optional(opts, 'onError')`，并删掉下游 `if (onError !== null)` 这条恒真判据      |
 
-**两处不能直接换**（换之前先改语义）：
+**两处判定保留（不是遗漏，别再改）**：
 
-- `lib/client/28-expert-actions.js:33-37` 的 `labelOf`：默认值是 `function (row) { return textOf(row.name) }`，带真实逻辑，`optional` 表达不了。若要换，得先把「默认取 `row.name`」这个决定上提到调用方。
-- `lib/client/60-market-data.js:191` 的 `onError`：默认 `null`，下游写的是 `if (onError !== null) onError(error)`。换成 `optional` 会得到一个永远可调用的空函数 → `null` 判据恒真，语义变了。要么改成「传空实现时下游不再判 null」，要么保留原样。
+- `lib/client/28-expert-actions.js:33-37` 的 `labelOf`：默认值是 `function (row) { return textOf(row.name) }`，带真实逻辑，`optional` 只能表达常量缺省。要换得先把「默认取 `row.name`」上提到调用方——收益不抵改动面。
+- `lib/client/60-market-data.js` 的 `onError` 归一后**恒为函数**，所以下游 `if (onError !== null)` 已连判据一起去掉。留着它就是死代码。
 
-预期：新建或扩展一份用例（`test/optional-injection.test.mjs` 已存在，可扩），断言两个 kit 里 `typeof opts.` 归零、`optional(` 计数从 7 抬到 14，并带反向控制。
+护栏在 `test/optional-injection.test.mjs` 的两条新用例：先反证扫描器抓得住 5 种旧形状，再断言 `26`/`60` 的 `typeof opts.` 计数为 0、`28` 为 1（且必须是 `labelOf`）、`optional(opts,` 总计数为 8；另一条驱动 `createDomainPager` 证明「没注入」与「注入了」行为等价（都只返回 `false`、都不抛）。
 
 ### 4.2 【中】登录三段式判据归一
 
@@ -233,6 +235,7 @@ for(const [k,v] of dup)console.log(' -',[...new Set(v)].join(' | '),'::',k.split
 "
 
 # 2. 还有多少手写 typeof 归一（可选，只在 26/28/60 三个文件扫）
+#    期望：只有 1 条，且必须是 28-expert-actions.js 的 labelOf（见 4.1 的保留判定）
 grep -n "typeof opts\.\w* === 'function'" lib/client/26-skill-actions.js lib/client/28-expert-actions.js lib/client/60-market-data.js
 
 # 3. 当前基线
@@ -243,6 +246,7 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 
 ## 7. 更新记录
 
-| 日期       | 变更                                                                                           |
-| ---------- | ---------------------------------------------------------------------------------------------- |
-| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。 |
+| 日期       | 变更                                                                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                         |
+| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。 |

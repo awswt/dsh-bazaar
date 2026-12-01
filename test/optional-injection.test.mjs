@@ -97,3 +97,127 @@ test('两个 auth kit 都走同一处归一，没有第二份 typeof 三元（�
   }, 0)
   assert.equal(total, 7, '两个 kit 的注入点共七处，少一处就是漏归一')
 })
+
+/**
+ * 动作 kit 与域取数里的同一处判据（第二轮）。
+ *
+ * 第一轮只清了两个 auth kit。动作 kit（`26-skill-actions` / `28-expert-actions`）与
+ * `60-market-data` 的 `createDomainPager` 里还留着同一形状的手写三元，共八处：
+ * 技能四个（`setBusy` / `showNotice` / `refresh` / `setConfirm`）、专家三个、
+ * 分页器一个（`onError`）。
+ *
+ * 两处**刻意不换**，换成 `optional()` 就是改语义而不是归一：
+ *   - `28-expert-actions.js` 的 `labelOf`：缺省值带真实逻辑（`textOf(row.name)`），
+ *     `optional()` 只能表达「缺省返回常量」。
+ *   - `60-market-data.js` 的 `onError` 原先是 `null` 缺省 + 下游 `if (onError !== null)`；
+ *     本轮连下游判据一起去掉，因为归一后它恒为函数，留着 `!== null` 才是恒真死代码。
+ *     所以本文件对 `60-market-data.js` 的断言是「一处 `optional(opts, 'onError')`
+ *     且下游不再判 null」，而不是「零处 typeof」——那里确实还有一处 `labelOf` 形状的
+ *     同类三元，位于 `28-expert-actions.js`，属于上面那条例外。
+ */
+test('动作 kit 与分页器也走 optional()，八处手写三元归零（含反向控制）', async () => {
+  const read = function (name) {
+    return fs.readFileSync(new URL('../lib/client/' + name, import.meta.url), 'utf8')
+  }
+  const sources = {
+    '26-skill-actions.js': read('26-skill-actions.js'),
+    '28-expert-actions.js': read('28-expert-actions.js'),
+    '60-market-data.js': read('60-market-data.js'),
+  }
+
+  // 反向控制：先证明扫描器抓得住「抽之前」的形状，否则下面全绿是空转。
+  const OLD_SHAPES = [
+    "typeof opts.setBusy === 'function' ? opts.setBusy : function () {}",
+    "typeof opts.showNotice === 'function' ? opts.showNotice : function () {}",
+    "typeof opts.refresh === 'function' ? opts.refresh : function () {}",
+    "typeof opts.setConfirm === 'function' ? opts.setConfirm : function () {}",
+    "typeof opts.onError === 'function' ? opts.onError : null",
+  ]
+  const scanner = function (source) {
+    return source.split('typeof opts.').length - 1
+  }
+  for (const shape of OLD_SHAPES) {
+    assert.equal(scanner('var x = ' + shape), 1, '扫描器必须认得出这种旧形状：' + shape)
+  }
+
+  // 正向：三个文件里手写 typeof 三元只剩 `labelOf` 这一处例外。
+  assert.equal(
+    scanner(sources['26-skill-actions.js']),
+    0,
+    '26-skill-actions 的四个注入点应全部经 optional() 归一',
+  )
+  assert.equal(
+    scanner(sources['28-expert-actions.js']),
+    1,
+    '28-expert-actions 只许剩 labelOf 一处——它的缺省值带逻辑，optional() 表达不了',
+  )
+  assert.ok(
+    sources['28-expert-actions.js'].includes('typeof opts.labelOf'),
+    '剩下的那一处必须就是 labelOf',
+  )
+  assert.equal(
+    scanner(sources['60-market-data.js']),
+    0,
+    '60-market-data 的 onError 应经 optional() 归一',
+  )
+
+  // 条数钉住：三个文件共八处 `optional(opts,`。
+  const total = Object.values(sources).reduce(function (sum, source) {
+    return sum + source.split('optional(opts,').length - 1
+  }, 0)
+  assert.equal(total, 8, '技能四个 + 专家三个 + 分页器一个，共八处')
+
+  // 分页器的下游判据必须一起去掉：归一后 `onError` 恒为函数，`!== null` 是恒真死代码，
+  // 留着会让后来的人以为「onError 可能为 null」，于是又在别处补一份三元。
+  assert.equal(
+    sources['60-market-data.js'].split('onError !== null').length - 1,
+    0,
+    'onError 归一后下游不许再判 null —— 那是恒真判据，也是第二份「有没有注入」的口径',
+  )
+  assert.ok(sources['60-market-data.js'].includes('onError(error)'), '失败出口要真的调用 onError')
+})
+
+test('onError 归一后「没注入」与「注入了」在行为上等价：都只返回 false，都不抛', async () => {
+  const harness = createHarness()
+  const document = createDocument('http://127.0.0.1:0/')
+  const loaded = await loadClientModule(harness, { document: document, window: {} })
+  const internals = loaded.exports.__internals
+
+  const make = function (onError) {
+    const state = { loading: false, pages: 0 }
+    const options = {
+      readDomain: function () {
+        return { phase: 'ready', groups: [], hasMore: true, page: 1 }
+      },
+      readProviderIds: function () {
+        return ['a']
+      },
+      readLoading: function () {
+        return state.loading
+      },
+      setLoading: function (value) {
+        state.loading = value
+      },
+      loadPage: async function () {
+        state.pages += 1
+        throw new Error('boom')
+      },
+    }
+    if (onError !== undefined) options.onError = onError
+    return { pager: internals.createDomainPager(options), state: state }
+  }
+
+  // 没注入：不抛、返回 false、loading 收干净。
+  const silent = make(undefined)
+  assert.equal(await silent.pager.loadMore('expert'), false)
+  assert.equal(silent.state.loading, false)
+
+  // 注入了：同样返回 false，但错误真的交到调用方手上。
+  const seen = []
+  const noisy = make(function (error) {
+    seen.push(error.message)
+  })
+  assert.equal(await noisy.pager.loadMore('expert'), false)
+  assert.deepEqual(seen, ['boom'], '注入了就必须收到，归一不许把回调吞掉')
+  assert.equal(noisy.state.loading, false)
+})
