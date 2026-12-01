@@ -1,0 +1,5 @@
+docs: architecture.md 漂移对账（第三十八刀）
+
+- 结构性陈述：client 分片「十片」→「十四片」、client.js 7908→9774 行；
+- 行号引用 9 处对齐当前实现（connectors.js:927 / auth.js:256 不变 / index.js:113-124、:135 / session.js:192-194、:225-232 / paths.js:116 不变 / domains.js:546、:583 / actions.js:296）；
+- lib 零变化，产物内容不变。

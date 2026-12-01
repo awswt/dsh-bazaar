@@ -39,7 +39,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
         │        http.js(116)                     两条路由树共用的 HTTP 管道：send / readBody / sameOrigin / sessionIdOf
         │        actions.js(418)                   bazaar_helper 的动作层：一次调用 = 一个 action，依赖显式注入
         │        webui.js(1300)
-        │        client.js(7908，生成物：由 lib/client/ 十片按文件名拼接，勿手改)
+        │        client.js(9774 行，生成物：由 lib/client/ 十四片按文件名拼接，勿手改)
         │        client/00…90-*.js              前端两屏的源码分片（header/styles/utils/primitives/
         │                                       provider-blocks/settings/market-data/
         │                                       session-panel/picker-and-composer/exports）
@@ -89,7 +89,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 有四件事**必须**挂在统一的层上，绝不能下放进单个连接器/账号工具的实现里——
 否则每新增一个入口就多一处漏判。
 
-### 2.1 会话级工具门控（`connectors.js:1085`）
+### 2.1 会话级工具门控（`connectors.js:927`）
 
 - 判定集中在 `connectorNamesFor(agent)`：它按 providerId 收集「本会话停用的工具」与
   「全局停用的连接器工具」，归一成一份 `deny` 名字表。**这是唯一的 deny 计算点**，
@@ -111,7 +111,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 
 - `assertAllowedUrl(raw, urlConfig)` 是唯一落点，产出四个稳定错误码：
   `BAZAAR_URL_INVALID`、`BAZAAR_URL_USERINFO`、`BAZAAR_URL_INSECURE`、`BAZAAR_HOST_DENIED`。
-- `urlConfig` 由 `lib/index.js:122-128` 从声明的 `allowHosts` / `allowInsecureLoopback`
+- `urlConfig` 由 `lib/index.js:113-124` 从声明的 `allowHosts` / `allowInsecureLoopback`
   派生并冻结，随实现对象持有，不作为方法入参传递——调用方无法临时放宽某一家库的白名单。
 - 五个出网点都经此函数：在线市场、公开快照、登录、连接器刷新、技能包下载。
   唯一例外是 `lib/update.js`（GitHub 版本检查与 tgz 下载）：它是运维端点不是 provider 市场
@@ -129,7 +129,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 
 - 写入唯一落点：新建的 `lib/connector-credentials.js`（`set` / `unset` / `describe` + 形状守卫）。
 - 刷新令牌必须走 `credentials.modifyRecord(key, mutate)`——它是跨进程加锁的唯一读改写入口。
-- 插件入口**不硬 inject `credentials`**：沿用 `lib/index.js:142` 的 `ctx.get('credentials')`
+- 插件入口**不硬 inject `credentials`**：沿用 `lib/index.js:135` 的 `ctx.get('credentials')`
   探测，取不到就降级（`BAZAAR_CREDENTIALS_MISSING`），界面写明原因。
 - 详见 [`docs/connector-market.md`](connector-market.md) §7。
 
@@ -160,12 +160,12 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 
 ## 3. 会话状态：一文件、按 provider 分组、原子写
 
-- 落点：`<DSH_HOME>/bazaar/sessions/<sha256(sessionId)>.json`（`session.js:191-193`）。
+- 落点：`<DSH_HOME>/bazaar/sessions/<sha256(sessionId)>.json`（`session.js:192-194`）。
   文件名用 sessionId 的哈希，避免任意字符变成非法路径片段。
 - 一个会话一个文件，内含 `activeProviders`、`experts`（按 providerId 分组）、
   `skills`（按 providerId 分组）、`revision`、`updatedAt`。切库只改自己那组，
   不互相覆盖。`SCHEMA_VERSION = 2`；1.1.0 增加 `disabledConnectors` 后升到 3（旧文件缺该字段按空数组）。
-- **只有一个写者**：`session.js:220-227` 的 `saveState()`（注释原文 "The only writer.
+- **只有一个写者**：`session.js:225-232` 的 `saveState()`（注释原文 "The only writer.
   Nothing else may touch the sessions directory."）。写入前 `ensureDir`，再 `writeJsonAtomic`
   整体替换——不做「读-改-写」的原地拼接，避免半写文件。同一会话的写走一条队列（`queue()`，`:230`）。
 - 读路径给默认值（`readJson(..., undefined)`），文件不存在就是空态，不报错；
@@ -190,7 +190,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 绕过界面直接构造请求走同一处校验。
 
 同理，连接器域的三个方法（`listConnectors` / `getConnector` / `connectorAction`）在
-`provider/domains.js:532` 与 `:569` 缺 `providerId` 直接 `PROVIDER_REQUIRED`——同一 id
+`provider/domains.js:546` 与 `:583` 缺 `providerId` 直接 `PROVIDER_REQUIRED`——同一 id
 在不同库里可能是两个连接器，授权状态按库隔离，写入必须落到确定的一家。
 
 ## 5. 界面与服务端同源
@@ -205,7 +205,7 @@ spec 定义「必须做到什么」。行内标注的行号为 1.2.8 实测值�
 - 账号动作集为 `list|login|poll|cancel|refresh|remove`；`import` 已移除。
 - 连接器动作集在 1.0.x 为 `list|state|authorize|poll|cancel|copy-config|remove`；
   1.1.0 扩为 11 个（新增 `connect|disconnect|enable|disable`），其余仍报
-  `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED` 并附 `supported` 清单（`lib/actions.js:247`）。
+  `BAZAAR_CONNECTOR_ACTION_UNSUPPORTED` 并附 `supported` 清单（`lib/actions.js:296`）。
   `repair/repairConnect/reauthorize/unbind/updateHeaders/updateEnv/setPatchedDisabled`
   七个修复类动作仍未开放，见 [`docs/connector-market.md`](connector-market.md)。
 - 桥接的外部连接（`source: 'shared'`）在界面上标「已连接（外部管理）」并 `aria-readonly`，
