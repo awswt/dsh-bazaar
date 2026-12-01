@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.66`                                 | `package.json`                          |
-| 用例         | **979 条 / 106 个 `.test.mjs`**          | `npm test` 报 980（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 979`                        | `scripts/quality-gate.mjs:56`           |
+| 版本         | `1.2.67`                                 | `package.json`                          |
+| 用例         | **988 条 / 107 个 `.test.mjs`**          | `npm test` 报 989（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 988`                        | `scripts/quality-gate.mjs:58`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 397233 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 401833 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.66`                                | `docs/releases/v1.2.66.md`              |
+| 最近发布     | `v1.2.67`                                | `docs/releases/v1.2.67.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -24,7 +24,7 @@
 
 ## 2. 判定标准：什么算「该重构的问题」
 
-四十一轮下来，真正值得动的问题只有一类：
+四十二轮下来，真正值得动的问题只有一类：
 
 > **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
 
@@ -39,12 +39,13 @@
 
 ---
 
-## 3. 已完成（四十一轮，按时间倒序）
+## 3. 已完成（四十二轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
 | 版本     | 收成了什么                                                                                                                                                                                                                                                                                                                                      | 分叉的后果                                                                                                                                                                                |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v1.2.67  | `ComposerEntry` 的「市场浏览线」→ `60-market-data.js` 末尾的 `useComposerMarket()`：domains/queryMap/categoryMap/loadingMore 四个 state、三个镜像 ref、searchDebounce、loadDomain / domainPager / domainReloader、kind 打开首载 effect 整线搬走，判据逐字迁移；连接器停用表回写经 `onDisabledIds` 注入（hook 不认识连接器线）                   | 十六条 useState 互相纠缠、市场取数判据埋在组件体里只能整屏回放才测得到；「空库早退」「保住 groups 不闪骨架」「停用表无条件回写」三条无法单独测试                                          |
 | v1.2.66  | 两屏各自手拼的「候选列表」→ `20-utils.js` 的 `providerNamer(enabled, all)`：`client-name-helpers` 记的「同一技能两屏徽标不一样」在 v1.2.15 只收敛了取名动作，**列表拼法仍是两份**（工作台写了 `.concat(全量)`、胶囊没写）                                                                                                                       | 已禁用但装过某技能的库，在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`——`providerNameOf` 查不到就退回 id，分叉只是挪了位置没被消除                                                    |
 | v1.2.65  | 「读最新槽 + 判 loginId」的判据 → `27-inline-auth.js` 的 `currentLoginId()`（`pollCurrentInlineAuth` 与 `cancelInlineAuth` 共用），两屏 onPoll 接线各写的那份删掉                                                                                                                                                                               | 点「我已完成授权」时漏判空，就发一个 `loginId: undefined` 的请求——空 loginId 服务端怎么回不在前端契约里，症状是「有时报错有时什么都不发生」，且两屏各查各的                               |
 | v1.2.64  | 授权弹层接线 → `lib/client/25-connector-auth.js` 的 `authDialogProps(request, { afterClose })`：`ConnectorAuthDialog` 的七个属性原先在会话面板与胶囊各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路那三行文案两屏逐字重复，「读当前授权 + 判空」每份里各散三处 | 同一次授权在两个入口关弹层后刷的不是同一份数据；某处漏判空就是 `Cannot read properties of null (reading 'row')`；退路文案改一处忘一处                                                     |
@@ -276,10 +277,42 @@ function providerNamer(enabled, all) {
 
 > 一条方法记录：**同名的两个函数不等于同一件事，但同名 + 同构 + 只差一个入参，几乎一定是**。这次两侧都叫 `displayNameOf`、都是 `return providerNameOf(<列表>, id)`，只有列表不同——这种形状比"文件很大"更值得先扫。用极大连续相同块（≥12 行）扫全 `lib/`，跨文件只出 4 处，其中 3 处是 kit 装配脚手架（真差异，不并），第 4 处就是这里。**别用 N=6 的滑窗**——`var xPair = React.useState(...)` 这种三行样板会淹没结果，本次先跑了 N=6/N=10 都是噪声，改成 pairwise 极大块才干净。
 
+#### 4.3.1g 第七刀：`ComposerEntry` 的「市场浏览线」收成 `useComposerMarket`（v1.2.67）
+
+4.3.1 那六刀全是「搬渲染」，从这一刀起进入「搬状态」——4.3.2 原先标注的风险等级从这一刀开始兑现，纪律也相应收紧：每次只切**一条交互线**，切完立刻 `build:client` + `e2e --plan ui` + `npm test`。
+
+`ComposerEntry` 十六个 `useState` 按「市场浏览 / 技能安装 / 连接器授权」三条线圈定后，第一条线整线搬走：
+
+| 搬进 hook 的                                                                                                                                 | 留在组件体的                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `domains` / `queryMap` / `categoryMap` / `loadingMore` 四个 state + `domainsRef`/`queryRef`/`categoryRef` 三镜像 + `searchDebounce`（350ms） | `providers` / `panel` / `kind` / `open` 等其余十二个 state、`disabledConnectors` 的 `disabledPair`、`noticeScope`/`popScope`/`inlineAuthRef` 等作用域 |
+
+hook 放 `lib/client/60-market-data.js` 末尾（`disabledIdsOf` 之后）而不是新建 55 分片：它依赖的 `fetchDomain` / `domainPager` / `domainReloader` / `domainLoading` 全在同文件，分片按两位前缀拼接，55 会把依赖顺序倒置。`90-exports.js` 的 `__internals` 补导出 `useComposerMarket`。
+
+接口与语义（全部逐字搬，判据不许变）：
+
+```js
+useComposerMarket({ sessionId, providers, kind, showNotice, onDisabledIds })
+// → { domains, setDomains, domainsRef, queryMap, setQueryMap, queryRef,
+//      categoryMap, setCategoryMap, categoryRef, loadingMore,
+//      loadDomain, loadMoreFor, domainReloader, searchDebounce }
+```
+
+- 连接器域成功后的停用表回写（`disabledIdsOf(result)`）经 `onDisabledIds` 注入——**hook 不认识连接器线**，`ComposerEntry` 传 `setDisabledConnectors`。无条件回写，空表也是答案。
+- `loadDomain` 的依赖数组刻意保持 `[props.sessionId, providers.activeProviders, providers.phase]`，不含 `onDisabledIds`/`showNotice`（稳定 setter，带上会每帧重建）。`showNoticeOf(props, message)` 兜底：没注入就静默。
+- 卸载清理拆开：`searchDebounce.cancel()` 移入 hook 自己的 effect，组件体卸载 effect 只剩 `popScope.stopAll()` + `noticeScope.clear()`。
+- 返回值保留 `queryRef`/`categoryRef`（hook 内部 reload 判据自读）——组件体解构时别把没人用的别名带出来（第一版带了，ESLint `no-unused-vars` 抓出，已在收口时删掉）。
+
+施工时踩的一个坑：`disabledPair` 那两行（`useState` + `useMemo`）顺手删了会直接 `setDisabledConnectors is not defined`——它是 hook 唯一需要的注入项，必须留在组件体。
+
+护栏在 `test/composer-market.test.mjs`（新增 **9 条**，模式抄 `popover-anchor` 先例：`loadClientModule` + Probe 组件 + `stubFetch` 桩 `globalThis.fetch`）：kind 关闭不发请求 / 打开发一次 / 已有数据不重发；空库早退写 `ready` 不出网；非 append 重取先 `domainLoading` 保住 groups 不闪骨架；停用表无条件回写且第二次取数用空表**覆盖**旧表；append 失败走提示条带原因、非 append 失败手上无分组才让位错误页；防抖 `cancel` 不补发、到期只发一次；静态守卫钉住组件体不许再内联取数判据、`90-exports` 必须导出 hook。
+
+组件体 `useState` 16 → 12。
+
 #### 4.3.2 下一步候选
 
-- `SessionPanel` 的纯渲染已经切干净了。剩下 618 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），这一步的风险等级远高于前三刀。
-- 真正的硬骨头仍是 `ComposerEntry`：16 个 `useState` 互相纠缠，先要把「市场浏览」「技能安装」「连接器授权」三条线各自的状态圈出来，再逐条切子组件——否则会切出一堆互相传递 setState 的空壳。
+- `SessionPanel` 的纯渲染已经切干净了。剩下 618 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），风险等级同第七刀。
+- `ComposerEntry` 剩余两条线：「技能安装」（`expertActions` / `skillActions` / `inlineAuthKit`）与「连接器授权」（`connectorAuthKit` / `connectorAuth` state）——照第七刀的口径逐条切。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
 
@@ -405,3 +438,5 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.64（第三十九刀）：授权弹层接线收成 `25-connector-auth.js` 的 `authDialogProps(request, { afterClose })` 一处——`ConnectorAuthDialog` 七个属性原先两屏各写一遍（约 40 行 ×2），`onClose` 已分叉（一边 `refreshConnectorDomain()`、一边 `loadDomain('connector')`），`needs-token` 退路三行文案两屏逐字重复，`onPoll`/`onRetry`/`onFallbackToken` 的「读当前授权 + 判空」每份各散三处。差异收成注入项 `afterClose`，其余只有一份。两屏各删三个随之无人引用的 kit 别名（`pollConnectorAuth` / `cancelConnectorAuth` / `submitConnectorToken`）。`test/connector-auth-kit.test.mjs` 新增四条（判空、关弹层先清态再刷、令牌透传、静态守卫钉住两屏不许再手拼）。基线抬到 970 条静态声明 / `npm test` 971 条。                                                                                                                                                                                                                                                                                                                                                 |
 | 2026-12-01 | v1.2.65（第四十刀）：两屏 onPoll 的「读最新槽 + 判 loginId」收进 `27-inline-auth.js` 的 `currentLoginId()`——它与 `cancelInlineAuth` 里的同一条判据本是三处复制（会话面板工厂、胶囊接线、kit 取消）。新增 `pollCurrentInlineAuth(providerId)`，两屏各一行委派；工厂随之不再解构 `inlineAuthRef`（那是第二处「读最新槽」的入口），面板体各删一个变死的 `pollInlineAuth` 别名。收口时特意保住既有语义：**判据用 `textOf` 归一，发给服务端的仍是原值不 trim**（写成返回 trim 值就是夹带行为改动，用例有一条专门钉它）。`test/inline-auth-kit.test.mjs` 5 → 7 条（判空、原值不 trim、读槽只一处），`test/panel-renderers.test.mjs` 那条 onPoll 用例改成验委派。基线抬到 972 条静态声明 / `npm test` 973 条。                                                                                                                                                                                                                                                                                                                                                     |
 | 2026-12-01 | v1.2.66（第四十一刀）：两屏各自手拼的「先查已启用、再退回全量」候选列表收成 `20-utils.js` 的 `providerNamer(enabled, all)` 一处。`client-name-helpers.test.mjs` 开头记的「同一技能两屏徽标不一样」在 v1.2.15 只收敛了**取名动作**，**列表拼法**仍是两份——工作台写了 `.concat(allProviders)`、胶囊只传已启用列表，于是「装过技能但已被禁用」的库在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`。胶囊随带补 `allProviders: providers.items` 入参（唯一渲染点已核对），`concat` 只做一次、不在渲染热路径上反复拼数组。`test/client-name-helpers.test.mjs` 3 → 6 条（未命中退回全量、已启用压过全量、反向控制用 `providerNamer(ENABLED, [])` 复现胶囊旧错法、静态守卫钉住两屏不许再出现 `.concat(allProviders)`）。顺带把 §6 的第 1 条自查从内联 N=6 滑窗提成 `scripts/find-dups.mjs`——旧写法跑出来全是 `useState` 样板噪声（两屏天然相同），已等于「扫描器写坏了照样全绿」；脚本求两两文件的**极大连续相同块**，配 4 条可证伪用例（极大长度、阈值挡噪声、`client.js` 排除、注释不算分叉）。基线抬到 979 条静态声明 / `npm test` 980 条（106 个用例文件）。 |
+
+| 2026-12-01 | v1.2.67（第四十二刀）：`ComposerEntry` 的「市场浏览线」收成 `60-market-data.js` 末尾的 `useComposerMarket({sessionId, providers, kind, showNotice, onDisabledIds})` 一处——domains/queryMap/categoryMap/loadingMore 四个 state、三镜像 ref、searchDebounce、loadDomain / domainPager / domainReloader、kind 首载 effect 整线搬走，判据逐字迁移（空库早退 ready、非 append 先 domainLoading 保住 groups、连接器停用表经 `onDisabledIds` 无条件回写、append 失败走提示条、非 append 失败无分组才让位错误页、deps 刻意不含注入 setter）。hook 放 60 分片不放新 55：依赖全在同文件，55 会倒置分片拼接顺序；卸载清理里 `searchDebounce.cancel()` 随线进 hook。`test/composer-market.test.mjs` 新增 9 条（首载守卫 / 空库早退 / 保 groups / 停用表覆盖 / 两种失败收场 / 防抖 cancel / 静态守卫），模式抄 `popover-anchor` 先例（loadClientModule + Probe + stubFetch）。组件体 useState 16 → 12。收口时 ESLint 抓出解构出的 `queryRef`/`categoryRef` 死别名，已删（hook 返回值保留）。基线抬到 988 条静态声明 / `npm test` 989 条（107 个用例文件），产物 401833 bytes。 |
