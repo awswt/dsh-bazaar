@@ -1,6 +1,0 @@
-fix: connector-plugins 批量键一致性修复（第三十四刀）
-
-- lib/providers/workbuddy/connector-plugins.js：getConnectorConfigs 外层 map 键 String(dir) → dirKey(dir)，带空格目录与裸名落同一个归一键（不再多出一行、与内层缓存键一致）；
-- 这是行为刀（上一刀留档的潜在不一致落地）：test/connector-plugins.test.mjs D 用例加「' qq-mail ' 重复项不许多出一行」双断言，反向控制已用 git stash 验证旧实现下 1 失败；
-- 用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
-- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.96 行。
