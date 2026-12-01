@@ -132,12 +132,22 @@ test('反向控制：两个屏的分片不许再内联骨架样板', async () =>
     'var providersPair = React.useState({',
     'var panelPair = React.useState({ phase:',
   ]
-  for (const file of ['lib/client/70-session-panel.js', 'lib/client/80-picker-and-composer.js']) {
+  // 第二十刀起设置页也走 useScreenCore（notice 三件套归 hook），
+  // 所以骨架样板的禁令同样覆盖 50 分片。
+  for (const file of [
+    'lib/client/50-settings.js',
+    'lib/client/70-session-panel.js',
+    'lib/client/80-picker-and-composer.js',
+  ]) {
     const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8')
     for (const shape of legacyShapes) {
       assert.equal(source.includes(shape), false, file + ' 不许再内联骨架样板：' + shape)
     }
     assert.equal(source.includes('useScreenCore('), true, file + ' 必须接线 useScreenCore')
+  }
+  // providers / panel 解构正向只对两屏（设置页没有这两个 state）。
+  for (const file of ['lib/client/70-session-panel.js', 'lib/client/80-picker-and-composer.js']) {
+    const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8')
     // 两条正向：新形状必须从 core 解构（而不是只删了 state 没接线）。
     assert.equal(
       source.includes('var providers = core.providers'),
