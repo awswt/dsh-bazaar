@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 1042 cases it arrived with', () => {
+test('the suite carries at least the 1048 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 1042, `expected ≥1042 declared cases, got ${total}`)
+  assert.ok(total >= 1048, `expected ≥1048 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -339,6 +339,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 测试契约面不变。切分脚本一次性锚点成刀（行号无关），避免逐段删的行号漂移。
   'lib/providers/doubao/connectors-shared.js',
   'test/connectors-shared-doubao.test.mjs',
+  // 1.2.75：SettingsScreen 的「面板取数线」（panes state + loadPane + refreshPane
+  // + reloadAccounts/reloadConnectors）收进 lib/client/60-market-data.js 的
+  // useSettingsPanes——前端 hook 线，判据逐字搬（状态块失败整页进错误态、
+  // 单块重取共用 paneEntries 相位判定）；paneEntries 顺手搬进 20-utils.js
+  // （纯函数，50/60 两个分片都要用）。
+  'test/settings-panes.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

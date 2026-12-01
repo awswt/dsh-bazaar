@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                     |
 | ------------ | ---------------------------------------- | ---------------------------------------- |
-| 版本         | `1.2.74`                                 | `package.json`                           |
-| 用例         | **1042 条 / 113 个 `.test.mjs`**         | `npm test` 报 1043（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 1042`                       | `scripts/quality-gate.mjs:58`            |
+| 版本         | `1.2.75`                                 | `package.json`                           |
+| 用例         | **1048 条 / 114 个 `.test.mjs`**         | `npm test` 报 1049（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 1048`                       | `scripts/quality-gate.mjs:58`            |
 | 质量门       | 7/7 全绿                                 | `npm run check`                          |
 | 客户端产物   | `lib/client.js` 411363 bytes / 14 个分片 | `node scripts/build-client.mjs --check`  |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`         |
-| 最近发布     | `v1.2.74`                                | `docs/releases/v1.2.74.md`               |
+| 最近发布     | `v1.2.75`                                | `docs/releases/v1.2.75.md`               |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -132,11 +132,11 @@
 
 这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
 
-| 位置                                                     | 体量                                                                                  | 状况                                                                                                               |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68）                                         |
-| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **约 440 行**（文件 1107 行，前 669 行是渲染工厂）                             | 纯渲染切完（三刀）、四段 kit 装配进 `useMarketActions`（v1.2.68）、单域取数线进 `useSessionPanelDomain`（v1.2.70） |
-| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                         | 还没动                                                                                                             |
+| 位置                                                     | 体量                                                                                  | 状况                                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68）                                                            |
+| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **约 440 行**（文件 1107 行，前 669 行是渲染工厂）                             | 纯渲染切完（三刀）、四段 kit 装配进 `useMarketActions`（v1.2.68）、单域取数线进 `useSessionPanelDomain`（v1.2.70）                    |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 810 行（文件 1053 行，仅 `VersionUpdateBlock` 是独立组件）                         | 面板取数线进 `useSettingsPanes`（v1.2.75，`paneEntries` 随迁 `20-utils.js`）；剩余三条动作线（连接器动作/登录轮询/Provider 开关）待切 |
 
 #### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
 
@@ -387,8 +387,8 @@ useSessionPanelDomain({
 
 - ~~`SessionPanel` 剩下的 563 行里仍是真状态：`domain` / `tick` / `retryGroup` / 单域取数 effect / `loadMore` / `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce`~~——第九刀已收走 `domain` / `retryGroup` / `loadMore` / `refreshConnectorDomain` / `runRemoteSearch` 整线；剩 `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce` / `tick`（已无独立成线的紧迫性，工作量与收益比前几刀差）。
 - `ComposerEntry` 剩余部分已没有可独立成线的装配（三条线都进了 hook），剩的是纯渲染与胶囊弹层接线。
-- `SettingsScreen`（4.3 表第三行）还没动。
-- 4.4 后端三文件的**只读切分**（不切行为）。
+- ~~`SettingsScreen`（4.3 表第三行）还没动~~——第十五刀已收走面板取数线（v1.2.75）；剩连接器动作/登录轮询/Provider 开关三条动作线（依赖 `tokenTarget` state 与 `showNotice`，切时要走注入式）。
+- ~~4.4 后端三文件的**只读切分**（不切行为）~~——三刀切完（v1.2.71/72/73/74），能只读搬的都搬走了。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
 
@@ -524,3 +524,4 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.72（第四十六刀 = 4.4 第二只读切分）：`lib/webui.js` 顶层纯格式化段（`FAILURE_STATUS` 表 + `failureStatus` / `sendFailure` / `text` / `accountViewOf` / `accountSnapshotOf` / `list` / `createCategoryCache` / `intParam` / `matchesLocal` / `withLocalExperts` 十函数 + `CATEGORY_TTL_MS`）抽成新文件 `lib/webui-shared.js`，`FAILURE_STATUS` / `failureStatus` 经 webui.js re-export（消费方契约面不变）。切分手法：锚点 slice（start = FAILURE_STATUS 的 JSDoc 起点，end = registerWebUi 的 JSDoc 起点），不用行扫描脚本——第一次尝试用花括号深度行扫描误删了 registerWebUi 体内缩进两格的局部定义（releaseRoutes / routeDisposers / activeOf / viewsOf / categories），十六个 no-undef；git show 恢复后改锚点法一次成。顺带真修 `createCategoryCache` 的 `let value = []` useless-assignment（`let value` + catch 内 `[]`），webui.js 压制 count 4 → 3（prune-suppressions 调准）。两条测试源码锚搬家：`failure-status.test.mjs` 表源码改读 webui-shared + 新增 re-export 断言；`auth-required-codes.test.mjs` 同搬家。`test/webui-shared.test.mjs` 新增 11 条（驱动全部助手 + 静态守卫 + CODES 等长快速对账）；踩坑：`matchesLocal` 的查询词契约是「调用方已 lower」（路由体 `text(...).trim().toLowerCase()`），用例传大写必红。webui.js 1241 → 982 行。基线抬到 1027 条静态声明 / `npm test` 1028 条（111 个用例文件）。 |
 | 2026-12-01 | v1.2.73（第四十七刀 = 4.4 第三刀收口）：`lib/providers/workbuddy/connector-store.js` 顶层常量段（`DEFAULT_DEVICE_FLOW_CLIENTS` / `SUPPORTED_ACTIONS` / `PASSLESS_AUTH` / `SESSION_TTL_MS` / `STORE_VERSION` / `emptyStore`）抽成新文件 `lib/providers/workbuddy/connector-store-shared.js`，`DEFAULT_DEVICE_FLOW_CLIENTS` 经 store re-export（消费方契约面不变）。调研结论落档：工厂体内 ~1850 行全部闭包共享（stores Map + options 注入），`resolveDeviceClientConfig` 闭包 `customOAuthClients`/`customGithubClientId` 不是纯函数，**无第二切线**；`pollOAuthSession` ~350 行 / `connectorActionFor` ~390 行要拆只能改行为面，留给有真实修改需求时再做——4.4 三文件至此切完。顺带消掉 store 的死 import `CONNECTOR_ACTIONS`（动作集经 shared 间接引用）。相对路径踩坑：shared 在 `lib/providers/workbuddy/` 下，契约在 `lib/provider/`，是 `../../provider/contract.js`（三层向上）不是四层。`test/connector-store-shared.test.mjs` 新增 6 条（表冻结/无 secret 字段/SUPPORTED_ACTIONS 引用相等/PASSLESS_AUTH 排除 server-side/emptyStore 三区/静态守卫）；`action-sets-shared.test.mjs` 的源码锚 `const SUPPORTED_ACTIONS = CONNECTOR_ACTIONS` 随实现搬家（判据语义不变），import 行锚用 `/\n {2}SUPPORTED_ACTIONS,\n/`（正则两个空格必须写 `{2}`，否则 no-regex-spaces 红）。基线抬到 1033 条静态声明 / `npm test` 1034 条（112 个用例文件）。 |
 | 2026-12-01 | v1.2.74（第四十八刀 = 4.4 延伸收口）：`lib/providers/doubao/connectors.js`（931 行）顶层纯段 25 个声明（`PROVIDER_ID` / `UNSUPPORTED_ACTIONS` / `SUPPORTED_ACTIONS` / `PASSLESS_AUTH` / 五条上游 API 路径 / `OAUTH_RETURN_URL` / `SKILL_TYPE` / `UPSTREAM_PAGE_SIZE` / `MAX_PAGES` / `CACHE_FILE` / `DEFAULT_TTL_MS` / `TRANSPORT_BY_TYPE` / `AUTH_TYPE_BY_CODE` / `asString` / `asArray` / `transportOf` / `authTypeOf` / `describeConnector` / `flattenPlugins` / `indexInstalled` / `buildPatchSnippet`）抽成新文件 `lib/providers/doubao/connectors-shared.js`，`PROVIDER_ID` / `describeConnector` / `buildPatchSnippet` 经 connectors.js re-export（测试与文档契约面不变）。切分手法：一次性锚点脚本（`.tmp-split-doubao.mjs`，start = `export const PROVIDER_ID` 行、end = `createDoubaoConnectors` 行，行号无关）——上一轮逐段删死在行号漂移上（删段后行号全变，第二段锚算出 removed 0 还留下一份重复的工厂声明行）。踩坑三连记：①node -e 的 `\$1` 在 pwsh 双引号里被 shell 吃掉，批量 `const X =` → `export const X =` 的 replace 全部把声明名与等号吃掉（`export  ['remove']`），要用临时 .mjs 脚本带显式名值表修；②对照原文件时发现 `AUTH_TYPE_BY_CODE` 是六码（`1:token / 3:api-key / 4:bearer / 5:server-side`），先按记忆写的四码表让 doubao 用例红了一条（`api-key ≠ server-side`），改回原表——**切分文件的表必须逐字对照原文件，凭记忆写必翻车**；③逐块对照的切块边界取 `\n\n` 会把我补的注释行卷进来造成假 DIFF，行级「去注释去空行序列」对照 + 声明种类归一后 `DECL_SEQ_EQUAL` 全绿。工厂体（~670 行）闭包 `http/paths/provisioner` 等注入，无第二切线。`test/connectors-shared-doubao.test.mjs` 新增 9 条（支持集派生/免鉴权集合/六码表/transport 归一/authType 双通道/re-export 同函数/摊平/索引/静态守卫二十五声明）；`action-sets-shared.test.mjs` 的 doubao 侧字面量锚搬 shared。基线抬到 1042 条静态声明 / `npm test` 1043 条（113 个用例文件）。 |
+| 2026-12-01 | v1.2.75（第四十九刀 = 4.3.2 第十五刀）：`SettingsScreen` 的面板取数线（panes state + `patchPane` + `loadPane` 三块一起取 + `refreshPane` 单块重取 + `reloadAccounts`/`reloadConnectors` 偏包装）收进 `60-market-data.js` 的 `useSettingsPanes()`——判据逐字搬（状态块是面板骨架，失败整页进 error 态不渲染假数据；单块重取共用 `paneEntries` 相位判定，同一块数据不会出现两种失败长相），组件体经 `var paneLine = useSettingsPanes({ sessionId: props.sessionId })` 接线（`patchPane` 无组件体消费，不进解构面）。`paneEntries`（`{groups}/{items}` 折相位纯函数）随迁 `20-utils.js` 全局层——50/60 两个分片都要用，它是本刀新发现的小分叉（hook 与组件各持一份会再现「改文案只改一处」）。测试侧踩坑三连：①`bootHook` 返回对象里的 `bump` 是**求值快照**（`return { bump }` 在 mount 前执行时是 null），要包 `bumpFn = () => bump()` 再返回；②hook 返回值是旧帧快照，`loadPane` 后必须 `bump()` + `flush` 再从 `ui.seen.at(-1)` 取新 `panes`；③fetch URL 是 `/providers/<id>/accounts`（不是 `/provider-accounts`）。**产物格式收敛坑（本刀最耗时）**：`lib/client.js` 在 prettier 强制面内且 `build-client --check` 要求产物与分片逐字节一致，新增段落的「双空行 / if 换行 return / 单行 return 对象」都会让两道检查互搏；收敛法 = build → prettier --write 产物 → 首差异行 → 回分片源改同位置（双空行收单行、if 折单行、return 对象折多行），循环到 CLEAN。基线抬到 1048 条静态声明 / `npm test` 1049 条（114 个用例文件）。 |
