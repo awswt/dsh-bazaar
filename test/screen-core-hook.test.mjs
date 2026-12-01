@@ -64,7 +64,9 @@ test('骨架 state 归 hook 持有，返回面一次给全', async () => {
   assert.equal(typeof core.setTick, 'function')
   assert.equal(core.confirmRequest, null)
   assert.equal(typeof core.setConfirm, 'function')
-  assert.equal(typeof core.autoActivatedRef, 'object')
+  // 第十八刀起 autoActivatedRef 不再在返回面：它归 useProviderLoaders 持有
+  // （连同换会话重置 effect），骨架段不再需要它。
+  assert.equal(core.autoActivatedRef, undefined)
   assert.equal(typeof core.noticeScope.show, 'function')
 })
 
