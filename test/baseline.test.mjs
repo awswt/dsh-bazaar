@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 988 cases it arrived with', () => {
+test('the suite carries at least the 994 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 988, `expected ≥988 declared cases, got ${total}`)
+  assert.ok(total >= 994, `expected ≥994 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -305,6 +305,12 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 且不报错，而且没有任何既有用例会变红。
   'test/panel-load-more.test.mjs',
   'test/connector-refresh-guard.test.mjs',
+  // 1.2.68：两屏四段 kit 装配（inlineAuth / expert / skill / connectorAuthKit + 两镜像
+  // ref + toggleConnector）收进 60-market-data.js 的 useMarketActions() 一处——第七刀
+  // 切完市场浏览线后，剩下的「技能安装线 + 连接器授权线」也整线搬走，两屏注入差异
+  // （refresh 目标、labelOf、onAuthorized/onEnabled、停用表来源），判据逐字迁移。
+  // 镜像 ref 不在返回面（消费方只读 state，ESLint 抓过解构死别名）。
+  'test/market-actions-hook.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

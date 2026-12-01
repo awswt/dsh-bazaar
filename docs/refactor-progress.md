@@ -11,10 +11,10 @@
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
 | 版本         | `1.2.67`                                 | `package.json`                          |
-| 用例         | **988 条 / 107 个 `.test.mjs`**          | `npm test` 报 989（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 988`                        | `scripts/quality-gate.mjs:58`           |
+| 用例         | **994 条 / 108 个 `.test.mjs`**          | `npm test` 报 995（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 994`                        | `scripts/quality-gate.mjs:58`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 401833 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 407112 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
 | 最近发布     | `v1.2.67`                                | `docs/releases/v1.2.67.md`              |
 
@@ -132,11 +132,11 @@
 
 这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
 
-| 位置                                                     | 体量                                                                                               | 状况                                          |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过                    |
-| `lib/client/70-session-panel.js:669 SessionPanel`        | 面板体 **618 行**（文件 1286 行，前 668 行是渲染工厂）                                             | 纯渲染已切完（三刀），弹层/读槽判空另收进 kit |
-| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 还没动                                        |
+| 位置                                                     | 体量                                                                                  | 状况                                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68） |
+| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **563 行**（文件 1192 行，前 669 行是渲染工厂）                                | 纯渲染已切完（三刀），四段 kit 装配进 `useMarketActions`（v1.2.68）        |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                         | 还没动                                                                     |
 
 #### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
 
@@ -309,10 +309,50 @@ useComposerMarket({ sessionId, providers, kind, showNotice, onDisabledIds })
 
 组件体 `useState` 16 → 12。
 
+#### 4.3.1h 第八刀：两屏四段 kit 装配收成 `useMarketActions`（v1.2.68）
+
+第七刀切完市场浏览线后，两屏剩下的重复在**四段 kit 装配**上：`inlineAuthKit` / `expertActions` / `skillActions` / `connectorAuthKit` 在 `ComposerEntry` 与 `SessionPanel` 里各拼一遍，每段约 30-50 行，且已经漂移——`connectorAuthKit` 的 deps 一边七项一边六项、`expertActions` 的 `labelOf` / `onAuthorized` / `onEnabled` 只有胶囊有（工作台不记常用）、`refresh` 注入的目标两屏各不相同（一边 `setDomains+tick`、一边 `setTick`）。这一刀把四段装配连着 `inlineAuth` / `connectorAuth` 两个 state、两个镜像 ref、`toggleConnector` 一起收进 `60-market-data.js` 的 `useMarketActions(input)`：
+
+```js
+useMarketActions({
+  scope,
+  sessionId,
+  providers,
+  showNotice,
+  setBusy,
+  setConfirm,
+  setDisabledConnectors,
+  readDisabledConnectors,
+  refreshInlineAuth,
+  refreshExpert,
+  refreshSkill,
+  refreshConnector,
+  labelOf,
+  onAuthorized,
+  onEnabled,
+})
+// → { inlineAuth, setInlineAuth, connectorAuth, setConnectorAuth,
+//      inlineAuthKit, expertActions, skillActions, connectorAuthKit, toggleConnector }
+```
+
+四条刻意留下的判据：
+
+- **镜像 ref 不在返回面**：`inlineAuthRef` / `connectorAuthRef` 是 kit 私有 `getCurrent` 的注入来源，消费方只该读 state——第一版把它俩放进返回对象，两屏解构后没人消费，`no-unused-vars` 在产物里抓出来（7342/7343 行）。
+- **四个 kit 的 useMemo deps 只剩稳定引用**：闭包注入类（`refresh*` / `labelOf` / `onAuthorized` / `onEnabled`）全部经 ref 转发（每帧 `xxxRef.current = props.xxx`），kit 引用稳定但调的是最新闭包；两屏原先 deps 的分叉（七项 vs 六项）随之统一成一份。
+- **`toggleConnector` 的停用表语义**：调 `props.readDisabledConnectors()` 拿**调用方手里当前**的表（全量替换语义），经 `onDisabledIds` 注入——注入缺失退空表起算，不抛。
+- **两屏差异只在注入项**：胶囊给 `labelOf`（`库名 · 条目名`）与 `onAuthorized`/`onEnabled`（记常用），工作台不给；`refreshExpert` 胶囊是 `setDomains(null)+loadPanel()`、工作台是 `await loadPanel()+setTick`。
+
+施工时四条测试红的根因**全是测试自身**：stub 的发起回执回 `{done}` 形状被 `readLoginStart` 判失败清槽（真实上游是 `loginId` 形状）、Probe 组件内定义稳定 setter 导致 deps 失真（稳定 setter 必须定义在 Probe 外模拟 React setState 引用稳定）、断言引用了不存在的返回面字段、stub 缺 `authorize` 分支。hook/kit 代码自始至终没改过一行逻辑。
+
+护栏在 `test/market-actions-hook.test.mjs`（新增 **6 条**）：授权槽读写（发起认证后 state 拿到 `loginId` 回执、`cancelConnectorAuth` 经 ref 读到当前授权并清空）、四类注入真的被传进 kit（`refreshExpert` 计数、`labelOf` 拼接、`onAuthorized` 记行）、`toggleConnector` 全量替换语义（三组期望值）、kit 引用稳定 + ref 转发（props 未变二次 render 拿同一个 kit、计数清零再触发走最新闭包）、`setBusy`/`setConfirm` 被用上（卸载确认框零请求、busy 序列 `[id, null]`）、静态守卫钉住两屏不许再内联四段装配、`90-exports` 必须导出 hook。
+
+两屏组件体 `useState` 16 → 11（胶囊）/ 16 → 12（工作台）；`SessionPanel` 面板体 618 → **563 行**。
+
 #### 4.3.2 下一步候选
 
-- `SessionPanel` 的纯渲染已经切干净了。剩下 618 行里是**真状态**：十四个 `useState`、五个 `useRef`、五个 `useEffect`、十个 `useMemo` 工厂（其中装配类的是 `panelLoader` / `providerLoader` / `domainPager` / `inlineAuthKit` / `connectorAuthKit` / `activeSwitcher` / `expertActions` / `skillActions`，另有两个作用域工具 `searchDebounce` / `noticeScope`）。再往下切就不是「搬渲染」而是「搬状态」，得先定 hook 边界（比如 `useSessionPanelDomain()` 收 `domain` / `tick` / `retryGroup` / `refreshConnectorDomain` / `loadMore`），风险等级同第七刀。
-- `ComposerEntry` 剩余两条线：「技能安装」（`expertActions` / `skillActions` / `inlineAuthKit`）与「连接器授权」（`connectorAuthKit` / `connectorAuth` state）——照第七刀的口径逐条切。
+- `SessionPanel` 剩下的 563 行里仍是真状态：`domain` / `tick` / `retryGroup` / 单域取数 effect / `loadMore` / `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce`（下一刀候选：`useSessionPanelDomain()` 收单域取数线，风险等级同第七/八刀）。
+- `ComposerEntry` 剩余部分已没有可独立成线的装配（三条线都进了 hook），剩的是纯渲染与胶囊弹层接线。
+- `SettingsScreen`（4.3 表第三行）还没动。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
 
@@ -440,3 +480,5 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.66（第四十一刀）：两屏各自手拼的「先查已启用、再退回全量」候选列表收成 `20-utils.js` 的 `providerNamer(enabled, all)` 一处。`client-name-helpers.test.mjs` 开头记的「同一技能两屏徽标不一样」在 v1.2.15 只收敛了**取名动作**，**列表拼法**仍是两份——工作台写了 `.concat(allProviders)`、胶囊只传已启用列表，于是「装过技能但已被禁用」的库在工作台显示成「豆包」、在胶囊显示成裸 id `doubao`。胶囊随带补 `allProviders: providers.items` 入参（唯一渲染点已核对），`concat` 只做一次、不在渲染热路径上反复拼数组。`test/client-name-helpers.test.mjs` 3 → 6 条（未命中退回全量、已启用压过全量、反向控制用 `providerNamer(ENABLED, [])` 复现胶囊旧错法、静态守卫钉住两屏不许再出现 `.concat(allProviders)`）。顺带把 §6 的第 1 条自查从内联 N=6 滑窗提成 `scripts/find-dups.mjs`——旧写法跑出来全是 `useState` 样板噪声（两屏天然相同），已等于「扫描器写坏了照样全绿」；脚本求两两文件的**极大连续相同块**，配 4 条可证伪用例（极大长度、阈值挡噪声、`client.js` 排除、注释不算分叉）。基线抬到 979 条静态声明 / `npm test` 980 条（106 个用例文件）。 |
 
 | 2026-12-01 | v1.2.67（第四十二刀）：`ComposerEntry` 的「市场浏览线」收成 `60-market-data.js` 末尾的 `useComposerMarket({sessionId, providers, kind, showNotice, onDisabledIds})` 一处——domains/queryMap/categoryMap/loadingMore 四个 state、三镜像 ref、searchDebounce、loadDomain / domainPager / domainReloader、kind 首载 effect 整线搬走，判据逐字迁移（空库早退 ready、非 append 先 domainLoading 保住 groups、连接器停用表经 `onDisabledIds` 无条件回写、append 失败走提示条、非 append 失败无分组才让位错误页、deps 刻意不含注入 setter）。hook 放 60 分片不放新 55：依赖全在同文件，55 会倒置分片拼接顺序；卸载清理里 `searchDebounce.cancel()` 随线进 hook。`test/composer-market.test.mjs` 新增 9 条（首载守卫 / 空库早退 / 保 groups / 停用表覆盖 / 两种失败收场 / 防抖 cancel / 静态守卫），模式抄 `popover-anchor` 先例（loadClientModule + Probe + stubFetch）。组件体 useState 16 → 12。收口时 ESLint 抓出解构出的 `queryRef`/`categoryRef` 死别名，已删（hook 返回值保留）。基线抬到 988 条静态声明 / `npm test` 989 条（107 个用例文件），产物 401833 bytes。 |
+
+| 2026-12-01 | v1.2.68（第四十三刀）：两屏四段 kit 装配（inlineAuthKit / expertActions / skillActions / connectorAuthKit + inlineAuth/connectorAuth 两 state + 两镜像 ref + toggleConnector）收进 `60-market-data.js` 的 `useMarketActions(input)` 一处——第七刀切完市场浏览线后剩下的「技能安装线 + 连接器授权线」整线搬走；两屏差异只剩注入项（refresh 目标、labelOf、onAuthorized/onEnabled、readDisabledConnectors），判据逐字迁移。闭包注入全部经 ref 转发（kit 引用稳定但调最新闭包，两屏 deps 分叉 7 项 vs 6 项随之统一）；镜像 ref 不在返回面（ESLint 在产物里抓出解构死别名 7342/7343 行）。`test/market-actions-hook.test.mjs` 新增 6 条（授权槽读写 / 四类注入 / toggleConnector 全量替换 / kit 引用稳定 + ref 转发 / setBusy·setConfirm / 静态守卫），bootHook 模式踩坑记录：稳定 setter 必须定义在 Probe 外模拟 React setState 引用稳定、stub 的发起回执必须是 loginId 形状（`{done}` 形状被 readLoginStart 判失败清槽）。四条测试红根因全是测试自身，hook/kit 逻辑零改动。两屏 useState 16→11（胶囊）/16→12（工作台），SessionPanel 面板体 618→563 行。基线抬到 994 条静态声明 / `npm test` 995 条（108 个用例文件），产物 407112 bytes。 |
