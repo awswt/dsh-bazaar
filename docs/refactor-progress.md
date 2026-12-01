@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.60`                                 | `package.json`                          |
-| 用例         | **951 条 / 104 个 `.test.mjs`**          | `npm test` 报 952（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 951`                        | `scripts/quality-gate.mjs:49`           |
+| 版本         | `1.2.61`                                 | `package.json`                          |
+| 用例         | **958 条 / 105 个 `.test.mjs`**          | `npm test` 报 959（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 958`                        | `scripts/quality-gate.mjs:49`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 382301 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 386133 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.60`                                | `docs/releases/v1.2.60.md`              |
+| 最近发布     | `v1.2.61`                                | `docs/releases/v1.2.61.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -24,7 +24,7 @@
 
 ## 2. 判定标准：什么算「该重构的问题」
 
-三十三轮下来，真正值得动的问题只有一类：
+三十六轮下来，真正值得动的问题只有一类：
 
 > **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
 
@@ -39,12 +39,13 @@
 
 ---
 
-## 3. 已完成（三十五轮，按时间倒序）
+## 3. 已完成（三十六轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
 | 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                                   |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| v1.2.61  | 工作台三块无状态渲染 → `lib/client/70-session-panel.js` 的 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections` 从 `SessionPanel` 单函数里切出，`SessionPanel` 从 1114 行降到 1177 行含工厂、真正面板体 969 行） | 切之前这三个渲染器没有任何测试入口，「连接器行带不带工具数」「市场未认证退不退到认证框」只能靠人工看界面                          |
 | v1.2.60  | 登录回执判据 → `lib/client/27-inline-auth.js` 的 `loginResultOf` / `loginErrorOf` / `readLoginPoll` / `readLoginStart` / `readLoginDirect`（四条判据在 kit 与设置页各写一遍，消费方归零）                                                                      | 上游 `code:11217 / login ing...` 在一边被判成「登录失败」、在另一边是「等待」；发起回执缺 `loginId` 时一边起空轮询、一边抛错 |
 | v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据                            |
 | v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                                         |
@@ -128,16 +129,37 @@
 | 位置                                                     | 体量                                                                                               | 状况                       |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
 | `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过 |
-| `lib/client/70-session-panel.js:19 SessionPanel`         | **1114 行，文件里只有这一个函数**                                                                  | 无任何子组件边界           |
+| `lib/client/70-session-panel.js:208 SessionPanel`        | 面板体 **969 行**（文件 1177 行，前 206 行是三块渲染的工厂）                                        | 已切出第一块，见下         |
 | `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 同上                       |
 
+#### 4.3.1 已完成：`SessionPanel` 的三块无状态渲染（v1.2.61）
+
+切出来的是**不持有 state、不持有 hook** 的那三块，收成 `createPanelRenderers(deps)`：
+
+| 切出的函数                                          | 原本在 `SessionPanel` 体内的活                                   |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| `renderWorkbenchItem(row, provider, activeIdsNow)`  | 一行条目：标题 + 描述 + 右侧 `RowActions`，按页签分流出工具数/传输方式/冲突详情 |
+| `renderInlineAuthFor(provider, message)`            | 市场要再认证时摆进分区的内联认证框                              |
+| `renderSkillSections(provider, group, rows, ids)`   | 技能分区四态（正常 / 未认证 / 未声明 / 读取失败）               |
+
+三件事想清楚才动的手：
+
+- **为什么收 deps 对象而不是位置参数**：三个渲染器互相引用（技能分区要调行渲染，行渲染的失败要退到内联认证），位置参数会让「少传一个」变成运行时的 `undefined is not a function`；deps 在入口显式解构，缺项一眼可见。
+- **为什么加了 `displayNameOf` / `conflictOwnerOf` 两个内部小函数**：原来 `providerNameOf(enabledProviders.concat(allProviders), …)` 和 `conflictOwnerNameOf(row, …)` 在行渲染里各写两遍（`ConflictDetails` 一次、`RowActions` 一次），切出去时顺手归一成一处。
+- **为什么把 `enabled` 过滤留在外面**：`providers.items.filter(item => item.enabled !== false)` 只判一处，工厂只消费调用方算好的 `enabledProviders`。
+
+护栏在 `test/panel-renderers.test.mjs`（7 条）：条目/分区/认证框三块的渲染断言（每条带反向控制——同一行数据换页签就必须变）、`needs-config` 与 `ready` 的授权分流、`onPoll` 读 `inlineAuthRef.current` 的最新值、以及一条静态守卫（三个渲染器不许再定义回 `SessionPanel` 体内，`var X = renderers.X` 各恰好一次）。
+
+> 两条踩坑记录：
+> 1. **组件引用不能拿 `__internals` 比对**。写用例时本想 `findAllByType(tree, internals.RowActions)`，但 `RowActions` / `InlineAuthBox` / `ConflictDetails` 都不在 `__internals` 里——为了测试好写就往导出面加三个只被测试读的符号，正好是 `test/dead-exports.test.mjs` 要拦的那类假接口。改成按 `child.type.name` 匹配。
+> 2. **前端这份 `isAuthRequiredCode` 认的是带前缀的全码**（`BAZAAR_PORTAL_AUTH_REQUIRED` / `BAZAAR_MARKET_AUTH_REQUIRED` / `BAZAAR_AUTH_MISSING`，在 `lib/client/20-utils.js:199`），服务端那份是另一套。用例里写裸 `PORTAL_AUTH_REQUIRED` 会被判成「非认证类失败」，认证框自然不出现——这个坑值得记，因为它会以「用例写错了」的形式出现在下一次重构里。
+
+#### 4.3.2 下一步候选
+
+- `SessionPanel` 还能再切两块：**provider 开关组**（`renderProvidersStrip`）与**三域页签 + 加载更多**。它们的输入输出仍然只是 props，切法同 4.3.1。
+- 真正的硬骨头是 `ComposerEntry`：16 个 `useState` 互相纠缠，先要把「市场浏览」「技能安装」「连接器授权」三条线各自的状态圈出来，再逐条切子组件——否则会切出一堆互相传递 setState 的空壳。
+
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
-
-**建议先切 `SessionPanel`**，不是 `ComposerEntry`：
-
-- 它是单函数 1114 行，没有 `ComposerEntry` 那 16 个状态互相纠缠，切开后每块的输入输出更容易看清楚。
-- 它对应屏 A 的四块（Provider 集合 / 账号 / 专家 / 技能 / 连接器 / 版本），块与块之间本来就该有边界。
-- 已有 `test/two-screen-e2e.test.mjs` 的「屏 A 四块/页签」用例可以做回归护栏。
 
 **施工纪律**（每条都是踩过的坑）：
 
@@ -261,3 +283,4 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                              |
 | 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                      |
 | 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。 |
+| 2026-12-01 | v1.2.61（第三十六刀）：待办 4.3 开工——`SessionPanel` 的三块无状态渲染切进 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections`），顺带把行渲染里各写两遍的 `displayNameOf` / `conflictOwnerOf` 归一。新增 `test/panel-renderers.test.mjs`（7 条，全部带反向控制 + 一条静态守卫）。基线抬到 958 条静态声明 / `npm test` 959 条。剩余：`SessionPanel` 的开关组与页签两块、`ComposerEntry`、`SettingsScreen`，以及待办 4.4。 |
