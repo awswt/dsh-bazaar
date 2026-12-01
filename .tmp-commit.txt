@@ -1,0 +1,5 @@
+refactor: pollOAuthSession 三分支挂载失败收场归一 failedMountResult（第二十六刀）
+
+- lib/providers/workbuddy/connector-store.js：设备码 / 服务端 / 授权码换令牌三处在 finishOAuthConnect 失败后的 18 行收场块（message 提炼 + endSession failed 收场 + 终态 poll 信封）逐字相同（仅缩进差），收进 failedMountResult() 一处，三处改一行调用；
+- +26/-48 纯提取零行为变化，文件 1977→1955 行；用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
+- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.88 行。
