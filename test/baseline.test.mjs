@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 946 cases it arrived with', () => {
+test('the suite carries at least the 951 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 946, `expected ≥946 declared cases, got ${total}`)
+  assert.ok(total >= 951, `expected ≥951 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -183,6 +183,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 1.2.21：市场内联认证四动作提成共用模块，两屏只注入差异（scope / refresh /
   // getCurrent）。分片源在 `/lib/client/` 免检目录里，所以只登记用例。
   'test/inline-auth-kit.test.mjs',
+  // 1.2.60：登录回执判据归一。四条判据（信封解开 / `done !== true` 是等待 /
+  // `pendingLoginError` 才算终态失败 / 发起回执必须有 loginId）此前在设置页与
+  // 两个内联入口的四个函数里各写一遍且逐字相同。真分叉的后果是：同一个库在
+  // 设置页能登录、在工作台把「还没扫码」当失败，用户扫完码那个入口永远停在未认证。
+  'test/login-judgement.test.mjs',
   // 1.2.22：连接器「状态标签 + 动作按钮」的判定从两屏各自的分支收敛成
   // `lib/client/20-utils.js` 的 connectorActionPlan()；屏 A 的 ConnectorBlock 是
   // 从未删除的第二套判定，两屏已经漂移（external 一边有清除授权、一边没有）。

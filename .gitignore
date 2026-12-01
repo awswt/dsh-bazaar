@@ -30,3 +30,6 @@ AGENTS.md
 # 提交信息临时文件（Windows 下多行中文用 -F 文件传）
 .git-commit-msg.txt
 .tmp-msg.txt
+# v1.2.59 的真实事故：这个文件名不在上面两条里，release.mjs 的 `git add -A` 把它
+# 连同提交信息一起提交进库了。任何以「-msg.txt」结尾的临时文件都按同一约定忽略。
+*-msg.txt

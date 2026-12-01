@@ -2,7 +2,7 @@
 
 > 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
 > 起于 2026-11-28，最后一次更新见文末「更新记录」。
-> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十四轮整改，目标是**同一件事只判定一处**。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十五轮整改，目标是**同一件事只判定一处**。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.59`                                 | `package.json`                          |
-| 用例         | **946 条 / 103 个 `.test.mjs`**          | `npm test` 报 947（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 946`                        | `scripts/quality-gate.mjs:49`           |
+| 版本         | `1.2.60`                                 | `package.json`                          |
+| 用例         | **951 条 / 104 个 `.test.mjs`**          | `npm test` 报 952（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 951`                        | `scripts/quality-gate.mjs:49`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 377958 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 382301 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.59`                                | `docs/releases/v1.2.59.md`              |
+| 最近发布     | `v1.2.60`                                | `docs/releases/v1.2.60.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -39,24 +39,25 @@
 
 ---
 
-## 3. 已完成（三十四轮，按时间倒序）
+## 3. 已完成（三十五轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
-| 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                     |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据              |
-| v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                           |
-| v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                        |
-| v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴） |
-| v1.2.54  | Windows DPAPI 子进程调用 → `lib/dpapi.js`                                                                                                                                                                                                                      | 环境变量白名单两份，改一边等于有一份泄露宿主 API Key                                                           |
-| v1.2.53  | 注入点归一 → `lib/client/20-utils.js` 的 `optional()`（两个 auth kit 共 7 处）                                                                                                                                                                                 | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError                                                          |
-| v1.2.52  | 连接器按钮组装 → `connectorActionButtons` / `connectorStateTag`                                                                                                                                                                                                | 设置页只认 3 个 data、会话面板认 5 个；`aria-pressed` / `busyLabel` 各只有一边有                               |
-| v1.2.51  | 「加载更多」按域取数（`createDomainPager` 补空库守卫）                                                                                                                                                                                                         | 胶囊漏守卫把分组清空                                                                                           |
-| v1.2.50  | 连接器状态刷新失败要说话 + 不许把当前页签灌成别的域                                                                                                                                                                                                            | 授权完关弹层，连接器行不翻状态且一个字不说                                                                     |
-| v1.2.49  | `FAILURE_STATUS` 补齐 12 个缺失码并导出                                                                                                                                                                                                                        | 表 28 项 vs 码 40 项，12 个码一律落到默认 500                                                                  |
-| v1.2.48  | 授权码清单 → `isAuthRequiredCode()`                                                                                                                                                                                                                            | 前端与后端各列一遍码表                                                                                         |
-| ≤v1.2.47 | 依次收口：二次确认框、URL 拼接、错误文案、分页归一、会话闸、面板/Provider 两个 loader、域重取、map 型 state、连接器停用表、域状态字面量、会话闸、远端搜索判定、提示条与搜索防抖、`usePopoverAnchor`、连接器状态判定、市场内联认证、HTTP 前置闸、账号路由脱敏…… | 详见 `git log --oneline` 与 `docs/releases/`                                                                   |
+| 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| v1.2.60  | 登录回执判据 → `lib/client/27-inline-auth.js` 的 `loginResultOf` / `loginErrorOf` / `readLoginPoll` / `readLoginStart` / `readLoginDirect`（四条判据在 kit 与设置页各写一遍，消费方归零）                                                                      | 上游 `code:11217 / login ing...` 在一边被判成「登录失败」、在另一边是「等待」；发起回执缺 `loginId` 时一边起空轮询、一边抛错 |
+| v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据                            |
+| v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                                         |
+| v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                                      |
+| v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴）               |
+| v1.2.54  | Windows DPAPI 子进程调用 → `lib/dpapi.js`                                                                                                                                                                                                                      | 环境变量白名单两份，改一边等于有一份泄露宿主 API Key                                                                         |
+| v1.2.53  | 注入点归一 → `lib/client/20-utils.js` 的 `optional()`（两个 auth kit 共 7 处）                                                                                                                                                                                 | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError                                                                        |
+| v1.2.52  | 连接器按钮组装 → `connectorActionButtons` / `connectorStateTag`                                                                                                                                                                                                | 设置页只认 3 个 data、会话面板认 5 个；`aria-pressed` / `busyLabel` 各只有一边有                                             |
+| v1.2.51  | 「加载更多」按域取数（`createDomainPager` 补空库守卫）                                                                                                                                                                                                         | 胶囊漏守卫把分组清空                                                                                                         |
+| v1.2.50  | 连接器状态刷新失败要说话 + 不许把当前页签灌成别的域                                                                                                                                                                                                            | 授权完关弹层，连接器行不翻状态且一个字不说                                                                                   |
+| v1.2.49  | `FAILURE_STATUS` 补齐 12 个缺失码并导出                                                                                                                                                                                                                        | 表 28 项 vs 码 40 项，12 个码一律落到默认 500                                                                                |
+| v1.2.48  | 授权码清单 → `isAuthRequiredCode()`                                                                                                                                                                                                                            | 前端与后端各列一遍码表                                                                                                       |
+| ≤v1.2.47 | 依次收口：二次确认框、URL 拼接、错误文案、分页归一、会话闸、面板/Provider 两个 loader、域重取、map 型 state、连接器停用表、域状态字面量、会话闸、远端搜索判定、提示条与搜索防抖、`usePopoverAnchor`、连接器状态判定、市场内联认证、HTTP 前置闸、账号路由脱敏…… | 详见 `git log --oneline` 与 `docs/releases/`                                                                                 |
 
 **这一批的共同特征**：都是在「消除静默不一致」，不是「缩短行长」。
 
@@ -81,35 +82,44 @@
 
 护栏在 `test/optional-injection.test.mjs` 的两条新用例：先反证扫描器抓得住 5 种旧形状，再断言 `26`/`60` 的 `typeof opts.` 计数为 0、`28` 为 1（且必须是 `labelOf`）、`optional(opts,` 总计数为 8；另一条驱动 `createDomainPager` 证明「没注入」与「注入了」行为等价（都只返回 `false`、都不抛）。
 
-### 4.2 【中】登录三段式判据归一
+### ~~4.2 【中】登录三段式判据归一~~ ✅ v1.2.60 已完成
 
-两份逐字相同的判据：
+原来这四条判据在四个函数里各写一遍、逐字相同：
 
-| 位置                                   | 函数              |
-| -------------------------------------- | ----------------- |
-| `lib/client/27-inline-auth.js:68-95`   | `pollInlineAuth`  |
-| `lib/client/27-inline-auth.js:110-175` | `startInlineAuth` |
-| `lib/client/50-settings.js:510-542`    | `pollLogin`       |
-| `lib/client/50-settings.js:543-624`    | `startLogin`      |
+| 位置                           | 函数              | 现状                |
+| ------------------------------ | ----------------- | ------------------- |
+| `lib/client/27-inline-auth.js` | `pollInlineAuth`  | 只留 scope 与落状态 |
+| `lib/client/27-inline-auth.js` | `startInlineAuth` | 只留 scope 与落状态 |
+| `lib/client/50-settings.js`    | `pollLogin`       | 只留 scope 与落状态 |
+| `lib/client/50-settings.js`    | `startLogin`      | 只留 scope 与落状态 |
 
-**相同的判据**（四步，逐字）：
+**四条判据搬到了** `lib/client/27-inline-auth.js` 顶部（`createInlineAuthKit` 之前），只判据、不落状态，也不碰定时器：
 
-1. `var result = body.result === undefined || body.result === null ? {} : body.result`
-2. `if (result.done !== true) return`（等待不是失败）
-3. `var failure = pendingLoginError(result); if (failure !== null) throw httpError(String(failure.code), messageOf(failure.error), failure)`
-4. `if (typeof result.loginId !== 'string' || result.loginId === '') throw httpError('BAZAAR_LOGIN_UNEXPECTED', …)`
+| 函数                                | 判据                                                                                          | 返回                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `loginResultOf(body)`               | 解 `{ ok, result }` 信封；缺 `result` 给 `{}`                                                 | 裸 result 对象                                  |
+| `loginErrorOf(failure)`             | `httpError(String(code), messageOf(error), failure)`；**`code` 缺失给 `BAZAAR_LOGIN_FAILED`** | `Error`                                         |
+| `readLoginPoll(body)`               | `done !== true` 一律 pending（`11217` 不是失败）；`pendingLoginError` 非空才算失败            | `{state:'pending'}` / `failed` / `ok`           |
+| `readLoginStart(body, missingHint)` | 没有 `loginId` 必须抛 `BAZAAR_LOGIN_UNEXPECTED`；`verificationUri` 缺省给 `url: null`         | `{state:'ok', loginId, url, region}` / `failed` |
+| `readLoginDirect(body)`             | 同步动作两种形状（`body.result ?? body`）；`message` 过 `textOf`                              | `{state:'ok', message}` / `failed`              |
 
-还有 `hasProviderAction(provider, 'login')` 的分流（豆包这类同步动作，用 `direct.result ?? direct` 兼容两种形状、`outcome.code !== undefined` 折异常）也写了两遍。
+**五个坑在抽的时候一并补上（都不是纯搬运）**：
 
-**真实差异只有三处**（抽的时候保留成注入项）：
+1. **`code` 缺失时的兜底**：旧代码 `String(failure.code)` 在没有 `code` 时给的是字面量 `'undefined'`，错误对象上挂一个叫 `undefined` 的码。现在统一落 `BAZAAR_LOGIN_FAILED`。
+2. **恒假判据删掉**：四处都有一句 `if (typeof result.error === 'string' && result.error !== '')`——`pendingLoginError(result)` 已经把「有 `error`」完全覆盖，这句永远不成立。留着就是死代码。
+3. **设置页的自扫循环删掉**：`for (var scan = 0; scan < list.items.length; scan += 1)` 手找 provider，改成 `providerById(list.items, providerId)`——两份扫描器里只有一处会跟着列表形状演进。
+4. **文案保留为注入**：kit 是「认证失败 / 市场认证成功，已自动加载最新数据 / 未能发起认证」，设置页是「登录失败 / 登录成功：已保存该专家库的账号 / 登录没有发起」；缺 `loginId` 那条的文案由调用方传入（kit「认证请求未返回 loginId：」，设置页「登录申请没有返回 loginId：」）。**文案统一是产品判断，不在重构里顺手改。**
+5. **`region` 用 `in` 判**：`{state:'ok', loginId, url, region}` 三个字段一次写全，落状态的两边各自决定要不要存 `region`。
 
-1. **定时器作用域**：kit 用 `scope.markDriven / start / stop('inline-auth:' + providerId)`，设置页用 `loginScope.markDriven / start / stop(providerId)`。
-2. **落状态的方式**：kit 写 `patchInlineAuth(providerId, { busy: false, loginId, url })` 或 `null`；设置页写 `patchUi(providerId, { busy: 'login', notice: null })` 与 `{ busy: null, login: { loginId, url, region } }`。
-3. **文案与成功后的刷新**：kit 是「认证失败 / 市场认证成功，已自动加载最新数据 / 未能发起认证」+ `await refresh()`；设置页是「登录失败 / 登录成功：已保存该专家库的账号 / 登录没有发起」+ `await reloadAccounts` + `await loadPane`。
+**真实差异仍然保留在三处**（这是刻意的，不是遗漏）：
 
-**文案是否统一是产品判断**，建议保留为注入的 `labels` 对象，别在重构里顺手改文案。
+1. **定时器作用域**：kit 用 `scope.start('inline-auth:' + providerId, …)`，设置页用 `loginScope.start(providerId, …)`。
+2. **落状态的方式**：kit 写 `patchInlineAuth(providerId, …)`，设置页写 `patchUi(providerId, …)`（三态：`{busy:'login'}` / `{busy:null, login:{…}}` / `{login:null, busy:null}`）。
+3. **成功后的刷新**：kit `await refresh()`（重取市场），设置页 `await reloadAccounts()` + `await loadPane()`（重取账号并刷新页签）。
 
-抽法建议：在 `lib/client/27-inline-auth.js` 里加一层「只判据、不落状态」的核心（如 `beginLogin` / `pollLoginOnce` 返回结构化 outcome：`{ state: 'pending' }` / `{ state: 'failed', error }` / `{ state: 'ok', loginId, url, region }`），两个调用方只保留 scope 与落状态。
+护栏在 `test/login-judgement.test.mjs`（5 条）：三条驱核心函数（poll 的 pending 三态与终态、start 的 loginId 四种形状、direct 的两种信封），一条静态守卫（`LEGACY_SHAPES` 四条旧形状在 `27-inline-auth.js` 里**恰好各一次**、在 `50-settings.js` / `70-session-panel.js` / `80-picker-and-composer.js` 里**各 0 次**；`scan < list.items.length` 必须 0 次且必须含 `providerById(list.items, providerId)`）。
+
+> 断言写法上的一条经验：静态扫描不能拿「整行含 `var result = …`」当形状——抽完之后核心函数里的写法正是 `var result = body.result`，整行匹配必然 0。要匹配短片段（`body.result === undefined` 这类）。
 
 ### 4.3 【大】三个超大单体函数
 
@@ -246,7 +256,8 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 
 ## 7. 更新记录
 
-| 日期       | 变更                                                                                                                                                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                         |
-| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。 |
+| 日期       | 变更                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                              |
+| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                      |
+| 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。 |
