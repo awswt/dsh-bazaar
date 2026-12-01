@@ -172,3 +172,76 @@ export function makeKit(kit, overrides) {
   )
   return { kit: instance, state }
 }
+
+// ---- vnode 遍历辅助（第二十三刀）----
+// `h(...)` 返回的是普通对象（`{__vnode:true, type, props, children}`），不是 DOM
+// 节点，所以按 `props.children` 递归即可——不需要跑 harness 的渲染管线。
+// 原先 panel-renderers / picker-renderers 各抄一份遍历辅助，现收进这份夹具。
+
+/** 把渲染结果摊平成节点数组。 */
+export function flatten(node, out) {
+  if (node === null || node === undefined || node === true || node === false) return out
+  if (Array.isArray(node)) {
+    for (const child of node) flatten(child, out)
+    return out
+  }
+  out.push(node)
+  if (node.props !== undefined && node.props.children !== undefined) {
+    flatten(node.props.children, out)
+  }
+  return out
+}
+
+/** 树上所有可见文本（拼成一串），断言文案时用。 */
+export function textOfTree(node) {
+  const parts = []
+  for (const child of flatten(node, [])) {
+    if (typeof child === 'string' || typeof child === 'number') parts.push(String(child))
+  }
+  return parts.join(' ')
+}
+
+/**
+ * 按**函数名**找组件节点。
+ *
+ * 不按 `internals.RowActions` 之类的引用比对：那些组件没进 `__internals`，而为了
+ * 让用例好写就往导出面加只被测试读的符号，正好是 `test/dead-exports.test.mjs` 想
+ * 拦住的那类「看起来能用」的假接口。`h()` 的 `type` 就是组件函数本身，`name` 足够定位。
+ */
+export function findAllByName(node, name) {
+  return flatten(node, []).filter(function (child) {
+    return child !== null && typeof child === 'object' && typeof child.type === 'function'
+      ? child.type.name === name
+      : false
+  })
+}
+
+/** 按 DOM 标签名找节点（原生 `button` / `input` 这类）。 */
+export function findAllByType(node, type) {
+  return flatten(node, []).filter(function (child) {
+    return child !== null && typeof child === 'object' && child.type === type
+  })
+}
+
+/** 按 props 属性找节点（data-* / aria-* 断言用）。 */
+export function findAllByAttr(node, attr, value) {
+  return flatten(node, []).filter(function (child) {
+    return child !== null && typeof child === 'object' && child.props !== undefined
+      ? child.props[attr] === value
+      : false
+  })
+}
+
+/** 树上所有 `Tag` 的文字（卡头的「已启用 / 本会话未启用」用它判）。 */
+export function tagsOf(node) {
+  return findAllByName(node, 'Tag').map(function (child) {
+    return textOfTree(child)
+  })
+}
+
+/** 树上所有 `StateBlock` 的标题（空态 / 加载 / 出错三态都用它承载文案）。 */
+export function stateTitles(node) {
+  return findAllByName(node, 'StateBlock').map(function (child) {
+    return child.props.title
+  })
+}

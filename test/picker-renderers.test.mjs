@@ -3,6 +3,14 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
+import {
+  findAllByAttr,
+  findAllByName,
+  findAllByType,
+  flatten,
+  stateTitles,
+  textOfTree,
+} from './kit-fixtures.mjs'
 
 /**
  * 上浮面板三块纯渲染（`lib/client/80-picker-and-composer.js` 的
@@ -26,55 +34,6 @@ async function loadInternals() {
     'createPickerRenderers 应该被导出到 __internals',
   )
   return internals
-}
-
-function flatten(node, out) {
-  if (node === null || node === undefined || node === true || node === false) return out
-  if (Array.isArray(node)) {
-    for (const child of node) flatten(child, out)
-    return out
-  }
-  out.push(node)
-  if (node.props !== undefined && node.props.children !== undefined) {
-    flatten(node.props.children, out)
-  }
-  return out
-}
-
-function textOfTree(node) {
-  const parts = []
-  for (const child of flatten(node, [])) {
-    if (typeof child === 'string' || typeof child === 'number') parts.push(String(child))
-  }
-  return parts.join(' ')
-}
-
-function findAllByName(node, name) {
-  return flatten(node, []).filter(function (child) {
-    return child !== null && typeof child === 'object' && typeof child.type === 'function'
-      ? child.type.name === name
-      : false
-  })
-}
-
-function findAllByAttr(node, attr, value) {
-  return flatten(node, []).filter(function (child) {
-    return child !== null && typeof child === 'object' && child.props !== undefined
-      ? child.props[attr] === value
-      : false
-  })
-}
-
-function findAllByType(node, type) {
-  return flatten(node, []).filter(function (child) {
-    return child !== null && typeof child === 'object' && child.type === type
-  })
-}
-
-function stateTitles(node) {
-  return findAllByName(node, 'StateBlock').map(function (child) {
-    return child.props.title
-  })
 }
 
 const WORKBUDDY = { id: 'workbuddy', displayName: 'WorkBuddy' }
