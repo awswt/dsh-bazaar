@@ -1,6 +1,0 @@
-refactor: poll/cancel 会话线归一（第二十八刀）
-
-- lib/providers/workbuddy/connector-store.js：poll 与 cancel 两处六行「authorizeSessionId 优先 + sessionId 回落」三元链收进 authorizeSessionIdOf(params)；poll-TTL 与 cancel 两处六行 record 清场块（authorizing=false / delete pendingSession / updatedAt）收进 clearAuthorizing(record)；
-- +25/-24 纯提取零行为变化，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
-- 事故留档：两段式脚本写盘不攒批（B 段失败曾丢 A 段结果）；多行三元必须 return 同行起（ASI 陷阱靠手审 diff 抓到）；脚本文本一律走文件；
-- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.90 行。
