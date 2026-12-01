@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 913 cases it arrived with', () => {
+test('the suite carries at least the 921 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 913, `expected ≥913 declared cases, got ${total}`)
+  assert.ok(total >= 921, `expected ≥921 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -187,6 +187,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // `lib/client/20-utils.js` 的 connectorActionPlan()；屏 A 的 ConnectorBlock 是
   // 从未删除的第二套判定，两屏已经漂移（external 一边有清除授权、一边没有）。
   'test/connector-action-plan.test.mjs',
+  // 1.2.52：判定与组装再分一层。`connectorActionPlan()` 只给描述，把它摆成 button
+  // 的那段组装曾写在两个渲染器里且已分叉：设置页只认三个 data、会话面板认五个；
+  // `aria-pressed` / `busyLabel` / onClick 包一层各只有一边有。收敛到
+  // `connectorActionButtons()` 后，缺 handler 也不再静默——`missing` 会报出来。
+  'test/connector-action-buttons.test.mjs',
   // 1.2.23：死导出守卫。`CONNECTOR_STATES` 与 `providerRouteOf` 都曾长期零消费——
   // 前者被改成转发后没人 import，后者从写下的那天起没人调过。
   'test/dead-exports.test.mjs',

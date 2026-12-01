@@ -46,7 +46,7 @@ import { forward, tapPassCount } from './spawn-util.mjs'
 // 门槛只升不降：它守的是「不许有人删用例让检查变绿」，不是「当前有多少条」。
 // 口径取「行首 test(/it( 的静态声明数」，与 test/baseline.test.mjs 同一套计数；node --test 实跑会
 // 多 1 条（api-http-chain 的 CHAINS 循环把一条声明展开成两条），所以这里留 1 条余量而不是卡死。
-export const MIN_TESTS = 913
+export const MIN_TESTS = 921
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SUPPRESSIONS = path.join(root, 'eslint-suppressions.json')
 const ESLINT_BIN = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js')
