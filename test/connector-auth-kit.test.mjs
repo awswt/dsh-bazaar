@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
@@ -588,3 +589,163 @@ test('requestDisconnectConnector 的 run 走的是同一条 disconnect 判定', 
     fetchScript.restore()
   }
 })
+
+/**
+ * 授权弹层接线（`authDialogProps`）。
+ *
+ * 这七个属性原本在会话面板与胶囊各写一遍（约 40 行 ×2），`onClose` 已经分叉，
+ * 且「读当前授权 + 判空」在每份里各散三处。收成一处后，这里钉住三件事：
+ * 判空只有一份、关弹层的清态/刷新顺序、`needs-token` 退路文案不再两屏各写。
+ */
+test('authDialogProps：onPoll/onRetry/onFallbackToken 都经 getCurrent 判空（含反向控制）', async () => {
+  const kit = await loadKit()
+  // 反向控制：没有当前授权时直接读 `current.row` 会 TypeError——判空就是为了让这三个
+  // 回调在「弹层已关」那一刻安静下来，而不是崩给宿主。
+  assert.throws(function () {
+    const nulled = null
+    void nulled.row
+  }, TypeError)
+
+  const { kit: instance, state } = makeKit(kit)
+  const props = instance.authDialogProps({ row: ROW }, {})
+
+  // ① 还没有当前授权：三个回调都不许动作。
+  state.auth = null
+  props.onPoll()
+  props.onRetry()
+  props.onFallbackToken()
+  assert.equal(state.auth, null, '没有当前授权时不该被写出任何状态')
+
+  // ② 有当前授权：onFallbackToken 必须翻成手填令牌态，且沿用同一个 row。
+  state.auth = { row: ROW, phase: 'device-code', fallbackToToken: true }
+  props.onFallbackToken()
+  assert.equal(state.auth.phase, 'needs-token')
+  assert.equal(state.auth.row, ROW, '退路只改 phase，不能丢正在授权的这一行')
+  assert.equal(state.auth.credentialLabel, '访问令牌')
+  assert.match(state.auth.credentialHelp, /Bearer Token/)
+  assert.match(state.auth.message, /不支持自动浏览器 OAuth/, '要说清为什么退到手填')
+})
+
+test('authDialogProps：onClose 先清授权再刷新，afterClose 缺失时退回 refresh（含反向控制）', async () => {
+  const kit = await loadKit()
+  const order = []
+  const { kit: instance, state } = makeKit(kit)
+
+  // 默认（不传 afterClose）：关弹层走 kit 自己的 refresh。
+  const defaults = instance.authDialogProps({ row: ROW }, {})
+  defaults.onClose()
+  assert.equal(state.auth, null, '关弹层必须清掉授权态')
+  assert.equal(state.refreshed, 1, '没给 afterClose 时退回 refresh')
+
+  // 传了 afterClose：只调它，不再重复 refresh——否则「关掉弹层」会触发两次取数。
+  const second = makeKit(kit)
+  const custom = second.kit.authDialogProps(
+    { row: ROW },
+    {
+      afterClose: function () {
+        order.push('afterClose')
+        return Promise.resolve()
+      },
+    },
+  )
+  custom.onClose()
+  assert.equal(second.state.auth, null)
+  assert.deepEqual(order, ['afterClose'])
+  assert.equal(second.state.refreshed, 0, '有 afterClose 时不该再跑一次默认 refresh')
+
+  // 顺序判据：清态必须先于刷新。用 setConnectorAuth 记录调用次序。
+  const seq = []
+  const ordered = makeKit(kit, {
+    setConnectorAuth() {
+      seq.push('clear')
+    },
+    refresh() {
+      seq.push('refresh')
+      return Promise.resolve()
+    },
+  })
+  ordered.kit.authDialogProps({ row: ROW }, {}).onClose()
+  assert.deepEqual(seq, ['clear', 'refresh'], '必须先清授权再刷新，反了会吞掉刷新里开的下一次授权')
+})
+
+test('authDialogProps：onSubmitToken 透传令牌给 submitConnectorToken', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true, serverName: 'notion', applied: true } }])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    // 先放一条 needs-token 的当前授权，让提交路径拿得到 row。
+    state.auth = { row: ROW, phase: 'needs-token' }
+    instance.authDialogProps(state.auth, {}).onSubmitToken('tok-123')
+    await new Promise(function (resolve) {
+      setImmediate(resolve)
+    })
+    assert.deepEqual(fetchScript.calls[0].payload.token, 'tok-123', '令牌原样透传')
+    assert.equal(state.auth.phase, 'granted', '提交成功要翻成 granted')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
+test('authDialogProps 只在 kit 里写一份，两屏不许再手拼（静态守卫 + 反向控制）', () => {
+  const read = function (name) {
+    return readFileSync(new URL('../lib/client/' + name, import.meta.url), 'utf8')
+  }
+  const panel = read('70-session-panel.js')
+  const composer = read('80-picker-and-composer.js')
+  const auth = read('25-connector-auth.js')
+
+  // 反向控制：两屏手拼那段的形状就是「内联对象里挂 onFallbackToken」，扫描器必须抓得住。
+  const legacy = [
+    'h(ConnectorAuthDialog, {',
+    '  request: connectorAuth,',
+    '  onFallbackToken: function () {',
+    "    phase: 'needs-token',",
+  ].join('\n')
+  assert.equal(legacyShapeCount(legacy), 2, '扫描器要抓得住两屏手拼的旧形状')
+
+  // 正向：两屏都不许再有内联接线，必须调 authDialogProps。
+  for (const [where, source] of [
+    ['会话面板', panel],
+    ['胶囊', composer],
+  ]) {
+    assert.equal(
+      legacyShapeCount(source),
+      0,
+      where + ' 还在手拼 ConnectorAuthDialog 接线——那是第二份判空与 needs-token 文案',
+    )
+    assert.equal(
+      countOccurrences(source, 'connectorAuthKit.authDialogProps(connectorAuth,'),
+      1,
+      where + ' 应当经 authDialogProps 接线一次',
+    )
+  }
+
+  // needs-token 那三行文案全仓只有一份（就在 kit 里）。
+  assert.equal(
+    countOccurrences(auth, "'该服务不支持自动浏览器 OAuth，可粘贴已有令牌直接连接。'"),
+    1,
+  )
+  assert.equal(countOccurrences(auth, "'粘贴从服务商获取的访问令牌 / Bearer Token'"), 1)
+  assert.equal(countOccurrences(auth, 'function authDialogProps('), 1, 'authDialogProps 只声明一次')
+  // 两屏不许各自再写退路文案。
+  assert.equal(countOccurrences(panel, "'访问令牌'"), 0, '面板不该再写 needs-token 文案')
+  assert.equal(countOccurrences(composer, "'访问令牌'"), 0, '胶囊不该再写 needs-token 文案')
+})
+
+/** 两屏手拼接线那段旧形状出现的次数（以 `ConnectorAuthDialog` 内联对象为判据）。 */
+function legacyShapeCount(source) {
+  const inline = source.split('h(ConnectorAuthDialog, {').length - 1
+  const fallback = source.split("phase: 'needs-token',").length - 1
+  return inline + fallback
+}
+
+/** 子串出现次数。 */
+function countOccurrences(source, needle) {
+  let count = 0
+  let index = source.indexOf(needle)
+  while (index !== -1) {
+    count += 1
+    index = source.indexOf(needle, index + needle.length)
+  }
+  return count
+}
