@@ -68,9 +68,9 @@ test('a violation the ruleset really catches reaches the gate (end-to-end probe)
   const counts = {}
   for (const m of result.messages) {
     if (m.severity !== 2) continue
-    counts['lib/quality-gate-probe.js'] = counts['lib/quality-gate-probe.js'] || {}
+    counts['lib/quality-gate-probe.js'] = counts['lib/quality-gate-probe.js'] ?? {}
     counts['lib/quality-gate-probe.js'][m.ruleId] =
-      (counts['lib/quality-gate-probe.js'][m.ruleId] || 0) + 1
+      (counts['lib/quality-gate-probe.js'][m.ruleId] ?? 0) + 1
   }
   assert.ok(
     diffSuppressionBaseline(
@@ -132,9 +132,9 @@ test('真实 ESLint 输出对未登记违规报 new-entry，且比对不修改�
   const byFile = {}
   for (const message of result.messages) {
     if (message.severity !== 2) continue
-    byFile['lib/__probe__.js'] = byFile['lib/__probe__.js'] || {}
+    byFile['lib/__probe__.js'] = byFile['lib/__probe__.js'] ?? {}
     byFile['lib/__probe__.js'][message.ruleId] =
-      (byFile['lib/__probe__.js'][message.ruleId] || 0) + 1
+      (byFile['lib/__probe__.js'][message.ruleId] ?? 0) + 1
   }
   const growth = diffSuppressionBaseline(
     flattenViolations(byFile),

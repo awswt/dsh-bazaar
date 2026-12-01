@@ -68,7 +68,7 @@ test('进程退出时兜底清理：子进程没调 cleanup 也不留目录', ()
     encoding: 'utf8',
     env: { ...process.env, BAZAAR_TEMP_PROBE: marker },
   })
-  assert.equal(child.status, 0, '子进程必须正常退出：' + (child.stderr || ''))
+  assert.equal(child.status, 0, '子进程必须正常退出：' + (child.stderr ?? ''))
 
   const parsed = JSON.parse(readFileSync(marker, 'utf8'))
   assert.equal(parsed.pending, 1, '子进程里应当登记着一个待删目录')

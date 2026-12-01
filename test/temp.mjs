@@ -48,7 +48,7 @@ export function cleanupTempDirs() {
     try {
       dropDir(dir)
     } catch (error) {
-      failures.push(dir + ': ' + (error && error.message))
+      failures.push(dir + ': ' + (error?.message ?? String(error)))
     }
   }
   return failures

@@ -66,7 +66,7 @@ test('lib/ 里没有零消费的导出（含反向控制）', () => {
   const probeText = 'export const ' + probe + ' = 1\n'
   let probeHits = 0
   for (const text of [probeText, ...texts.values()]) {
-    probeHits += (text.match(new RegExp('\\b' + probe + '\\b', 'g')) || []).length
+    probeHits += (text.match(new RegExp('\\b' + probe + '\\b', 'g')) ?? []).length
   }
   assert.equal(probeHits, 1, '反向控制失效：探针计数应为 1，实际 ' + probeHits)
 
@@ -76,7 +76,7 @@ test('lib/ 里没有零消费的导出（含反向控制）', () => {
       if (ALLOWED.has(rel + '::' + name)) continue
       const word = new RegExp('\\b' + name.replace(/\$/g, '\\$') + '\\b', 'g')
       let hits = 0
-      for (const text of texts.values()) hits += (text.match(word) || []).length
+      for (const text of texts.values()) hits += (text.match(word) ?? []).length
       if (hits <= 1) orphans.push(rel + '::' + name)
     }
   }
