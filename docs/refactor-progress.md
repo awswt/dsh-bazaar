@@ -2,7 +2,7 @@
 
 > 本文是**跨会话的工作交接**：接手的人（或下一个会话的 agent）读完这一份就能继续，不必翻提交历史。
 > 起于 2026-11-28，最后一次更新见文末「更新记录」。
-> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十五轮整改，目标是**同一件事只判定一处**。
+> 面向的是「按 code review → 架构分析 → 重构优化」这条线做下来的三十七轮整改，目标是**同一件事只判定一处**。
 
 ---
 
@@ -11,10 +11,10 @@
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
 | 版本         | `1.2.61`                                 | `package.json`                          |
-| 用例         | **958 条 / 105 个 `.test.mjs`**          | `npm test` 报 959（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 958`                        | `scripts/quality-gate.mjs:49`           |
+| 用例         | **961 条 / 105 个 `.test.mjs`**          | `npm test` 报 962（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 961`                        | `scripts/quality-gate.mjs:49`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 386133 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 388348 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
 | 最近发布     | `v1.2.61`                                | `docs/releases/v1.2.61.md`              |
 
@@ -24,7 +24,7 @@
 
 ## 2. 判定标准：什么算「该重构的问题」
 
-三十六轮下来，真正值得动的问题只有一类：
+三十七轮下来，真正值得动的问题只有一类：
 
 > **同一件事被写了两遍以上，而且两份已经（或即将）分叉，分叉的后果是静默的。**
 
@@ -39,26 +39,27 @@
 
 ---
 
-## 3. 已完成（三十六轮，按时间倒序）
+## 3. 已完成（三十七轮，按时间倒序）
 
 每一轮都是「找出分叉的两份 → 收成一处 → 写用例证明分叉不会回来 → 抬基线 → 发版」。
 
-| 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                                   |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| v1.2.61  | 工作台三块无状态渲染 → `lib/client/70-session-panel.js` 的 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections` 从 `SessionPanel` 单函数里切出，`SessionPanel` 从 1114 行降到 1177 行含工厂、真正面板体 969 行） | 切之前这三个渲染器没有任何测试入口，「连接器行带不带工具数」「市场未认证退不退到认证框」只能靠人工看界面                          |
-| v1.2.60  | 登录回执判据 → `lib/client/27-inline-auth.js` 的 `loginResultOf` / `loginErrorOf` / `readLoginPoll` / `readLoginStart` / `readLoginDirect`（四条判据在 kit 与设置页各写一遍，消费方归零）                                                                      | 上游 `code:11217 / login ing...` 在一边被判成「登录失败」、在另一边是「等待」；发起回执缺 `loginId` 时一边起空轮询、一边抛错 |
-| v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据                            |
-| v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                                         |
-| v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                                      |
-| v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴）               |
-| v1.2.54  | Windows DPAPI 子进程调用 → `lib/dpapi.js`                                                                                                                                                                                                                      | 环境变量白名单两份，改一边等于有一份泄露宿主 API Key                                                                         |
-| v1.2.53  | 注入点归一 → `lib/client/20-utils.js` 的 `optional()`（两个 auth kit 共 7 处）                                                                                                                                                                                 | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError                                                                        |
-| v1.2.52  | 连接器按钮组装 → `connectorActionButtons` / `connectorStateTag`                                                                                                                                                                                                | 设置页只认 3 个 data、会话面板认 5 个；`aria-pressed` / `busyLabel` 各只有一边有                                             |
-| v1.2.51  | 「加载更多」按域取数（`createDomainPager` 补空库守卫）                                                                                                                                                                                                         | 胶囊漏守卫把分组清空                                                                                                         |
-| v1.2.50  | 连接器状态刷新失败要说话 + 不许把当前页签灌成别的域                                                                                                                                                                                                            | 授权完关弹层，连接器行不翻状态且一个字不说                                                                                   |
-| v1.2.49  | `FAILURE_STATUS` 补齐 12 个缺失码并导出                                                                                                                                                                                                                        | 表 28 项 vs 码 40 项，12 个码一律落到默认 500                                                                                |
-| v1.2.48  | 授权码清单 → `isAuthRequiredCode()`                                                                                                                                                                                                                            | 前端与后端各列一遍码表                                                                                                       |
-| ≤v1.2.47 | 依次收口：二次确认框、URL 拼接、错误文案、分页归一、会话闸、面板/Provider 两个 loader、域重取、map 型 state、连接器停用表、域状态字面量、会话闸、远端搜索判定、提示条与搜索防抖、`usePopoverAnchor`、连接器状态判定、市场内联认证、HTTP 前置闸、账号路由脱敏…… | 详见 `git log --oneline` 与 `docs/releases/`                                                                                 |
+| 版本     | 收成了什么                                                                                                                                                                                                                                                     | 分叉的后果                                                                                                                     |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| v1.2.62  | `SessionPanel` 第二刀：**来源开关组**（`renderProviderSwitches`）与**库卡**（`renderProviderCard` / `renderProviderCards`）也切进 `createPanelRenderers()`；`SessionPanel` 从 `:208` 移到 `:371`，面板体 969 → **844 行**                                      | 切之前「开关点亮态」「六种收场（认证 / 局部故障 / 未声明 / 筛空 / 有行 / 未分区）」全埋在 `items.map` 里，只能整屏回放才测得到 |
+| v1.2.61  | 工作台三块无状态渲染 → `lib/client/70-session-panel.js` 的 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections` 从 `SessionPanel` 单函数里切出，`SessionPanel` 从 1114 行降到 1177 行含工厂、真正面板体 969 行）    | 切之前这三个渲染器没有任何测试入口，「连接器行带不带工具数」「市场未认证退不退到认证框」只能靠人工看界面                       |
+| v1.2.60  | 登录回执判据 → `lib/client/27-inline-auth.js` 的 `loginResultOf` / `loginErrorOf` / `readLoginPoll` / `readLoginStart` / `readLoginDirect`（四条判据在 kit 与设置页各写一遍，消费方归零）                                                                      | 上游 `code:11217 / login ing...` 在一边被判成「登录失败」、在另一边是「等待」；发起回执缺 `loginId` 时一边起空轮询、一边抛错   |
+| v1.2.59  | 动作 kit 与分页器的注入点归一 → `lib/client/20-utils.js` 的 `optional()`（八处手写 `typeof` 三元归零，注入点从 7 抬到 15）                                                                                                                                     | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError；`onError` 的 `null` 缺省还留着一条恒真判据                              |
+| v1.2.57  | 连接器/账号动作集 → `lib/provider/contract.js` 的 `CONNECTOR_ACTIONS` / `ACCOUNT_ACTIONS`                                                                                                                                                                      | `refresh` provider 侧已实现但工具层不认，模型得到 `unknown connectorAction: refresh`                                           |
+| v1.2.56  | 未注册 provider 信封 → `lib/provider/errors.js` 的 `unknownProviderFailure()`                                                                                                                                                                                  | 同一条故障五个入口五句话，有的带「可用 providers 动作重新列举」有的不带                                                        |
+| v1.2.55  | 上游重试语义 → `lib/providers/workbuddy/retry.js`                                                                                                                                                                                                              | 两个同名 `RetryableError` 跨文件 `instanceof` 恒 false（429 被判不可重试）；`retry-after` 秒当毫秒（重试风暴）                 |
+| v1.2.54  | Windows DPAPI 子进程调用 → `lib/dpapi.js`                                                                                                                                                                                                                      | 环境变量白名单两份，改一边等于有一份泄露宿主 API Key                                                                           |
+| v1.2.53  | 注入点归一 → `lib/client/20-utils.js` 的 `optional()`（两个 auth kit 共 7 处）                                                                                                                                                                                 | 漏归一 → 调用方拿到 `undefined`，一次调用就 TypeError                                                                          |
+| v1.2.52  | 连接器按钮组装 → `connectorActionButtons` / `connectorStateTag`                                                                                                                                                                                                | 设置页只认 3 个 data、会话面板认 5 个；`aria-pressed` / `busyLabel` 各只有一边有                                               |
+| v1.2.51  | 「加载更多」按域取数（`createDomainPager` 补空库守卫）                                                                                                                                                                                                         | 胶囊漏守卫把分组清空                                                                                                           |
+| v1.2.50  | 连接器状态刷新失败要说话 + 不许把当前页签灌成别的域                                                                                                                                                                                                            | 授权完关弹层，连接器行不翻状态且一个字不说                                                                                     |
+| v1.2.49  | `FAILURE_STATUS` 补齐 12 个缺失码并导出                                                                                                                                                                                                                        | 表 28 项 vs 码 40 项，12 个码一律落到默认 500                                                                                  |
+| v1.2.48  | 授权码清单 → `isAuthRequiredCode()`                                                                                                                                                                                                                            | 前端与后端各列一遍码表                                                                                                         |
+| ≤v1.2.47 | 依次收口：二次确认框、URL 拼接、错误文案、分页归一、会话闸、面板/Provider 两个 loader、域重取、map 型 state、连接器停用表、域状态字面量、会话闸、远端搜索判定、提示条与搜索防抖、`usePopoverAnchor`、连接器状态判定、市场内联认证、HTTP 前置闸、账号路由脱敏…… | 详见 `git log --oneline` 与 `docs/releases/`                                                                                   |
 
 **这一批的共同特征**：都是在「消除静默不一致」，不是「缩短行长」。
 
@@ -126,21 +127,21 @@
 
 这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
 
-| 位置                                                     | 体量                                                                                               | 状况                       |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
-| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过 |
-| `lib/client/70-session-panel.js:208 SessionPanel`        | 面板体 **969 行**（文件 1177 行，前 206 行是三块渲染的工厂）                                        | 已切出第一块，见下         |
-| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 同上                       |
+| 位置                                                     | 体量                                                                                               | 状况                            |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `lib/client/80-picker-and-composer.js:755 ComposerEntry` | 文件 1548 行，组件约 **770 行**，内含 **16 个 `useState` + 10 个 `useRef` + 11 个 `useMemo` 工厂** | 原始目标 ⑯，从头到尾没动过      |
+| `lib/client/70-session-panel.js:371 SessionPanel`        | 面板体 **844 行**（文件 1214 行，前 370 行是渲染工厂）                                             | 已切出两刀（v1.2.61 / v1.2.62） |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                                      | 还没动                          |
 
-#### 4.3.1 已完成：`SessionPanel` 的三块无状态渲染（v1.2.61）
+#### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
 
 切出来的是**不持有 state、不持有 hook** 的那三块，收成 `createPanelRenderers(deps)`：
 
-| 切出的函数                                          | 原本在 `SessionPanel` 体内的活                                   |
-| --------------------------------------------------- | --------------------------------------------------------------- |
-| `renderWorkbenchItem(row, provider, activeIdsNow)`  | 一行条目：标题 + 描述 + 右侧 `RowActions`，按页签分流出工具数/传输方式/冲突详情 |
-| `renderInlineAuthFor(provider, message)`            | 市场要再认证时摆进分区的内联认证框                              |
-| `renderSkillSections(provider, group, rows, ids)`   | 技能分区四态（正常 / 未认证 / 未声明 / 读取失败）               |
+| 切出的函数                                         | 原本在 `SessionPanel` 体内的活                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `renderWorkbenchItem(row, provider, activeIdsNow)` | 一行条目：标题 + 描述 + 右侧 `RowActions`，按页签分流出工具数/传输方式/冲突详情 |
+| `renderInlineAuthFor(provider, message)`           | 市场要再认证时摆进分区的内联认证框                                              |
+| `renderSkillSections(provider, group, rows, ids)`  | 技能分区四态（正常 / 未认证 / 未声明 / 读取失败）                               |
 
 三件事想清楚才动的手：
 
@@ -151,12 +152,37 @@
 护栏在 `test/panel-renderers.test.mjs`（7 条）：条目/分区/认证框三块的渲染断言（每条带反向控制——同一行数据换页签就必须变）、`needs-config` 与 `ready` 的授权分流、`onPoll` 读 `inlineAuthRef.current` 的最新值、以及一条静态守卫（三个渲染器不许再定义回 `SessionPanel` 体内，`var X = renderers.X` 各恰好一次）。
 
 > 两条踩坑记录：
+>
 > 1. **组件引用不能拿 `__internals` 比对**。写用例时本想 `findAllByType(tree, internals.RowActions)`，但 `RowActions` / `InlineAuthBox` / `ConflictDetails` 都不在 `__internals` 里——为了测试好写就往导出面加三个只被测试读的符号，正好是 `test/dead-exports.test.mjs` 要拦的那类假接口。改成按 `child.type.name` 匹配。
 > 2. **前端这份 `isAuthRequiredCode` 认的是带前缀的全码**（`BAZAAR_PORTAL_AUTH_REQUIRED` / `BAZAAR_MARKET_AUTH_REQUIRED` / `BAZAAR_AUTH_MISSING`，在 `lib/client/20-utils.js:199`），服务端那份是另一套。用例里写裸 `PORTAL_AUTH_REQUIRED` 会被判成「非认证类失败」，认证框自然不出现——这个坑值得记，因为它会以「用例写错了」的形式出现在下一次重构里。
 
+#### 4.3.1b 第二刀：来源开关组与库卡（v1.2.62）
+
+同一座工厂又收进三个渲染器，`SessionPanel` 体内那两段内联 `items.map`（约 128 行）缩成两行：
+
+| 切出的函数                                           | 原本在 `SessionPanel` 体内的活                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `renderProviderSwitches(items, activeIdsNow)`        | 来源开关组：一颗 `role="switch"` 胶囊，`data-on` 与 `aria-checked` 同源，点击 `applyActive(toggleInList(activeIdsNow, id))`   |
+| `renderProviderCard(provider, domainNow, rows, ids)` | 一张库卡：卡头（`displayName` + id + 已启用/未启用 Tag）+ 六种收场（认证 / 局部故障 / 未声明 / 技能分区 / 筛空 / 未分区两态） |
+| `renderProviderCards(items, domainNow, rows, ids)`   | 把上者按 `items` 摊开                                                                                                         |
+
+四个刻意留下的判据（都写在函数注释里）：
+
+- **`toggleInList` 是「切换」不是「只留一个」**：点已启用的那一家会把它**摘掉**（等于关掉），用例的期望值是 `[['applyActive', []]]` 而不是 `['workbuddy']`。第一版断言按「单选」写，被实际行为当场纠正——这条留在这里，因为它最容易被下一个人再写错一遍。
+- **`group.status === 'error'` 才有两条出路**：认证类码（`isAuthRequiredCode`，前端认带 `BAZAAR_` 前缀的全码）退内联认证框，其余才说「只有本分区报错」。顺序反了会把网络故障说成「要重新认证」，让人去扫一次根本没必要的码。
+- **分区缺失 ≠ 没有条目**：`domain.groups` 里找不到这一家时，启用中给「正在读取…」+ `Skeleton`，未启用给「本会话未启用该来源」+ 「未启用不等于没有内容」。「加载」被说成「空」，用户会以为这家库真的没东西。
+- **分组告警必须排在行之前**：`group.warning` 是数据新鲜度的一部分（「部分结果来自缓存」），摆在行下面等于让人看完内容才知道它可能是旧的。
+
+护栏在 `test/panel-renderers.test.mjs`（本轮 7 → **10 条**）：新增开关组的点亮态与切换语义、库卡的六种收场（含「认证类不许说成局部故障」「告警排在行之前」两条反向控制）、库卡按 `providerId` 过滤行且缺分区走加载态；静态守卫从「三个渲染器不许定义回体内」扩到六个，并且反向钉住「面板体不许再取那四个工厂内部互调的渲染器」——上一版留了三个 `var X = renderers.X` 死别名，是靠 `no-unused-vars` 才发现的。
+
+> 两条本轮踩坑记录：
+>
+> 1. **工厂返回对象漏一个键，用例报的是「不是函数」**：`renderProviderCard` 写了实现却没加进 `return {…}`，`renderProviderCards` 内部调它直接 `undefined is not a function`。这类漏项在消费方（面板体）不会暴露——因为面板只调外层那个。
+> 2. **拼字符串改文件会吃掉换行**：`str.replace` 掉旧断言时把 `].join('\n')` 与下一行 `assert` 粘成一行，`node --test` 报 `SyntaxError: Unexpected identifier 'assert'`。改测试文件用 `edit` 工具带上下文替换，别用一次性脚本按字符串拼。
+
 #### 4.3.2 下一步候选
 
-- `SessionPanel` 还能再切两块：**provider 开关组**（`renderProvidersStrip`）与**三域页签 + 加载更多**。它们的输入输出仍然只是 props，切法同 4.3.1。
+- `SessionPanel` 还能再切一块：**三域页签 + 加载更多**（`renderTabs` / 分页胶囊），输入输出仍然只是 props，切法同 4.3.1。开关组与库卡已在 v1.2.62 切完。
 - 真正的硬骨头是 `ComposerEntry`：16 个 `useState` 互相纠缠，先要把「市场浏览」「技能安装」「连接器授权」三条线各自的状态圈出来，再逐条切子组件——否则会切出一堆互相传递 setState 的空壳。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
@@ -278,9 +304,10 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 
 ## 7. 更新记录
 
-| 日期       | 变更                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                              |
-| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                      |
-| 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。 |
+| 日期       | 变更                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-01 | 建档。记录到 v1.2.57（第三十三刀）。待办按 4.1 → 4.4 排序，建议先做 4.1（7 处 `optional()`）。                                                                                                                                                                                                                                                                                                                                                                       |
+| 2026-12-01 | v1.2.59（第三十四刀）：待办 4.1 完成——动作 kit 与分页器八处手写 `typeof` 归一为 `optional()`，注入点 7 → 15；`60-market-data.js` 的 `onError` 恒真判据一并删除。基线抬到 946 条静态声明 / `npm test` 947 条。剩余待办 4.2 → 4.4 未动。                                                                                                                                                                                                                               |
+| 2026-12-01 | v1.2.60（第三十五刀）：待办 4.2 完成——登录回执四条判据收成 `readLoginPoll` / `readLoginStart` / `readLoginDirect`（外加 `loginResultOf` / `loginErrorOf` 两个底座），kit 与设置页两个消费方归零；顺带补上三个真实缺陷（`String(undefined)` 当错误码、四处恒假的 `result.error` 判据、设置页自扫列表）。新增 `test/login-judgement.test.mjs`（5 条）。基线抬到 951 条静态声明 / `npm test` 952 条。剩余待办 4.3 → 4.4 未动。                                          |
 | 2026-12-01 | v1.2.61（第三十六刀）：待办 4.3 开工——`SessionPanel` 的三块无状态渲染切进 `createPanelRenderers()`（`renderWorkbenchItem` / `renderInlineAuthFor` / `renderSkillSections`），顺带把行渲染里各写两遍的 `displayNameOf` / `conflictOwnerOf` 归一。新增 `test/panel-renderers.test.mjs`（7 条，全部带反向控制 + 一条静态守卫）。基线抬到 958 条静态声明 / `npm test` 959 条。剩余：`SessionPanel` 的开关组与页签两块、`ComposerEntry`、`SettingsScreen`，以及待办 4.4。 |
+| 2026-12-01 | v1.2.62（第三十七刀）：`SessionPanel` 第二刀——来源开关组（`renderProviderSwitches`）与库卡（`renderProviderCard` / `renderProviderCards`）切进 `createPanelRenderers()`，面板体 969 → 844 行。`test/panel-renderers.test.mjs` 从 7 条扩到 10 条（开关的切换语义、库卡六种收场、按 provider 过滤行），静态守卫扩到六个渲染器并反向钉住「面板体不许再取工厂内部互调的渲染器」。基线抬到 961 条静态声明 / `npm test` 962 条。                                           |
