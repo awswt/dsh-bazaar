@@ -68,6 +68,18 @@ test('骨架 state 归 hook 持有，返回面一次给全', async () => {
   // （连同换会话重置 effect），骨架段不再需要它。
   assert.equal(core.autoActivatedRef, undefined)
   assert.equal(typeof core.noticeScope.show, 'function')
+  // 第十九刀起 providers 集合与 panel 信封也归 hook：初始形状必须与两屏
+  // 抽之前的内联字面量逐字一致（`phase: 'loading'` 区分「还没取 / 取到了 /
+  // 取失败」，panel 的 `data` 只在 ready 时有值）。
+  assert.deepEqual(core.providers, {
+    phase: 'loading',
+    items: [],
+    activeProviders: [],
+    message: null,
+  })
+  assert.equal(typeof core.setProviders, 'function')
+  assert.deepEqual(core.panel, { phase: 'loading', data: null, message: null })
+  assert.equal(typeof core.setPanel, 'function')
 })
 
 test('noticeScope 与 searchDebounce 跨帧引用稳定，showNotice 链路通', async () => {
@@ -116,6 +128,9 @@ test('反向控制：两个屏的分片不许再内联骨架样板', async () =>
     'var tickPair = React.useState(0)',
     'var confirmPair = React.useState(null)',
     'openNoticeScope(setNotice)',
+    // 第十九刀：providers 集合与 panel 信封收进 useScreenCore，两屏不许再内联。
+    'var providersPair = React.useState({',
+    'var panelPair = React.useState({ phase:',
   ]
   for (const file of ['lib/client/70-session-panel.js', 'lib/client/80-picker-and-composer.js']) {
     const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8')
@@ -123,5 +138,16 @@ test('反向控制：两个屏的分片不许再内联骨架样板', async () =>
       assert.equal(source.includes(shape), false, file + ' 不许再内联骨架样板：' + shape)
     }
     assert.equal(source.includes('useScreenCore('), true, file + ' 必须接线 useScreenCore')
+    // 两条正向：新形状必须从 core 解构（而不是只删了 state 没接线）。
+    assert.equal(
+      source.includes('var providers = core.providers'),
+      true,
+      file + ' 必须从 core 解构 providers',
+    )
+    assert.equal(
+      source.includes('var setPanel = core.setPanel'),
+      true,
+      file + ' 必须从 core 解构 setPanel',
+    )
   }
 })
