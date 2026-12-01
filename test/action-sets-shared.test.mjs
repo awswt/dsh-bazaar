@@ -69,11 +69,16 @@ test('refresh 与 remove 都在契约里——工具层漏掉 refresh 正是这�
 
 test('各库的支持集由契约派生，不再自带字面量清单', () => {
   const store = read('lib/providers/workbuddy/connector-store.js')
+  const shared = read('lib/providers/workbuddy/connector-store-shared.js')
   const doubao = read('lib/providers/doubao/connectors.js')
 
-  // workbuddy 实现全部十二个，直接引用全集。
+  // workbuddy 实现全部十二个，直接引用全集。v1.2.73 起 `const SUPPORTED_ACTIONS =
+  // CONNECTOR_ACTIONS` 搬进 connector-store-shared.js（只读切分），源码锚随实现搬家。
   assert.equal(literalsOf(store, 'SUPPORTED_ACTIONS'), null, 'workbuddy 侧不该再有动作字面量')
-  assert.match(store, /const SUPPORTED_ACTIONS = CONNECTOR_ACTIONS/)
+  assert.match(shared, /export const SUPPORTED_ACTIONS = CONNECTOR_ACTIONS/)
+  // store 经具名 import 消费（import 块里单独一行 + 仍在工厂返回面使用）
+  assert.match(store, /\n {2}SUPPORTED_ACTIONS,\n/)
+  assert.match(store, /supportedActions: \(\) => SUPPORTED_ACTIONS\.slice\(\)/)
 
   // doubao 少实现 remove，差异只能表达成拒绝表 + 从全集派生。
   assert.equal(literalsOf(doubao, 'SUPPORTED_ACTIONS'), null, 'doubao 侧不该再有动作字面量')
