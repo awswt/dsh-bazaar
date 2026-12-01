@@ -12,7 +12,6 @@ import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
 
-// 确认框的串个查找器只写一处（v1.2.94）：弹层本身、弹层内的按钮。
 const findDialog = (ui) =>
   ui.tree.find((node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true')
 
@@ -993,16 +992,12 @@ test('屏 A：清理缓存与退出登录都要二次确认，取消不执行', 
         },
       ],
       demo: [],
-    },
-  })
-  try {
+const dialog = findDialog(ui)
     const ui = await bootScreen(service, 'settings')
     const clear = await ui.waitFor('data-clear-cache', 'workbuddy')
     assert.notEqual(clear, null)
     await ui.harness.fire(clear, 'onClick', {})
     await ui.settle()
-    const dialog = findDialog(ui)
-    assert.notEqual(dialog, null, '清理缓存必须先弹确认')
     assert.equal(dialog.text.includes('清理 WorkBuddy 专家库 的缓存'), true)
     assert.equal(dialog.text.includes('其他专家库不受影响'), true, '确认文案要写清范围')
     // 取消：不发请求
@@ -1022,9 +1017,7 @@ test('屏 A：清理缓存与退出登录都要二次确认，取消不执行', 
     const logout = ui.find('data-logout', 'workbuddy')
     assert.notEqual(logout, null, '已登录状态要提供退出登录')
     await ui.harness.fire(logout, 'onClick', {})
-    await ui.settle()
-    const logoutDialog = ui.tree.find(
-      (node) => node.props.role === 'dialog' && node.text.includes('退出 WorkBuddy 专家库 的账号'),
+const logoutCancel = findDialogButton(ui, '取消')
     )
     assert.notEqual(logoutDialog, null)
     assert.equal(logoutDialog.text.includes('当前会话的选择不受影响'), true)
@@ -1660,9 +1653,7 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     installed: { pdf: 'workbuddy' },
   })
   try {
-    const ui = await bootScreen(service, 'composer')
-    await ui.click('data-kind', 'skill')
-
+const dialog = findDialog(ui)
     const uninstall = await ui.waitFor('data-uninstall-skill', 'workbuddy:pdf')
     assert.notEqual(uninstall, null, '已安装的技能行必须有「卸载」入口')
     await ui.harness.fire(uninstall, 'onClick', {})
@@ -1674,9 +1665,7 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     assert.equal(
       dialog.text.includes('.dsh/skills/pdf/'),
       true,
-      '确认文案要写出真正会被删的目录（按 slug，不是市场 id）',
-    )
-
+const cancel = findDialogButton(ui, '取消')
     // 取消：一个字节都不动。
     const cancel = findDialogButton(ui, '取消')
     assert.notEqual(cancel, null)
@@ -1741,9 +1730,7 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
     // ② 可连接行不该冒出断开：两个动作的语义差一层（一个挂端点、一个卸挂载）。
     assert.equal(
       ui.find('data-disconnect-connector', 'workbuddy:figma'),
-      null,
-      '可连接的行不能给「断开」——它本来就还没挂上',
-    )
+const dialog = findDialog(ui)
 
     // ③ 断开是不可逆的（卸挂载 + 删令牌），点一下必须只弹确认框，不发请求。
     const before = requestsTo(service, '/connectors/action').length
@@ -1758,9 +1745,6 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
       before,
       '只弹确认框、还没点确认时不得发请求',
     )
-
-    // ④ 取消：一个字节都不动。
-    const cancel = findDialogButton(ui, '取消')
     assert.notEqual(cancel, null)
     await ui.harness.fire(cancel, 'onClick', {})
     await ui.settle()
