@@ -1,6 +1,0 @@
-refactor: webui.js 路由样板归一（第三十一刀）
-
-- lib/webui.js：四处「读面板 + 发 200 信封」收进 sendPanelState(response, sessionId) 一处（调用点必须 await——不等 panelState 完成就收尾响应会把响应体发成空）；八处「acceptBody({empty:{}}) + 早退 + 取 body」三行组收进 readPostedBody(request, response) 一处（返回 body 或 undefined）；
-- 两个 helper 都居 registerWebUi 闭包内（panelState 依赖 deps）；+35/-34 纯提取零行为变化，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
-- 运行期三坑留档：helper 作用域插错两次（箭头函数体内、catalogSummary 的 try 块内——node --check 都绿、运行即红）；调用点漏 await 只有运行期空响应体才暴露；例外处残留两行手工清掉；
-- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.93 行。
