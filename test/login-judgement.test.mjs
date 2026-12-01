@@ -189,6 +189,7 @@ test('三条判据只写一份：设置页与两个内联入口都不许再手�
   const sources = {
     '27-inline-auth.js': read('27-inline-auth.js'),
     '50-settings.js': read('50-settings.js'),
+    '60-market-data.js': read('60-market-data.js'),
     '70-session-panel.js': read('70-session-panel.js'),
     '80-picker-and-composer.js': read('80-picker-and-composer.js'),
   }
@@ -243,17 +244,26 @@ test('三条判据只写一份：设置页与两个内联入口都不许再手�
     )
   }
   // 两个消费方都必须真的走判据，而不是各自判完再调。
-  assert.ok(sources['50-settings.js'].includes('readLoginPoll(body)'))
-  assert.ok(sources['50-settings.js'].includes('readLoginStart(body,'))
-  assert.ok(sources['50-settings.js'].includes('readLoginDirect(direct)'))
+  // v1.2.76 起 `readLoginPoll/readLoginStart/readLoginDirect` 的调用点收进了
+  // `60-market-data.js` 的 `useSettingsLogin()`（动作线 hook），50 分片只剩
+  // hook 装配——判据调用锚跟着搬到 60 分片。
+  assert.ok(sources['60-market-data.js'].includes('readLoginPoll(body)'))
+  assert.ok(sources['60-market-data.js'].includes('readLoginStart(body,'))
+  assert.ok(sources['60-market-data.js'].includes('readLoginDirect(direct)'))
   assert.ok(auth.includes('readLoginPoll(body)'))
 
-  // 分流判据也只有一份：设置页必须用 providerById()，而不是自己 for 循环扫列表——
-  // 两份扫描器迟早会对「id 相同但大小写不同」这类边界给出不同答案。
+  // 分流判据也只有一份：登录发起处必须用 providerById()，而不是自己 for 循环扫
+  // 列表——两份扫描器迟早会对「id 相同但大小写不同」这类边界给出不同答案。
   assert.equal(
-    sources['50-settings.js'].split('scan < list.items.length').length - 1,
+    (sources['50-settings.js'] + '\n' + sources['60-market-data.js']).split(
+      'scan < list.items.length',
+    ).length - 1,
     0,
-    '设置页不该再自己扫 provider 列表：providerById() 已是唯一实现',
+    '登录发起不该再自己扫 provider 列表：providerById() 已是唯一实现',
   )
-  assert.ok(sources['50-settings.js'].includes('providerById(list.items, providerId)'))
+  assert.ok(
+    sources['60-market-data.js'].includes(
+      "typeof props.readListItems === 'function' ? props.readListItems() : []",
+    ),
+  )
 })

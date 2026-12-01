@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 1048 cases it arrived with', () => {
+test('the suite carries at least the 1058 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 1048, `expected ≥1048 declared cases, got ${total}`)
+  assert.ok(total >= 1058, `expected ≥1058 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -345,6 +345,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // 单块重取共用 paneEntries 相位判定）；paneEntries 顺手搬进 20-utils.js
   // （纯函数，50/60 两个分片都要用）。
   'test/settings-panes.test.mjs',
+  // 1.2.76：SettingsScreen 的「动作线」（ui/confirm/tokenTarget 三份 state +
+  // 七段动作 + 启用开关 + pending 续轮询）收进 useSettingsLogin——判据逐字搬，
+  // 直登分流改走注入的 readListItems（列表 state 留在组件体，「保留当前选中项」
+  // 语义不走 hook）；login-judgement 的调用锚随刀搬到 60 分片。
+  'test/settings-login.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {
