@@ -63,78 +63,145 @@
 
 **夹具的自我约束**：`test/two-screen-e2e.test.mjs:171-172` 有一条注释——「与真实服务端一致：技能列表只聚合各 provider 自己的 `skillMarket`。记忆能力已下线，夹具不再产出 `memoryMarket` 来源，否则用例会测一个界面上根本不存在的东西」。改夹具前先读这条。
 
-## 3. 用例矩阵（54 个文件 / 590 条）
+## 3. 用例矩阵（119 个文件 / 1082 条）
 
-统计口径与 `test/baseline.test.mjs:39-46` 一致：每个 `.test.mjs` 里行首的 `test(` / `it(` 各算一条（`api-http-chain` 内含多个嵌套子用例，`temp-dirs` 另含动态条目）。下表按域分组，条数为当前声明值。
+条数为逐文件真跑（`node --test test/<file>`）的汇总，与全量一次跑完的 `# tests 1082` 一致（2026-12-02，v1.2.100）。
 
-| 域                         | 文件                                       | 条数 |
-| -------------------------- | ------------------------------------------ | ---- |
-| 契约与注册表               | `test/provider-contract.test.mjs`          | 9    |
-|                            | `test/provider-contract-matrix.test.mjs`   | 8    |
-|                            | `test/provider-registry.test.mjs`          | 10   |
-|                            | `test/provider-active-set.test.mjs`        | 12   |
-|                            | `test/provider-paths.test.mjs`             | 8    |
-|                            | `test/provider-dispatch.test.mjs`          | 9    |
-|                            | `test/provider-entry.test.mjs`             | 12   |
-| 五域编排                   | `test/expert-market-domain.test.mjs`       | 12   |
-|                            | `test/skill-market-domain.test.mjs`        | 10   |
-|                            | `test/provider-accounts-route.test.mjs`    | 6    |
-| 路由与隔离                 | `test/provider-routes.test.mjs`            | 12   |
-|                            | `test/provider-isolation.test.mjs`         | 5    |
-|                            | `test/route-lifecycle.test.mjs`            | 2    |
-|                            | `test/webui.test.mjs`                      | 15   |
-|                            | `test/api-http-chain.test.mjs`             | 5    |
-| 内置 provider（workbuddy） | `test/portal-market.test.mjs`              | 12   |
-|                            | `test/skill-install.test.mjs`              | 25   |
-|                            | `test/wb-login.test.mjs`                   | 30   |
-|                            | `test/wb-vault.test.mjs`                   | 20   |
-|                            | `test/wb-accounts.test.mjs`                | 16   |
-|                            | `test/wb-egress-urlconfig.test.mjs`        | 9    |
-|                            | `test/mcp-patch.test.mjs`                  | 9    |
-|                            | `test/mnemon.test.mjs`                     | 7    |
-|                            | `test/update.test.mjs`                     | 6    |
-| 连接器与门控               | `test/connectors.test.mjs`                 | 4    |
-|                            | `test/connector-gate.test.mjs`             | 10   |
-|                            | `test/connector-controller.test.mjs`       | 10   |
-|                            | `test/connector-flow.test.mjs`             | 11   |
-|                            | `test/connector-layered.test.mjs`          | 10   |
-|                            | `test/connector-catalog.test.mjs`          | 12   |
-|                            | `test/connector-plugins.test.mjs`          | 23   |
-|                            | `test/connector-provider-store.test.mjs`   | 24   |
-|                            | `test/connector-provision.test.mjs`        | 21   |
-|                            | `test/connector-credentials.test.mjs`      | 10   |
-|                            | `test/net-proxy.test.mjs`                  | 4    |
-|                            | `test/oauth-flow.test.mjs`                 | 40   |
-|                            | `test/session-connectors.test.mjs`         | 8    |
-|                            | `test/connector-auth-dialog.test.mjs`      | 9    |
-|                            | `test/connector-real-shapes.test.mjs`      | 5    |
-|                            | `test/connector-shared-state.test.mjs`     | 14   |
-|                            | `test/connector-tool-enumeration.test.mjs` | 3    |
-| 前端两屏（离线）           | `test/two-screen-e2e.test.mjs`             | 17   |
-|                            | `test/settings-card.test.mjs`              | 6    |
-|                            | `test/hook-order.test.mjs`                 | 4    |
-| 会话与安全                 | `test/core.test.mjs`                       | 13   |
-|                            | `test/secret-seal.test.mjs`                | 4    |
-| 工程与静态扫描             | `test/baseline.test.mjs`                   | 5    |
-|                            | `test/legacy-name-scan.test.mjs`           | 5    |
-|                            | `test/quality-gate.test.mjs`               | 8    |
-|                            | `test/release-script.test.mjs`             | 12   |
-|                            | `test/e2e-helpers.test.mjs`                | 5    |
-|                            | `test/harness-guards.test.mjs`             | 3    |
-|                            | `test/tool-def.test.mjs`                   | 19   |
-|                            | `test/temp-dirs.test.mjs`                  | 2    |
+| 域                      | 文件                                       | 条数 |
+| ----------------------- | ------------------------------------------ | ---- |
+| 契约与注册表            | `test/provider-contract.test.mjs`          | 9    |
+|                         | `test/provider-contract-matrix.test.mjs`   | 8    |
+|                         | `test/provider-registry.test.mjs`          | 10   |
+|                         | `test/provider-active-set.test.mjs`        | 12   |
+|                         | `test/provider-paths.test.mjs`             | 8    |
+|                         | `test/provider-dispatch.test.mjs`          | 9    |
+|                         | `test/provider-entry.test.mjs`             | 12   |
+| 五域编排                | `test/expert-market-domain.test.mjs`       | 12   |
+|                         | `test/skill-market-domain.test.mjs`        | 10   |
+|                         | `test/provider-accounts-route.test.mjs`    | 6    |
+|                         | `test/provider-isolation.test.mjs`         | 5    |
+|                         | `test/provider-routes.test.mjs`            | 18   |
+| HTTP 路由               | `test/webui.test.mjs`                      | 16   |
+|                         | `test/api-http-chain.test.mjs`             | 6    |
+| 前端两屏                | `test/two-screen-e2e.test.mjs`             | 21   |
+|                         | `test/hook-order.test.mjs`                 | 4    |
+|                         | `test/panel-renderers.test.mjs`            | 15   |
+|                         | `test/login-judgement.test.mjs`            | 5    |
+|                         | `test/picker-renderers.test.mjs`           | 7    |
+|                         | `test/screen-core-hook.test.mjs`           | 4    |
+|                         | `test/notice-scope.test.mjs`               | 4    |
+|                         | `test/market-remote-search.test.mjs`       | 4    |
+|                         | `test/provider-selection.test.mjs`         | 4    |
+|                         | `test/domain-state.test.mjs`               | 4    |
+|                         | `test/domain-pager.test.mjs`               | 7    |
+|                         | `test/domain-reloader.test.mjs`            | 8    |
+|                         | `test/provider-loader.test.mjs`            | 5    |
+|                         | `test/provider-loader-hook.test.mjs`       | 3    |
+|                         | `test/active-switcher-hook.test.mjs`       | 4    |
+|                         | `test/panel-loader.test.mjs`               | 6    |
+|                         | `test/domain-carry.test.mjs`               | 3    |
+|                         | `test/composer-market.test.mjs`            | 9    |
+|                         | `test/market-actions-hook.test.mjs`        | 6    |
+|                         | `test/session-panel-domain.test.mjs`       | 11   |
+|                         | `test/settings-login.test.mjs`             | 10   |
+|                         | `test/settings-panes.test.mjs`             | 6    |
+| 连接器                  | `test/connector-controller.test.mjs`       | 10   |
+|                         | `test/connector-gate.test.mjs`             | 10   |
+|                         | `test/connector-flow.test.mjs`             | 11   |
+|                         | `test/connector-layered.test.mjs`          | 10   |
+|                         | `test/connector-provider-store.test.mjs`   | 24   |
+|                         | `test/connector-real-shapes.test.mjs`      | 5    |
+|                         | `test/connector-shared-state.test.mjs`     | 14   |
+|                         | `test/connector-tool-enumeration.test.mjs` | 3    |
+|                         | `test/connectors.test.mjs`                 | 4    |
+|                         | `test/connector-auth-kit.test.mjs`         | 18   |
+|                         | `test/connector-action-plan.test.mjs`      | 4    |
+|                         | `test/connector-action-buttons.test.mjs`   | 8    |
+|                         | `test/connector-domain-status.test.mjs`    | 4    |
+|                         | `test/connector-disabled-ids.test.mjs`     | 4    |
+|                         | `test/connector-provision.test.mjs`        | 21   |
+| WorkBuddy 上游          | `test/portal-market.test.mjs`              | 12   |
+|                         | `test/wb-login.test.mjs`                   | 31   |
+|                         | `test/wb-vault.test.mjs`                   | 20   |
+|                         | `test/wb-accounts.test.mjs`                | 16   |
+|                         | `test/wb-egress-urlconfig.test.mjs`        | 9    |
+|                         | `test/oauth-flow.test.mjs`                 | 43   |
+| 技能安装 / 记忆 / patch | `test/skill-install.test.mjs`              | 29   |
+|                         | `test/mnemon.test.mjs`                     | 7    |
+|                         | `test/mcp-patch.test.mjs`                  | 9    |
+|                         | `test/client-skill-actions.test.mjs`       | 5    |
+|                         | `test/client-expert-actions.test.mjs`      | 5    |
+| 账号与令牌              | `test/doubao-cookies.test.mjs`             | 13   |
+| 核心工具函数            | `test/url-join.test.mjs`                   | 4    |
+|                         | `test/error-message.test.mjs`              | 8    |
+|                         | `test/auth-required-codes.test.mjs`        | 5    |
+|                         | `test/confirm-dialog.test.mjs`             | 6    |
+|                         | `test/pagination-clamp.test.mjs`           | 6    |
+|                         | `test/map-state.test.mjs`                  | 5    |
+|                         | `test/optional-injection.test.mjs`         | 6    |
+|                         | `test/core.test.mjs`                       | 14   |
+|                         | `test/dpapi-shared.test.mjs`               | 4    |
+|                         | `test/retry-shared.test.mjs`               | 6    |
+|                         | `test/unknown-provider-shared.test.mjs`    | 4    |
+|                         | `test/action-sets-shared.test.mjs`         | 5    |
+|                         | `test/secret-seal.test.mjs`                | 4    |
+| 工程约束（元测试）      | `test/baseline.test.mjs`                   | 5    |
+|                         | `test/dead-exports.test.mjs`               | 1    |
+|                         | `test/popover-anchor.test.mjs`             | 4    |
+|                         | `test/layering.test.mjs`                   | 6    |
+|                         | `test/client-build.test.mjs`               | 4    |
+|                         | `test/rename-retry.test.mjs`               | 7    |
+|                         | `test/quality-gate.test.mjs`               | 8    |
+|                         | `test/legacy-name-scan.test.mjs`           | 5    |
+|                         | `test/find-dups.test.mjs`                  | 4    |
+|                         | `test/tool-def.test.mjs`                   | 19   |
+|                         | `test/temp-dirs.test.mjs`                  | 2    |
+|                         | `test/harness-guards.test.mjs`             | 3    |
+|                         | `test/e2e-helpers.test.mjs`                | 5    |
+|                         | `test/release-script.test.mjs`             | 19   |
+|                         | `test/a11y-semantics.test.mjs`             | 4    |
+|                         | `test/account-view.test.mjs`               | 6    |
+|                         | `test/actions.test.mjs`                    | 4    |
+|                         | `test/client-name-helpers.test.mjs`        | 6    |
+|                         | `test/client-providers-fetch.test.mjs`     | 4    |
+|                         | `test/client-timer-scope.test.mjs`         | 4    |
+|                         | `test/connector-auth-dialog.test.mjs`      | 9    |
+|                         | `test/connector-catalog.test.mjs`          | 12   |
+|                         | `test/connector-credentials.test.mjs`      | 10   |
+|                         | `test/connector-plugins.test.mjs`          | 23   |
+|                         | `test/connector-refresh-guard.test.mjs`    | 5    |
+|                         | `test/connector-store-shared.test.mjs`     | 6    |
+|                         | `test/connectors-shared-doubao.test.mjs`   | 9    |
+|                         | `test/connectors-shared.test.mjs`          | 11   |
+|                         | `test/doubao-connectors.test.mjs`          | 40   |
+|                         | `test/doubao-experts.test.mjs`             | 13   |
+|                         | `test/doubao-provider.test.mjs`            | 15   |
+|                         | `test/doubao-skills.test.mjs`              | 21   |
+|                         | `test/failure-status.test.mjs`             | 7    |
+|                         | `test/http-gates.test.mjs`                 | 10   |
+|                         | `test/inline-auth-kit.test.mjs`            | 7    |
+|                         | `test/net-proxy.test.mjs`                  | 4    |
+|                         | `test/panel-load-more.test.mjs`            | 4    |
+|                         | `test/patch-writer.test.mjs`               | 6    |
+|                         | `test/route-lifecycle.test.mjs`            | 2    |
+|                         | `test/session-connectors.test.mjs`         | 8    |
+|                         | `test/settings-card.test.mjs`              | 6    |
+|                         | `test/update.test.mjs`                     | 6    |
+|                         | `test/webui-shared.test.mjs`               | 11   |
 
 门禁三方对账（三者必须同时成立）：
 
-| 位置                           | 断言                                                                                                                            | 当前值                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `scripts/quality-gate.mjs:23`  | `MIN_TESTS = 226`，第 3 步校验 `pass >= MIN_TESTS && failed === 0`                                                              | 实跑 591 ≥ 226 ✅                     |
-| `test/baseline.test.mjs:51-54` | `total >= 226` 的声明条数下限                                                                                                   | 声明 590 ≥ 226 ✅                     |
-| `test/baseline.test.mjs:57-72` | 文件数下限 `lib ≥ 20` / `scripts ≥ 4` / `test ≥ 22`，且必须含 `lib/provider/registry.js` 与 `lib/providers/workbuddy/market.js` | `lib` 43 / `scripts` 6 / `test` 54 ✅ |
+| 位置                           | 断言                                                                                                                            | 当前值                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `scripts/quality-gate.mjs:58`  | `MIN_TESTS = 1081`，第 3 步校验 `pass >= MIN_TESTS && failed === 0`                                                             | 实跑 1082 ≥ 1081 ✅                    |
+| `test/baseline.test.mjs:53-58` | `total >= 1080` 的声明条数下限                                                                                                  | 声明 1153 ≥ 1080 ✅                    |
+| `test/baseline.test.mjs:57-72` | 文件数下限 `lib ≥ 20` / `scripts ≥ 4` / `test ≥ 22`，且必须含 `lib/provider/registry.js` 与 `lib/providers/workbuddy/market.js` | `lib` 33 / `scripts` 8 / `test` 128 ✅ |
 
-当前实测：`# tests 591 / # suites 1 / # pass 591 / # fail 0`。
+声明 1153 与实跑 1082 的差 71 来自循环展开的口径差（静态数出 `test(` 少于实际执行条数的文件与循环展开文件相抵）。
 
-## 4. 两屏离线回放矩阵（17 条用例）
+当前实测：`# tests 1082 / # pass 1082 / # fail 0`。
+
+## 4. 两屏离线回放矩阵（21 条用例）
 
 命令：`node scripts/e2e.mjs --plan ui`（不安装、不启模型、不出网，是最干净的验收入口）。它只跑 `test/two-screen-e2e.test.mjs` 一个文件，判定只认子进程的 TAP 汇总行 `# pass N` / `# fail M`——退出码 1 无法区分「跑完了但有红」与「压根没跑起来」（`scripts/e2e.mjs:264-287`）。
 
@@ -172,7 +239,7 @@
 
 | plan             | 证明什么                                                                                         | 前置           |
 | ---------------- | ------------------------------------------------------------------------------------------------ | -------------- |
-| `ui`             | 两屏离线回放 17 条全绿（TAP `# pass` / `# fail` 写进 `report.json`）                             | 仅 Node        |
+| `ui`             | 两屏离线回放 21 条全绿（TAP `# pass` / `# fail` 写进 `report.json`）                             | 仅 Node        |
 | `connector-only` | 安装 → `--dump-config` 能加载本插件 → `bazaar_helper` 的 `action=connector&connectorAction=list` | 本机 `dsh` CLI |
 | `skills-only`    | `action=skills` → `action=expert`（选专家）→ 再 `action=skills`（验证提示词合并后的技能清单）    | 同上           |
 | `full`           | `connector` + `skills-only` 的全部步骤                                                           | 同上 + 网络    |
@@ -208,7 +275,7 @@ e2e 一律用临时 `DSH_HOME`（`--keep-home` 可保留现场排查），**绝�
 
 ## 8. 变更纪律
 
-- 新增/删除用例：同步更新 §3 的条数，并确认仍满足 `test/baseline.test.mjs` 的 `total >= 226` 与文件数下限（不需要改数字，除非把下限往上提）。
+- 新增/删除用例：同步更新 §3 的条数，并确认仍满足 `test/baseline.test.mjs` 的 `total >= 1080` 与文件数下限（不需要改数字，除非把下限往上提）。
 - 新增前端状态：先在 §4 矩阵里加一行，再写用例；文案要与 `design/prototype`、`DESIGN.md` 一致。
 - 新增假服务路由：必须与真服务同形（错误码、字段名、状态码），并在 §2 的表格里登记。
 - 任何「本地假服务掩盖了真服务」的妥协都要写进 §7，而不是留在代码注释里。
