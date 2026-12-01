@@ -8,15 +8,15 @@
 
 ## 1. 现在的状态（基线）
 
-| 项           | 值                                       | 位置                                    |
-| ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.69`                                 | `package.json`                          |
-| 用例         | **1005 条 / 109 个 `.test.mjs`**         | `npm test` 报 1006（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 1005`                       | `scripts/quality-gate.mjs:58`           |
-| 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 411363 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
-| 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.69`                                | `docs/releases/v1.2.69.md`              |
+| 项           | 值                                       | 位置                                     |
+| ------------ | ---------------------------------------- | ---------------------------------------- |
+| 版本         | `1.2.70`                                 | `package.json`                           |
+| 用例         | **1016 条 / 110 个 `.test.mjs`**         | `npm test` 报 1017（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 1016`                       | `scripts/quality-gate.mjs:58`            |
+| 质量门       | 7/7 全绿                                 | `npm run check`                          |
+| 客户端产物   | `lib/client.js` 411363 bytes / 14 个分片 | `node scripts/build-client.mjs --check`  |
+| 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`         |
+| 最近发布     | `v1.2.70`                                | `docs/releases/v1.2.70.md`               |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -132,11 +132,11 @@
 
 这是**真正的架构债务**，收益是「可测试性」而不是「消除分叉」，所以代价大得多。
 
-| 位置                                                     | 体量                                                                                  | 状况                                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68） |
-| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **约 440 行**（文件 1107 行，前 669 行是渲染工厂）                            | 纯渲染切完（三刀）、四段 kit 装配进 `useMarketActions`（v1.2.68）、单域取数线进 `useSessionPanelDomain`（v1.2.70） |
-| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                         | 还没动                                                                     |
+| 位置                                                     | 体量                                                                                  | 状况                                                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68）                                         |
+| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **约 440 行**（文件 1107 行，前 669 行是渲染工厂）                             | 纯渲染切完（三刀）、四段 kit 装配进 `useMarketActions`（v1.2.68）、单域取数线进 `useSessionPanelDomain`（v1.2.70） |
+| `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                         | 还没动                                                                                                             |
 
 #### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
 
@@ -356,11 +356,11 @@ useMarketActions({
 useSessionPanelDomain({
   sessionId,
   tab,
-  providers,        // provider 状态（activeProviders 只读）
-  showNotice,       // 失败文案统一走 showNoticeOf(props, …, 'error')
-  readLoadingMore,  // () => loadingMore（分页防重入）
+  providers, // provider 状态（activeProviders 只读）
+  showNotice, // 失败文案统一走 showNoticeOf(props, …, 'error')
+  readLoadingMore, // () => loadingMore（分页防重入）
   setLoadingMore,
-  onDisabledIds,    // 停用表回写注入（hook 不认识连接器线，同第七刀 onDisabledIds）
+  onDisabledIds, // 停用表回写注入（hook 不认识连接器线，同第七刀 onDisabledIds）
 })
 // → { domain, setDomain, runRemoteSearch, retryGroup, loadMore, refreshConnectorDomain }
 ```
@@ -399,21 +399,20 @@ useSessionPanelDomain({
 - 状态必须有文字：加载 / 空 / 出错 / 禁用 / 只读都用文字标签 + `aria-*`，颜色只做辅助（`test/a11y-semantics.test.mjs` 守着）。
 - 对外契约不许动：`conversation.input.left` / `settings.section` / `settings.section.icon` 三个 slot 名、`order`（25 / 26）、id（`bazaar-account` / `bazaar-expert-picker`）、CSS 前缀只用 `bz-`。
 
-### 4.4 【中·需先调研】后端两个超大文件
+### 4.4 【中·需先调研】后端两个超大文件 —— 第一只读切分完成（v1.2.71）
 
-| 文件                                         | 行数     | 现状                                                                                                    |
-| -------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `lib/providers/workbuddy/connector-store.js` | **2011** | 单 provider 的存储 + 12 个动作 + 授权流程 + patch 全塞在一起                                            |
-| `lib/connectors.js`                          | **1741** | 含门控 `connectorNamesFor()`（`:980`）与 `applyNow()`（`:1060`），12 处 `catch {}` 多数是尽力而为的回滚 |
-| `lib/webui.js`                               | **1241** | 13 条 `register()`（`:459`–`:1149`）                                                                    |
+| 文件                                         | 行数     | 现状                                                                                                                                                                                                             |
+| -------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/providers/workbuddy/connector-store.js` | **2011** | 单 provider 的存储 + 12 个动作 + 授权流程 + patch 全塞在一起（实测 1935；单工厂 `createConnectorStore` 占 ~1840 行，**无干净切线**，待后续有真实修改需求时再分）                                                 |
+| `lib/connectors.js`                          | **1741** | 含门控 `connectorNamesFor()`（`:980`）与 `applyNow()`（`:1060`）——纯函数段 14 函数 + 兜底已抽成 `lib/connectors-shared.js`（v1.2.71），controller 本体 ~1330 行                                                  |
+| `lib/webui.js`                               | **1241** | 13 条 `register()`（`:459`–`:1149`）——纯格式化段（`failureStatus`/`text`/`accountViewOf`/`list`/`createCategoryCache`/`intParam`/`matchesLocal`/`withLocalExperts`/`sendFailure`）待抽 `webui-shared.js`（下刀） |
 
-这三处**不要盲拆**：
+这四条既定约束不变：
 
-- `lib/connectors.js` 的门控是「只判定一处」的红线（见 `AGENTS.md` 的两条铁律），拆文件必须保持「deny 集合只在 `connectorNamesFor()` 里算、`applyNow()` 只调一次 `restrict`」。
+- `lib/connectors.js` 的门控是「只判定一处」的红线（见 `AGENTS.md` 的两条铁律），拆文件必须保持「deny 集合只在 `connectorNamesFor()` 里算、`applyNow()` 只调一次 `restrict`」——v1.2.71 切分未触碰门控，红线原样。
 - `lib/webui.js` 的 13 条路由里有 12 处 `{ ok: false, error: … }` 是 1.x 兼容面。
 - `connector-store.js` 的 `load` / `save` 与 `lib/connectors.js` 的 `loadStore` / `saveStore` **不是同一件事**（前者按 `providerId` 分文件、`{version, configs, sessions}` 两区；后者全局单 store、`{version:1, configs, sessions, uiOpens}` 三区），判定不合并。
-
-建议先做**只读切分**（按职责把函数分组到同文件的区块，或抽成 `connector-store/*.js` 但保持导出面不变），不要顺手改行为。
+- 只做**只读切分**：函数搬家 + import 回接，导出面与行为零变化；不顺手改行为。
 
 ---
 
@@ -520,3 +519,5 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.68（第四十三刀）：两屏四段 kit 装配（inlineAuthKit / expertActions / skillActions / connectorAuthKit + inlineAuth/connectorAuth 两 state + 两镜像 ref + toggleConnector）收进 `60-market-data.js` 的 `useMarketActions(input)` 一处——第七刀切完市场浏览线后剩下的「技能安装线 + 连接器授权线」整线搬走；两屏差异只剩注入项（refresh 目标、labelOf、onAuthorized/onEnabled、readDisabledConnectors），判据逐字迁移。闭包注入全部经 ref 转发（kit 引用稳定但调最新闭包，两屏 deps 分叉 7 项 vs 6 项随之统一）；镜像 ref 不在返回面（ESLint 在产物里抓出解构死别名 7342/7343 行）。`test/market-actions-hook.test.mjs` 新增 6 条（授权槽读写 / 四类注入 / toggleConnector 全量替换 / kit 引用稳定 + ref 转发 / setBusy·setConfirm / 静态守卫），bootHook 模式踩坑记录：稳定 setter 必须定义在 Probe 外模拟 React setState 引用稳定、stub 的发起回执必须是 loginId 形状（`{done}` 形状被 readLoginStart 判失败清槽）。四条测试红根因全是测试自身，hook/kit 逻辑零改动。两屏 useState 16→11（胶囊）/16→12（工作台），SessionPanel 面板体 618→563 行。基线抬到 994 条静态声明 / `npm test` 995 条（108 个用例文件），产物 407112 bytes。 |
 | 2026-12-01 | v1.2.69（与第四十三刀同一提交）：v1.2.68 那轮 release 在打 tag 前中断，同一提交重发为 v1.2.69（两份 release 文档同在 e79c297），tgz 680326 bytes。 |
 | 2026-12-01 | v1.2.70（第四十四刀 = 4.3.1i 第九刀）：`SessionPanel` 单域取数线（domain state + 镜像 ref + runRemoteSearch + retryGroup + refreshConnectorDomain + domainPager 的 readDomain/readLoadingMore 注入）收进 `60-market-data.js` 的 `useSessionPanelDomain()` 一处——domain 初始与首载仍归组件体（零行为变化），hook 只收后续动作；`showNoticeOf` 扩三参转发 kind，hook 四处失败提示全部带 `'error'`（缺省会被归一成 ok 显示成绿色）；停用表回写经 `onDisabledIds` 无条件注入；`retryGroup` 必须走 `actions.retryGroup`（渲染工厂闭包里只有 deps.actions，组件体局部闭包进去是 undefined——panel-renderers 抓到的真实 ReferenceError）。`test/session-panel-domain.test.mjs` 新增 11 条；两条测试侧踩坑：同步 throw 的 stub 抓不到 loading 中间态（flush 会跑到稳定，要用永不自动决的 Promise + flush(1)）、hook 无首载 effect（依赖 ready 域的测试先 setDomain 摆状态）。全量跑出 7 条红全是旧静态守卫锚点搬家（connector-refresh-guard 的 refreshBlock 锚、panel-load-more 的 pagerWiring 锚从 70 分片改读 60 分片，判据语义逐字保留，lastIndexOf 区分同文件两份 createDomainPager）。SessionPanel 1192→1107 行（面板体 563→约 440）。基线抬到 1005 条静态声明 / `npm test` 1006 条（109 个用例文件），产物 411363 bytes。 |
+| 2026-12-01 | v1.2.70 发版事故记录：`npm run release` 在 [3/7] pack 之后、写 release notes 前抛错中断（rtk 截断了当时的错误输出；事后重放 `renderNotes` / `formatNotes` 均成功，怀疑是瞬时写盘失败）。半成品状态：package.json 已 bump、tgz 已 pack、notes/commit/tag/Release 全缺。**收口走手工补齐**（不能重跑整个脚本——会对已 bump 的版本再 bump 一次）：renderNotes 生成 notes → commit → tag -a -F → push HEAD+tag → 幂等重跑 `publishGithubRelease`（release 已存在走 PATCH body 分支 + 检测 assets 缺同名补传 tgz）→ GET /releases/latest 核对。最终 v1.2.70 完整落地（HEAD 1e9d06e / tag b381efa / tgz 682485B）。 |
+| 2026-12-01 | v1.2.71（第四十五刀 = 4.4 第一只读切分）：`lib/connectors.js` 顶层纯函数段（14 函数：`plainStringMap` / `isConnectorPackage` / `extractPrefixes` / `scanPackageLib` / `connectorToolOwner` / `profileFromArgv` / `findProfileDir` / `primaryServer` / `serverNameOf` / `mcpPrefixOf` / `authOf` / `nowMs` / `readSharedConnectorState` / `toolNamesForPrefix` + 常量 `SELF_PACKAGE` / `MCP_PREFIX` + `MAX_SCAN_FILES`/`MAX_SCAN_BYTES`）抽成新文件 `lib/connectors-shared.js`（16 个命名导出，行为与搬移前逐字一致）；controller 内 `findProfileDir()` 失败后的 fileURLToPath 兜底抽成 `packageRootFromModuleUrl()`（同目录搬移，`import.meta.url` 起点等价）。门控红线未触碰（deny 只在 `connectorNamesFor()` 算、`applyNow()` 只调一次 restrict）。顺带消掉死 import `readMcpServers`（旧版就是 unused），压制基线清死条目 `lib/connectors.js no-unused-vars count:1`（`--prune-suppressions` 与 `--suppress-all` 互斥须分两步跑）。`connector-store.js` 单工厂无干净切线（本刀跳过）；`webui.js` 纯格式化段待抽（下刀）。`test/connectors-shared.test.mjs` 新增 11 条（正向驱动 + 静态守卫「connectors.js 不再内联、shared 必须导出全套」）。基线抬到 1016 条静态声明 / `npm test` 1017 条（110 个用例文件）。 |
