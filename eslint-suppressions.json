@@ -36,7 +36,7 @@
   },
   "lib/webui.js": {
     "no-useless-assignment": {
-      "count": 4
+      "count": 3
     }
   },
   "scripts/e2e.mjs": {

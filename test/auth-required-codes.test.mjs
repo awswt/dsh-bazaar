@@ -108,7 +108,8 @@ test('注册层那份是唯一来源，且注明了两码为何被排除', () =>
 })
 
 test('HTTP 面仍是 401：状态码口径与「弹不弹授权入口」是两件事', () => {
-  const webui = read('lib/webui.js')
+  // v1.2.72 表搬到 lib/webui-shared.js——源码锚随之搬家。
+  const webui = read('lib/webui-shared.js')
   const start = webui.indexOf('export const FAILURE_STATUS = {')
   assert.notEqual(start, -1)
   const table = webui.slice(start, webui.indexOf('\n}', start))

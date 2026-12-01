@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 1016 cases it arrived with', () => {
+test('the suite carries at least the 1027 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 1016, `expected ≥1016 declared cases, got ${total}`)
+  assert.ok(total >= 1027, `expected ≥1027 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -322,6 +322,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // shared 必须导出全套」。
   'lib/connectors-shared.js',
   'test/connectors-shared.test.mjs',
+  // 1.2.72：/dsh-bazaar/* 路由的失败信封映射与纯视图/格式化助手抽成 lib/webui-shared.js
+  // ——只读切分，行为零变化；FAILURE_STATUS / failureStatus 经 webui.js re-export，
+  // 消费方契约面不变。用例驱动全部助手 + 静态守卫「webui.js 不再内联、shared 导出全套」。
+  'lib/webui-shared.js',
+  'test/webui-shared.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

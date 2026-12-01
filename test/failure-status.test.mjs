@@ -83,10 +83,16 @@ test('码 → 状态码：40 个码一个不少，一个不多（含反向控制
 })
 
 test('源码里的表与运行时导出的是同一张（防止只为用例造了个假对象）', () => {
-  const source = read('lib/webui.js')
+  // v1.2.72 表搬到 lib/webui-shared.js，webui.js 只剩 re-export——源码锚随之搬家。
+  const source = read('lib/webui-shared.js')
   const parsed = statusTableOf(source)
-  assert.notEqual(parsed, undefined, 'lib/webui.js 里找不到 FAILURE_STATUS 表')
+  assert.notEqual(parsed, undefined, 'lib/webui-shared.js 里找不到 FAILURE_STATUS 表')
   assert.deepEqual(parsed, { ...FAILURE_STATUS })
+  // re-export 面必须在：消费方仍从 './webui.js' 取，转发不能断。
+  assert.match(
+    read('lib/webui.js'),
+    /export \{ FAILURE_STATUS, failureStatus \} from '\.\/webui-shared\.js'/,
+  )
 })
 
 test('每个码走一遍 failureStatus()，取回来的就是表里那个数', () => {
