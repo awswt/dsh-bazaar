@@ -868,3 +868,68 @@ test('G device-code 会话快照绝不泄露 deviceCode 秘密字段', () => {
   assert.equal(JSON.stringify(snap).includes('secret-device-code-must-stay-hidden'), false)
   assert.equal(sessions.get('dc-state-1').deviceCode, 'secret-device-code-must-stay-hidden')
 })
+
+/* ------------------------------------------------------------------ *
+ * H. 超时脚手架与错误包装（requestJsonWithTimeout / wrapOAuthFailure）
+ * ------------------------------------------------------------------ */
+
+test('H 网络失败折成 OAuthError：发现线带 where 前缀与错误原文', async () => {
+  const boom = async () => {
+    throw new TypeError('fetch failed')
+  }
+  await assert.rejects(
+    () => discoverAuthorizationServer('https://auth.example', { fetchImpl: boom }),
+    (error) => {
+      assert.equal(error.code, 'BAZAAR_OAUTH_DISCOVERY')
+      assert.match(error.message, /发现授权服务器失败：fetch failed/)
+      return true
+    },
+  )
+})
+
+test('H AbortError 折成超时文案：发现线与设备码线各自的前缀与毫秒', async () => {
+  const abort = async () => {
+    const err = new Error('The operation was aborted')
+    err.name = 'AbortError'
+    throw err
+  }
+  await assert.rejects(
+    () => discoverAuthorizationServer('https://auth.example', { fetchImpl: abort }),
+    /发现授权服务器超时（15000ms）/,
+  )
+  await assert.rejects(
+    () =>
+      pollDeviceToken({
+        metadata: { tokenEndpoint: 'https://auth.example/token' },
+        clientId: 'cid',
+        deviceCode: 'dc',
+        options: { fetchImpl: abort, timeoutMs: 1234 },
+      }),
+    (error) => {
+      assert.match(error.message, /查询设备授权超时（1234ms）/)
+      assert.equal(error.details?.transient, true)
+      assert.equal(error.details?.terminal, false)
+      return true
+    },
+  )
+})
+
+test('H OAuthError 原样透传：动态注册失败文案保持旧形状（不附 cause）', async () => {
+  const codeFetch = async () => {
+    throw new TypeError('fetch failed')
+  }
+  await assert.rejects(
+    () =>
+      registerClient({
+        registrationEndpoint: 'https://auth.example/register',
+        redirectUri: 'http://127.0.0.1:1/cb',
+        options: { fetchImpl: codeFetch },
+      }),
+    (error) => {
+      assert.equal(error.message, '客户端注册失败：fetch failed')
+      assert.equal(error.code, 'BAZAAR_OAUTH_DISCOVERY')
+      assert.equal(error.details?.fallbackToToken, undefined)
+      return true
+    },
+  )
+})
