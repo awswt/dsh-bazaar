@@ -12,6 +12,15 @@ import test from 'node:test'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
 
+// 确认框的串个查找器只写一处（v1.2.94）：弹层本身、弹层内的按钮。
+const findDialog = (ui) =>
+  ui.tree.find((node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true')
+
+const findDialogButton = (ui, label) =>
+  findDialog(ui)?.find(
+    (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === label,
+  ) ?? null
+
 const WORKBUDDY = {
   id: 'workbuddy',
   displayName: 'WorkBuddy 专家库',
@@ -992,16 +1001,12 @@ test('屏 A：清理缓存与退出登录都要二次确认，取消不执行', 
     assert.notEqual(clear, null)
     await ui.harness.fire(clear, 'onClick', {})
     await ui.settle()
-    const dialog = ui.tree.find(
-      (node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true',
-    )
+    const dialog = findDialog(ui)
     assert.notEqual(dialog, null, '清理缓存必须先弹确认')
     assert.equal(dialog.text.includes('清理 WorkBuddy 专家库 的缓存'), true)
     assert.equal(dialog.text.includes('其他专家库不受影响'), true, '确认文案要写清范围')
     // 取消：不发请求
-    const cancel = dialog.find(
-      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
-    )
+    const cancel = findDialogButton(ui, '取消')
     await ui.harness.fire(cancel, 'onClick', {})
     await ui.settle()
     assert.equal(requestsTo(service, '/cache/clear').length, 0, '取消后不得发出清理请求')
@@ -1023,9 +1028,7 @@ test('屏 A：清理缓存与退出登录都要二次确认，取消不执行', 
     )
     assert.notEqual(logoutDialog, null)
     assert.equal(logoutDialog.text.includes('当前会话的选择不受影响'), true)
-    const logoutCancel = logoutDialog.find(
-      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
-    )
+    const logoutCancel = findDialogButton(ui, '取消')
     await ui.harness.fire(logoutCancel, 'onClick', {})
     await ui.settle()
     assert.equal(
@@ -1665,9 +1668,7 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     await ui.harness.fire(uninstall, 'onClick', {})
     await ui.settle()
 
-    const dialog = ui.tree.find(
-      (node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true',
-    )
+    const dialog = findDialog(ui)
     assert.notEqual(dialog, null, '卸载会删磁盘目录，必须先弹确认')
     assert.equal(dialog.text.includes('卸载技能'), true, '确认框标题要说明动作')
     assert.equal(
@@ -1677,9 +1678,7 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     )
 
     // 取消：一个字节都不动。
-    const cancel = dialog.find(
-      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
-    )
+    const cancel = findDialogButton(ui, '取消')
     assert.notEqual(cancel, null)
     await ui.harness.fire(cancel, 'onClick', {})
     await ui.settle()
@@ -1750,9 +1749,7 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
     const before = requestsTo(service, '/connectors/action').length
     await ui.harness.fire(disconnect, 'onClick', {})
     await ui.settle()
-    const dialog = ui.tree.find(
-      (node) => node.props.role === 'dialog' && node.props['aria-modal'] === 'true',
-    )
+    const dialog = findDialog(ui)
     assert.notEqual(dialog, null, '断开必须先弹确认框')
     assert.equal(dialog.text.includes('断开连接器'), true, '确认框标题要说明动作')
     assert.equal(dialog.text.includes('Notion'), true, '确认文案要写出是哪一条连接器')
@@ -1763,9 +1760,7 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
     )
 
     // ④ 取消：一个字节都不动。
-    const cancel = dialog.find(
-      (node) => node.kind === 'host' && node.type === 'button' && node.text.trim() === '取消',
-    )
+    const cancel = findDialogButton(ui, '取消')
     assert.notEqual(cancel, null)
     await ui.harness.fire(cancel, 'onClick', {})
     await ui.settle()

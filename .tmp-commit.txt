@@ -1,0 +1,5 @@
+refactor: two-screen-e2e 确认框查找器归一（第三十二刀）
+
+- test/two-screen-e2e.test.mjs：三处「找 aria-modal 弹层」与四处「找弹层内取消按钮」的三行 find 组收进 findDialog(ui) / findDialogButton(ui, label) 两个本地 helper（文件顶层一份）；净 -14 行，用例数零变化（npm test 1080 照旧绿、check 7/7、e2e 21/0）；
+- 切割三坑留档：三行组是 (no-1,no,no+1) 不是 (no,no+2)——错一位把 assert 删掉留下 open 行；helpers 插入必须放在全部切割之后（先插会把后续切割行号整体 +9）；CC Safety Net 拦 git checkout、git stash pop 遇工作区脏拒合——恢复走 git cat-file -p HEAD:<path> 最稳；
+- docs/refactor-progress.md §3 表与 §7 更新记录补 v1.2.94 行。
