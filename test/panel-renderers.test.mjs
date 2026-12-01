@@ -39,7 +39,7 @@ async function loadInternals() {
   return internals
 }
 
-/** 十三个「点了就记一笔」的动作桩。 */
+/** 二十个「点了就记一笔」的动作桩。 */
 const ACTION_NAMES = [
   'pickExpert',
   'clearExpert',
@@ -54,15 +54,25 @@ const ACTION_NAMES = [
   'cancelInlineAuth',
   'retryGroup',
   'applyActive',
+  'setTab',
+  'loadProviders',
+  'loadPanel',
+  'loadMore',
+  'showNotice',
+  'gotoSettings',
+  'bumpTick',
 ]
 
-function makeActions(calls) {
+function makeActions(calls, overrides) {
   const actions = {}
   for (const name of ACTION_NAMES) {
     actions[name] = function () {
       calls.push([name].concat(Array.prototype.slice.call(arguments)))
     }
   }
+  if (overrides !== undefined) Object.assign(actions, overrides)
+  // `canGotoSettings` 不是动作而是能力标志，缺省给 false（宿主没给跳转回调那一侧）。
+  if (actions.canGotoSettings === undefined) actions.canGotoSettings = false
   return actions
 }
 
@@ -113,6 +123,13 @@ function findAllByName(node, name) {
 function tagsOf(node) {
   return findAllByName(node, 'Tag').map(function (child) {
     return textOfTree(child)
+  })
+}
+
+/** 按 DOM 标签名找节点（原生 `button` / `input` 这类）。 */
+function findAllByType(node, type) {
+  return flatten(node, []).filter(function (child) {
+    return child !== null && typeof child === 'object' && child.type === type
   })
 }
 
@@ -506,7 +523,247 @@ test('库卡按 provider 过滤行，并把 domain 里对不上的分区当没�
   assert.doesNotMatch(textOfTree(cards[1]), /B 家/, '分区缺位时行也不该渲染')
 })
 
-test('三块渲染不在 SessionPanel 里再写一遍（静态守卫 + 反向控制）', () => {
+test('三域页签：roving tabIndex + 方向键循环 + Home/End（含反向控制）', async () => {
+  const internals = await loadInternals()
+  const calls = []
+  const renderers = makeRenderers(internals, { calls: calls })
+
+  const tabs = renderers.renderTabs('skill')
+  assert.equal(tabs.props.role, 'tablist', '页签组要有 tablist 语义')
+  const buttons = findAllByType(tabs, 'button')
+  assert.equal(buttons.length, 3, '正好三个页签')
+
+  // 只有当前页签可以从 Tab 停靠点进入，其余是 -1——三个都是 0 会让键盘用户按三次
+  // Tab 才越过一组页签。
+  assert.equal(buttons[0].props.tabIndex, -1, '非当前页签不该是停靠点')
+  assert.equal(buttons[1].props.tabIndex, 0, '当前页签要是停靠点')
+  assert.equal(buttons[2].props.tabIndex, -1, '非当前页签不该是停靠点')
+  assert.equal(buttons[1].props['aria-selected'], 'true')
+  assert.equal(buttons[0].props['aria-controls'], 'bz-tabpanel-expert', 'aria-controls 指向面板')
+
+  // 方向键在页签组上处理，从最后一格往右要绕回第一格。
+  const keyDown = tabs.props.onKeyDown
+  const press = (key) => {
+    let prevented = false
+    keyDown({ key: key, preventDefault: () => (prevented = true) })
+    return prevented
+  }
+  assert.equal(press('ArrowRight'), true, '方向键要吃掉默认行为')
+  assert.deepEqual(calls, [['setTab', 'connector']], 'skill 的右边是 connector')
+
+  // 反向控制：从 connector 再往右要绕回 expert，而不是走到 undefined。
+  calls.length = 0
+  renderers.renderTabs('connector').props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+  assert.deepEqual(calls, [['setTab', 'expert']], '末尾往右要循环回开头')
+
+  calls.length = 0
+  renderers.renderTabs('skill').props.onKeyDown({ key: 'Home', preventDefault() {} })
+  assert.deepEqual(calls, [['setTab', 'expert']], 'Home 走到第一格')
+
+  calls.length = 0
+  renderers.renderTabs('skill').props.onKeyDown({ key: 'End', preventDefault() {} })
+  assert.deepEqual(calls, [['setTab', 'connector']], 'End 走到最后一格')
+
+  // 别的键不许动页签（否则在页签上打空格会莫名跳走）。
+  calls.length = 0
+  assert.equal(press('a'), false, '不认识的键不吃默认行为')
+  assert.deepEqual(calls, [], '不认识的键不改页签')
+})
+
+test('Provider 前置三态各说各的话，跳设置页的回调缺失时退化成一句话', async () => {
+  const internals = await loadInternals()
+  const calls = []
+  // ① 还没读到：加载态，不能报错。
+  const loading = makeRenderers(internals, { calls: calls }).renderProviderGate(
+    { phase: 'loading', items: [], message: '' },
+    [],
+    null,
+  )
+  assert.deepEqual(stateTitles(loading), ['正在读取 Provider 集合…'], '加载态要说在读取')
+
+  // ② 读失败：要带原因与重试，重试走的是「重读 Provider 集合」而不是刷新面板。
+  const failed = makeRenderers(internals, { calls: calls }).renderProviderGate(
+    { phase: 'error', items: [], message: '网络断了' },
+    [],
+    null,
+  )
+  assert.deepEqual(stateTitles(failed), ['Provider 集合读取失败'])
+  assert.match(textOfTree(failed), /网络断了/, '失败原因要说出来')
+  findAllByType(failed, 'button')[0].props.onClick()
+  assert.deepEqual(calls, [['loadProviders']], '重试要重读集合')
+
+  // ③ 一家都没启用：这是「去改设置」不是「等一下」，所以按钮文案与动作都不同。
+  calls.length = 0
+  const allDisabled = makeRenderers(internals, { calls: calls }).renderProviderGate(
+    { phase: 'ready', items: [], message: '' },
+    [],
+    null,
+  )
+  const goto = findAllByType(allDisabled, 'button')[0]
+  assert.equal(goto.props['data-goto-settings'], 'true', '要留指路入口')
+  assert.match(textOfTree(goto), /怎么启用/, '没有跳转回调时问「怎么启用」')
+  goto.props.onClick()
+  assert.equal(calls[0][0], 'showNotice', '没有回调时给一句说明，不是静默无反应')
+
+  // 反向控制：宿主给了跳转回调，文案与动作都要换成「前往设置页」+ 真跳。
+  calls.length = 0
+  const withCallback = makeRenderers(internals, {
+    calls: calls,
+    actions: makeActions(calls, {
+      canGotoSettings: true,
+    }),
+  }).renderProviderGate({ phase: 'ready', items: [], message: '' }, [], null)
+  const goto2 = findAllByType(withCallback, 'button')[0]
+  assert.match(textOfTree(goto2), /前往设置页/)
+  goto2.props.onClick()
+  assert.deepEqual(calls, [['gotoSettings']], '有回调时直接跳，不再弹提示')
+})
+
+test('面板失败横幅：只在 error 时出现，空 message 有兜底文案', async () => {
+  const internals = await loadInternals()
+  const calls = []
+  const renderers = makeRenderers(internals, { calls: calls })
+
+  // 正常态一个节点都不给——横幅常驻会把「读取中」也说成失败。
+  assert.equal(renderers.renderPanelErrorBanner({ phase: 'ready', data: null }), null)
+  assert.equal(renderers.renderPanelErrorBanner({ phase: 'loading', data: null }), null)
+
+  const banner = renderers.renderPanelErrorBanner({ phase: 'error', message: '超时了' })
+  assert.equal(banner.props.role, 'alert', '失败横幅要是 alert')
+  assert.match(textOfTree(banner), /会话面板读取失败：超时了/, '要带原因')
+  assert.match(textOfTree(banner), /分类已退回内置表/, '要说清退化的后果')
+  findAllByType(banner, 'button')[0].props.onClick()
+  assert.deepEqual(calls, [['loadPanel']], '重试要重读面板状态')
+
+  // 反向控制：message 是空的（`undefined` / 空白）不能渲染成「读取失败：undefined」。
+  const bare = renderers.renderPanelErrorBanner({ phase: 'error', message: '   ' })
+  assert.match(textOfTree(bare), /会话面板读取失败。/, '空原因要有兜底文案')
+  assert.doesNotMatch(textOfTree(bare), /undefined/, '不许把 undefined 印到界面上')
+})
+
+test('工作台正文三支：没选来源 / 域失败 / 正常（含反向控制）', async () => {
+  const internals = await loadInternals()
+  const calls = []
+  const workbuddy = { id: 'workbuddy', displayName: 'WorkBuddy', enabled: true }
+  const renderers = makeRenderers(internals, { calls: calls })
+
+  // ① 一个来源都没勾：给「勾开关」的入口，不是「读失败」。
+  const noActive = renderers.renderPanelBody({
+    tabNow: 'expert',
+    domainNow: { phase: 'ready', hasMore: false },
+    rowsNow: [],
+    cards: [],
+    activeIdsNow: [],
+    enabledNow: [workbuddy],
+    loadingMore: false,
+    loadedCount: 0,
+  })
+  assert.deepEqual(stateTitles(noActive), [], '没选来源不该是 StateBlock 三态之一')
+  const enableFirst = findAllByType(noActive, 'button')[0]
+  assert.equal(enableFirst.props['data-enable-first'], 'workbuddy', '要能一键启用第一家')
+  enableFirst.props.onClick()
+  assert.deepEqual(calls, [['applyActive', ['workbuddy']]], '点一下就把这家加进本会话')
+
+  // ② 域读取失败：标题带页签名，重试推进 tick。
+  calls.length = 0
+  const domainFailed = renderers.renderPanelBody({
+    tabNow: 'connector',
+    domainNow: { phase: 'error', message: '连接被重置', hasMore: false },
+    rowsNow: [],
+    cards: [],
+    activeIdsNow: ['workbuddy'],
+    enabledNow: [workbuddy],
+    loadingMore: false,
+    loadedCount: 0,
+  })
+  assert.deepEqual(stateTitles(domainFailed), ['连接器 读取失败'], '标题要说清是哪一域')
+  assert.match(textOfTree(domainFailed), /连接被重置/)
+  findAllByType(domainFailed, 'button')[0].props.onClick()
+  assert.deepEqual(calls, [['bumpTick']], '域失败的重试是推进 tick 重取')
+
+  // ③ 正常：卡片摆出来，且没有「加载更多」时不摆胶囊。
+  calls.length = 0
+  const ok = renderers.renderPanelBody({
+    tabNow: 'expert',
+    domainNow: { phase: 'ready', hasMore: false, total: 0 },
+    rowsNow: [],
+    cards: ['CARD-A', 'CARD-B'],
+    activeIdsNow: ['workbuddy'],
+    enabledNow: [workbuddy],
+    loadingMore: false,
+    loadedCount: 2,
+  })
+  assert.match(textOfTree(ok), /CARD-A/, '卡片要摆出来')
+  assert.equal(findAllByType(ok, 'button').length, 0, '没有下一页就一个按钮都不给')
+
+  // 反向控制：卡片还是空的时候不能渲染成空白，要给「正在读取…」。
+  const emptyCards = renderers.renderPanelBody({
+    tabNow: 'expert',
+    domainNow: { phase: 'ready', hasMore: false },
+    rowsNow: [],
+    cards: [],
+    activeIdsNow: ['workbuddy'],
+    enabledNow: [workbuddy],
+    loadingMore: false,
+    loadedCount: 0,
+  })
+  assert.deepEqual(stateTitles(emptyCards), ['正在读取…'], '还没卡就是加载态')
+})
+
+test('加载更多：只在 hasMore 时出现，计数用未过滤的已加载数', async () => {
+  const internals = await loadInternals()
+  const calls = []
+  const renderers = makeRenderers(internals, { calls: calls })
+
+  assert.equal(
+    renderers.renderLoadMore({
+      tabNow: 'expert',
+      domainNow: { hasMore: false },
+      loadingMore: false,
+      loadedCount: 20,
+    }),
+    null,
+    '没有下一页时整块不渲染',
+  )
+
+  // 已加载 20 条、总共 55 条：两个数都要说出来。
+  const more = renderers.renderLoadMore({
+    tabNow: 'skill',
+    domainNow: { hasMore: true, total: 55 },
+    loadingMore: false,
+    loadedCount: 20,
+  })
+  assert.match(textOfTree(more), /已加载 20 \/ 55 项/, '要报已加载与总数')
+  const btn = findAllByType(more, 'button')[0]
+  assert.equal(btn.props['data-load-more'], 'skill', '按钮要知道续哪一页')
+  assert.equal(btn.props.disabled, false)
+  btn.props.onClick()
+  assert.deepEqual(calls, [['loadMore', 'skill']])
+
+  // 反向控制：总数是 0（上游没给）时只印已加载数——「已加载 20 / 0 项」比不印更难懂。
+  const unknownTotal = renderers.renderLoadMore({
+    tabNow: 'skill',
+    domainNow: { hasMore: true, total: 0 },
+    loadingMore: false,
+    loadedCount: 20,
+  })
+  assert.match(textOfTree(unknownTotal), /已加载 20 项/, '总数未知时只报已加载数')
+  assert.doesNotMatch(textOfTree(unknownTotal), /\/\s*0/, '不许印出「/ 0」')
+
+  // 反向控制：加载中要禁用按钮并换文案，且不能再触发第二次续页。
+  calls.length = 0
+  const busy = renderers.renderLoadMore({
+    tabNow: 'skill',
+    domainNow: { hasMore: true, total: 55 },
+    loadingMore: true,
+    loadedCount: 20,
+  })
+  const busyBtn = findAllByType(busy, 'button')[0]
+  assert.equal(busyBtn.props.disabled, true, '加载中要禁用')
+  assert.match(textOfTree(busyBtn), /加载中/, '加载中要有文字，不能只靠颜色')
+})
+
+test('十一个渲染器不在 SessionPanel 里再写一遍（静态守卫 + 反向控制）', () => {
   const source = readFileSync(new URL('../lib/client/70-session-panel.js', import.meta.url), 'utf8')
 
   // 反向控制：先证明扫描器抓得住——把「渲染器定义在 SessionPanel 内部」这种旧形状摆进来。
@@ -518,13 +775,18 @@ test('三块渲染不在 SessionPanel 里再写一遍（静态守卫 + 反向控
     '  function renderProviderSwitches(items, activeIdsNow) {',
     '  function renderProviderCard(provider, domainNow, rowsNow, activeIdsNow) {',
     '  function renderProviderCards(items, domainNow, rowsNow, activeIdsNow) {',
+    '  function renderTabs(tabNow) {',
+    '  function renderProviderGate(providersNow, enabledNow, noticeNow) {',
+    '  function renderPanelErrorBanner(panelNow) {',
+    '  function renderPanelBody(body) {',
+    '  function renderLoadMore(body) {',
   ].join('\n')
-  assert.equal(countLegacyShapes(legacy), 6, '扫描器要抓得住旧形状')
+  assert.equal(countLegacyShapes(legacy), 11, '扫描器要抓得住旧形状')
 
   assert.equal(countLegacyShapes(source), 0, '渲染器不许再定义回 SessionPanel 里')
   // 工厂自己只声明一次（多于一次 = 又抄了一份）。
   assert.equal(countOccurrences(source, 'function createPanelRenderers('), 1)
-  // 面板体只取它自己真要调的两个（`renderProviderCard` 与另外三个渲染器是工厂内部互相
+  // 面板体只取它自己真要调的两个（`renderProviderCard` 与另外几个渲染器是工厂内部互相
   // 引用的，面板外再取一次就是死变量——eslint 的 no-unused-vars 也会红）。
   for (const name of ['renderProviderSwitches', 'renderProviderCards']) {
     assert.equal(
@@ -533,14 +795,31 @@ test('三块渲染不在 SessionPanel 里再写一遍（静态守卫 + 反向控
       name + ' 应该只从 renderers 取一次',
     )
   }
-  // 反向控制：那三个只能由工厂内部调用，面板体里出现 `var X = renderers.X` 就是死别名。
-  for (const name of ['renderWorkbenchItem', 'renderInlineAuthFor', 'renderSkillSections']) {
+  // 反向控制：这些只能由工厂内部调用（或面板体直接 `renderers.X(...)` 调一次），
+  // 面板体里出现 `var X = renderers.X` 就是死别名。
+  for (const name of [
+    'renderWorkbenchItem',
+    'renderInlineAuthFor',
+    'renderSkillSections',
+    'renderTabs',
+    'renderProviderGate',
+    'renderPanelErrorBanner',
+    'renderPanelBody',
+    'renderLoadMore',
+  ]) {
     assert.equal(
       countOccurrences(source, 'var ' + name + ' = renderers.' + name),
       0,
       name + ' 不该在面板体里另取一份（工厂内部直接用）',
     )
   }
+  // 页签定义（含顺序）只能有一份：键盘漫游与渲染各读一份，改顺序就要改两处。
+  assert.equal(countOccurrences(source, 'var PANEL_TABS = ['), 1, '页签定义只写一处')
+  assert.equal(
+    countOccurrences(source, "{ id: 'connector', label: '连接器' }"),
+    1,
+    '页签字面量不许在体内再抄一份',
+  )
 })
 
 function countOccurrences(source, needle) {
@@ -565,6 +844,11 @@ function countLegacyShapes(source) {
     'renderProviderSwitches',
     'renderProviderCard',
     'renderProviderCards',
+    'renderTabs',
+    'renderProviderGate',
+    'renderPanelErrorBanner',
+    'renderPanelBody',
+    'renderLoadMore',
   ]
   let count = 0
   for (const name of names) {

@@ -20,6 +20,11 @@ import { fileURLToPath } from 'node:url'
  *
  * 这一屏的 `domain` 还是**单份** state（属于当前页签，不按域分键），所以按 kind 取
  * 时必须顺带校验它就是当前页签——拿专家页的分组去续连接器的页，比直接早退更糟。
+ *
+ * 1.2.63 起调用点从面板体搬进了 `createPanelRenderers()` 的 `renderLoadMore()`，
+ * 形如 `void actions.loadMore(body.tabNow)`。**判据不变**：调用点仍然必须把当前页签
+ * 传进去，仍然不许零参。所以扫描口径从「按接收者名匹配」改成「按参数内容匹配」——
+ * 谁调用不重要，参数里有没有页签才重要。
  */
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -37,6 +42,9 @@ function pagerWiring(source) {
   return rest.slice(0, end)
 }
 
+/** 调用点里「页签」可以叫什么：面板体里是裸 `tab`，渲染工厂里是 `body.tabNow`。 */
+const TAB_EXPRESSION = /loadMore\(\s*(?:tab|body\.tabNow)\s*\)/
+
 function audit(wiring, callSites) {
   return {
     // readDomain 必须声明并读取 kind 形参。
@@ -44,8 +52,7 @@ function audit(wiring, callSites) {
     // 必须按 kind 取值，而不是无条件返回当前域。
     readDomainUsesKind: /return\s+kindOfDomain\s*===\s*tab\s*\?/.test(wiring),
     // 调用点必须把页签传进去。
-    callPassesKind:
-      callSites.length > 0 && callSites.every((site) => site.includes('loadMore(tab)')),
+    callPassesKind: callSites.length > 0 && callSites.every((site) => TAB_EXPRESSION.test(site)),
     // 反向控制用：零参调用是旧形态。
     callWithoutKind: callSites.some((site) => /loadMore\(\s*\)/.test(site)),
   }
@@ -53,7 +60,11 @@ function audit(wiring, callSites) {
 
 test('会话面板：「加载更多」必须把页签传进去，不能零参调用', () => {
   const source = readFileSync(PANEL, 'utf8')
-  const calls = [...source.matchAll(/void\s+loadMore\([^)]*\)/g)].map((match) => match[0])
+  // 接收者可能是裸的 `loadMore`（面板体旧写法），也可能是 `actions.loadMore`
+  // （渲染工厂里的写法）——判的是**参数**，不是谁在调。
+  const calls = [...source.matchAll(/void\s+(?:actions\.)?loadMore\([^)]*\)/g)].map(
+    (match) => match[0],
+  )
   assert.notEqual(calls.length, 0, '一个 loadMore 调用点都没找到：判据失效了')
   const result = audit(pagerWiring(source), calls)
   assert.equal(
