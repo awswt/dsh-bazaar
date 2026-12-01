@@ -10,13 +10,13 @@
 
 | 项           | 值                                       | 位置                                    |
 | ------------ | ---------------------------------------- | --------------------------------------- |
-| 版本         | `1.2.67`                                 | `package.json`                          |
-| 用例         | **994 条 / 108 个 `.test.mjs`**          | `npm test` 报 995（有一处在循环里展开） |
-| 静态声明底线 | `MIN_TESTS = 994`                        | `scripts/quality-gate.mjs:58`           |
+| 版本         | `1.2.69`                                 | `package.json`                          |
+| 用例         | **1005 条 / 109 个 `.test.mjs`**         | `npm test` 报 1006（有一处在循环里展开） |
+| 静态声明底线 | `MIN_TESTS = 1005`                       | `scripts/quality-gate.mjs:58`           |
 | 质量门       | 7/7 全绿                                 | `npm run check`                         |
-| 客户端产物   | `lib/client.js` 407112 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
+| 客户端产物   | `lib/client.js` 411363 bytes / 14 个分片 | `node scripts/build-client.mjs --check` |
 | 两屏离线回放 | 21 passed                                | `node scripts/e2e.mjs --plan ui`        |
-| 最近发布     | `v1.2.67`                                | `docs/releases/v1.2.67.md`              |
+| 最近发布     | `v1.2.69`                                | `docs/releases/v1.2.69.md`              |
 
 **每条提交对应一个 GitHub Release**，这是既定要求，不要只打 tag。
 
@@ -135,7 +135,7 @@
 | 位置                                                     | 体量                                                                                  | 状况                                                                       |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `lib/client/80-picker-and-composer.js:759 ComposerEntry` | 组件体 11 个 `useState`（第七刀 -4、第八刀 -5）、`useMarketActions` 收走四段 kit 装配 | 市场浏览 / 技能安装 / 连接器授权三条线已全部搬进 hook（v1.2.67 / v1.2.68） |
-| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **563 行**（文件 1192 行，前 669 行是渲染工厂）                                | 纯渲染已切完（三刀），四段 kit 装配进 `useMarketActions`（v1.2.68）        |
+| `lib/client/70-session-panel.js:670 SessionPanel`        | 面板体 **约 440 行**（文件 1107 行，前 669 行是渲染工厂）                            | 纯渲染切完（三刀）、四段 kit 装配进 `useMarketActions`（v1.2.68）、单域取数线进 `useSessionPanelDomain`（v1.2.70） |
 | `lib/client/50-settings.js:171 SettingsScreen`           | 约 940 行（文件 1108 行，仅 `VersionUpdateBlock` 是独立组件）                         | 还没动                                                                     |
 
 #### 4.3.1 已完成第一刀：`SessionPanel` 的三块无状态渲染（v1.2.61）
@@ -348,11 +348,47 @@ useMarketActions({
 
 两屏组件体 `useState` 16 → 11（胶囊）/ 16 → 12（工作台）；`SessionPanel` 面板体 618 → **563 行**。
 
+#### 4.3.1i 第九刀：`SessionPanel` 的单域取数线收成 `useSessionPanelDomain`（v1.2.70）
+
+第七、八刀把 `ComposerEntry` 切空之后，`SessionPanel` 里剩下的重复状态是**单域取数线**：`domain` state + `domainRef` 镜像、`runRemoteSearch`（远端搜索先 `domainLoading` 保住旧分组、失败 `domainFailed` 退 ready 带文案）、`retryGroup`（单库重试只带一个 provider id、合并去重、失败退 ready）、`refreshConnectorDomain`（停用表**无条件**回写、页签守卫、失败收场）与 `loadMore`（经 `createDomainPager` 注入 `readDomain`/`readLoadingMore`）——这些判据和第八刀收走的那批一样，只能靠整屏回放才测得到。这一刀把它们整线收进 `60-market-data.js` 的 `useSessionPanelDomain(input)`：
+
+```js
+useSessionPanelDomain({
+  sessionId,
+  tab,
+  providers,        // provider 状态（activeProviders 只读）
+  showNotice,       // 失败文案统一走 showNoticeOf(props, …, 'error')
+  readLoadingMore,  // () => loadingMore（分页防重入）
+  setLoadingMore,
+  onDisabledIds,    // 停用表回写注入（hook 不认识连接器线，同第七刀 onDisabledIds）
+})
+// → { domain, setDomain, runRemoteSearch, retryGroup, loadMore, refreshConnectorDomain }
+```
+
+四条刻意留下的判据：
+
+- **`domain` 的初始与首载都归组件体**：hook 只有 `domain` state，没有首载 effect——首载仍走面板体的单域取数 effect。这一刀只收「后续动作」，切面清晰、行为零变化。
+- **失败文案统一带 kind**：`showNoticeOf(props, message, kindOfNotice)` 扩成三参转发 kind；hook 里四处失败提示（搜索失败 / 加载更多失败 / 重试失败 / 连接器状态刷新失败）全部带 `'error'`——缺省 kind 会被 `noticeScope.show` 归一成 `'ok'`，错误会显示成绿色。
+- **`refreshConnectorDomain` 的停用表无条件回写**：经 `onDisabledIds` 注入（每帧 ref 转发），页签守卫（`tab === 'connector'` 才把取数结果灌进 `domain`）与回写（无条件）分开判——回写不属于连接器页签，属于「页面刚显示了停用开关」。
+- **`retryGroup` 走 `actions.retryGroup`**：渲染工厂 `createPanelRenderers` 的闭包里只有 `deps.actions`，组件体的局部 `retryGroup` 在渲染器闭包里是 `undefined`——`panel-renderers` 用例抓到的真实 `ReferenceError`。装配点把局部闭包挂进 actions（`retryGroup: retryGroup`）。
+
+两条测试侧的踩坑（写 hook 测试的既定模式补充）：
+
+- **同步 throw 的 stub 抓不到 loading 中间态**：`ui-harness` 的 `flush(rounds)` 只要 `dirty` 就继续跑到稳定，async 函数里的同步 throw 当轮就走完 catch → setState → 稳定。抓中间态要用**永不自动决**的 Promise（手动 release），`flush(1)` 停在 loading，release 后再 flush 到终态。
+- **hook 没有首载 effect，测试要先摆 ready 域**：依赖「先有一次成功取数」的测试直接 `setDomain(readyDomain({hasMore:true,page:1,total:4}))` + flush，再触发动作；pager 的 `hasMore !== true` 守卫会让初始 loading 域的第一次 `loadMore` 直接早退。
+
+全量跑出的 **7 条红全是旧静态守卫的锚点搬家**，不是行为回归：`test/connector-refresh-guard.test.mjs` 的 `refreshBlock` 锚与 `test/panel-load-more.test.mjs` 的 `pagerWiring` 锚原先钉在 70 分片（实现已搬进 60 分片 hook），测试改读新锚点、判据语义逐字保留（`pagerWiring` 用 `lastIndexOf` ——60 分片里 Composer 那份 `createDomainPager` 在前、面板这份在后）。文件头注释补一句 1.2.70 起注入搬进 hook。
+
+护栏在 `test/session-panel-domain.test.mjs`（新增 **11 条**）：远端搜索中间态保分组 + 失败收场、搜索成功换域、空库守卫、pager 三守卫（无下一页 / 域未落地 / 一家库都没启用）、`loadingMore` 防重入不重发、续页合并去重 + 失败提示、单库重试只带一个 provider id（URL 含 `provider=workbuddy`）+ 去重合并、重试失败退 ready 带 message、授权刷新 connector 页签写域 + 无条件停用表回写、切页签只写停用表不灌 domain、刷新失败提示；外加静态守卫（70 分片不许再有 `domainLoading(previous` / `mergeDomainGroups(previous.groups` 内联副本、60 分片必须定义 hook、90 分片必须导出 hook、渲染器重试入口必须走 `void actions.retryGroup(…)`）。
+
+`SessionPanel` 文件 1192 → **1107 行**（前 669 行渲染工厂不变，面板体 563 → 约 440 行）；`60-market-data.js` 1402 行（`useComposerMarket` + `useMarketActions` + `useSessionPanelDomain` 三个 hook 同文件分层）。产物 411363 bytes。基线抬到 1005 条静态声明 / `npm test` 1006 条（109 个用例文件）。
+
 #### 4.3.2 下一步候选
 
-- `SessionPanel` 剩下的 563 行里仍是真状态：`domain` / `tick` / `retryGroup` / 单域取数 effect / `loadMore` / `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce`（下一刀候选：`useSessionPanelDomain()` 收单域取数线，风险等级同第七/八刀）。
+- ~~`SessionPanel` 剩下的 563 行里仍是真状态：`domain` / `tick` / `retryGroup` / 单域取数 effect / `loadMore` / `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce`~~——第九刀已收走 `domain` / `retryGroup` / `loadMore` / `refreshConnectorDomain` / `runRemoteSearch` 整线；剩 `panelLoader` / `providerLoader` / `activeSwitcher` / `searchDebounce` / `tick`（已无独立成线的紧迫性，工作量与收益比前几刀差）。
 - `ComposerEntry` 剩余部分已没有可独立成线的装配（三条线都进了 hook），剩的是纯渲染与胶囊弹层接线。
 - `SettingsScreen`（4.3 表第三行）还没动。
+- 4.4 后端三文件的**只读切分**（不切行为）。
 
 **为什么值得拆**：现在无法单独测试任何一个交互，`hook-order` 用例只保住了「hook 不许写在条件 return 之后」这条底线。反证是已有的：`lib/client/80-picker-and-composer.js` 的锚点测量在 v1.2.25 抽成 `usePopoverAnchor` 之后，`test/popover-anchor.test.mjs` 才写得出来（Escape 关一次、点面板内部不关、点外面才关、收起摘监听、无 DOM 降级）。
 
@@ -482,3 +518,5 @@ node -p "require('./package.json').version" && grep -n "MIN_TESTS" scripts/quali
 | 2026-12-01 | v1.2.67（第四十二刀）：`ComposerEntry` 的「市场浏览线」收成 `60-market-data.js` 末尾的 `useComposerMarket({sessionId, providers, kind, showNotice, onDisabledIds})` 一处——domains/queryMap/categoryMap/loadingMore 四个 state、三镜像 ref、searchDebounce、loadDomain / domainPager / domainReloader、kind 首载 effect 整线搬走，判据逐字迁移（空库早退 ready、非 append 先 domainLoading 保住 groups、连接器停用表经 `onDisabledIds` 无条件回写、append 失败走提示条、非 append 失败无分组才让位错误页、deps 刻意不含注入 setter）。hook 放 60 分片不放新 55：依赖全在同文件，55 会倒置分片拼接顺序；卸载清理里 `searchDebounce.cancel()` 随线进 hook。`test/composer-market.test.mjs` 新增 9 条（首载守卫 / 空库早退 / 保 groups / 停用表覆盖 / 两种失败收场 / 防抖 cancel / 静态守卫），模式抄 `popover-anchor` 先例（loadClientModule + Probe + stubFetch）。组件体 useState 16 → 12。收口时 ESLint 抓出解构出的 `queryRef`/`categoryRef` 死别名，已删（hook 返回值保留）。基线抬到 988 条静态声明 / `npm test` 989 条（107 个用例文件），产物 401833 bytes。 |
 
 | 2026-12-01 | v1.2.68（第四十三刀）：两屏四段 kit 装配（inlineAuthKit / expertActions / skillActions / connectorAuthKit + inlineAuth/connectorAuth 两 state + 两镜像 ref + toggleConnector）收进 `60-market-data.js` 的 `useMarketActions(input)` 一处——第七刀切完市场浏览线后剩下的「技能安装线 + 连接器授权线」整线搬走；两屏差异只剩注入项（refresh 目标、labelOf、onAuthorized/onEnabled、readDisabledConnectors），判据逐字迁移。闭包注入全部经 ref 转发（kit 引用稳定但调最新闭包，两屏 deps 分叉 7 项 vs 6 项随之统一）；镜像 ref 不在返回面（ESLint 在产物里抓出解构死别名 7342/7343 行）。`test/market-actions-hook.test.mjs` 新增 6 条（授权槽读写 / 四类注入 / toggleConnector 全量替换 / kit 引用稳定 + ref 转发 / setBusy·setConfirm / 静态守卫），bootHook 模式踩坑记录：稳定 setter 必须定义在 Probe 外模拟 React setState 引用稳定、stub 的发起回执必须是 loginId 形状（`{done}` 形状被 readLoginStart 判失败清槽）。四条测试红根因全是测试自身，hook/kit 逻辑零改动。两屏 useState 16→11（胶囊）/16→12（工作台），SessionPanel 面板体 618→563 行。基线抬到 994 条静态声明 / `npm test` 995 条（108 个用例文件），产物 407112 bytes。 |
+| 2026-12-01 | v1.2.69（与第四十三刀同一提交）：v1.2.68 那轮 release 在打 tag 前中断，同一提交重发为 v1.2.69（两份 release 文档同在 e79c297），tgz 680326 bytes。 |
+| 2026-12-01 | v1.2.70（第四十四刀 = 4.3.1i 第九刀）：`SessionPanel` 单域取数线（domain state + 镜像 ref + runRemoteSearch + retryGroup + refreshConnectorDomain + domainPager 的 readDomain/readLoadingMore 注入）收进 `60-market-data.js` 的 `useSessionPanelDomain()` 一处——domain 初始与首载仍归组件体（零行为变化），hook 只收后续动作；`showNoticeOf` 扩三参转发 kind，hook 四处失败提示全部带 `'error'`（缺省会被归一成 ok 显示成绿色）；停用表回写经 `onDisabledIds` 无条件注入；`retryGroup` 必须走 `actions.retryGroup`（渲染工厂闭包里只有 deps.actions，组件体局部闭包进去是 undefined——panel-renderers 抓到的真实 ReferenceError）。`test/session-panel-domain.test.mjs` 新增 11 条；两条测试侧踩坑：同步 throw 的 stub 抓不到 loading 中间态（flush 会跑到稳定，要用永不自动决的 Promise + flush(1)）、hook 无首载 effect（依赖 ready 域的测试先 setDomain 摆状态）。全量跑出 7 条红全是旧静态守卫锚点搬家（connector-refresh-guard 的 refreshBlock 锚、panel-load-more 的 pagerWiring 锚从 70 分片改读 60 分片，判据语义逐字保留，lastIndexOf 区分同文件两份 createDomainPager）。SessionPanel 1192→1107 行（面板体 563→约 440）。基线抬到 1005 条静态声明 / `npm test` 1006 条（109 个用例文件），产物 411363 bytes。 |

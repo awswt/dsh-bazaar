@@ -50,12 +50,12 @@ function countCasesPerFile() {
   return out
 }
 
-test('the suite carries at least the 994 cases it arrived with', () => {
+test('the suite carries at least the 1005 cases it arrived with', () => {
   const perFile = countCasesPerFile()
   const total = Object.values(perFile).reduce((a, b) => a + b, 0)
   // 口径是「行首 test(/it( 的静态声明数」，比 node --test 报的条数少 1：有一处用例在循环里
   // 动态展开成两条。两个数字都只增不减，对账时按各自口径看。
-  assert.ok(total >= 994, `expected ≥994 declared cases, got ${total}`)
+  assert.ok(total >= 1005, `expected ≥1005 declared cases, got ${total}`)
 })
 
 test('every implementation directory keeps its 1.1 file inventory as a floor', () => {
@@ -311,6 +311,11 @@ const ENFORCED_BY_CONSTRUCTION = [
   // （refresh 目标、labelOf、onAuthorized/onEnabled、停用表来源），判据逐字迁移。
   // 镜像 ref 不在返回面（消费方只读 state，ESLint 抓过解构死别名）。
   'test/market-actions-hook.test.mjs',
+  // 1.2.70：会话面板的取数动作（domain state + 镜像 ref + 远端搜索 / 单库重试 /
+  // 授权后刷新连接器域）收进 60-market-data.js 的 useSessionPanelDomain() ——
+  // 第六刀（useComposerMarket）同款：守卫与收场判据只写一处，面板体只剩装配。
+  // 旧静态守卫（connector-refresh-guard / panel-load-more）锚点随实现搬家。
+  'test/session-panel-domain.test.mjs',
 ]
 
 test('新建与重写的文件都在 prettier 强制面内（含反向控制）', () => {

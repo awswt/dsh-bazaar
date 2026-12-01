@@ -25,16 +25,24 @@ import { fileURLToPath } from 'node:url'
  * 形如 `void actions.loadMore(body.tabNow)`。**判据不变**：调用点仍然必须把当前页签
  * 传进去，仍然不许零参。所以扫描口径从「按接收者名匹配」改成「按参数内容匹配」——
  * 谁调用不重要，参数里有没有页签才重要。
+ *
+ * 1.2.70 起面板侧的 pager 注入（`readDomain` / `readLoading` / `loadPage`）随取数
+ * 动作一起搬进了 `60-market-data.js` 的 `useSessionPanelDomain()`；同一文件里
+ * Composer 那份（按域分键的 map）在更早位置，注入扫描取**最后一个**注入块。
+ * 判据照旧：`readDomain(kindOfDomain)` 必须按 kind 校验当前页签。
  */
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const PANEL = path.join(root, 'lib', 'client', '70-session-panel.js')
+// 1.2.70 起会话面板的 pager 注入搬进了 `60-market-data.js` 的 `useSessionPanelDomain()`
+// （第十刀）。 Composer 那份（按域分键的 map）在同一个文件里更早的位置，所以扫描时
+// 取**最后一个** `return createDomainPager({` ——面板这份才是本文件守的对象。
 const PAGER = path.join(root, 'lib', 'client', '60-market-data.js')
 
 /** 从源码里切出 `createDomainPager({…})` 那一段注入（到对应的 `)` 为止足够用）。 */
 function pagerWiring(source) {
   const header = 'return createDomainPager({'
-  const start = source.indexOf(header)
+  const start = source.lastIndexOf(header)
   assert.notEqual(start, -1, 'createDomainPager 的注入不见了：要么改名，要么整段被删')
   const rest = source.slice(start + header.length)
   const end = rest.indexOf('onError:')
@@ -66,7 +74,7 @@ test('会话面板：「加载更多」必须把页签传进去，不能零参�
     (match) => match[0],
   )
   assert.notEqual(calls.length, 0, '一个 loadMore 调用点都没找到：判据失效了')
-  const result = audit(pagerWiring(source), calls)
+  const result = audit(pagerWiring(readFileSync(PAGER, 'utf8')), calls)
   assert.equal(
     result.callPassesKind,
     true,
@@ -75,7 +83,7 @@ test('会话面板：「加载更多」必须把页签传进去，不能零参�
 })
 
 test('会话面板：readDomain 按页签取值，并挡住跨域续页', () => {
-  const wiring = pagerWiring(readFileSync(PANEL, 'utf8'))
+  const wiring = pagerWiring(readFileSync(PAGER, 'utf8'))
   const result = audit(wiring, ['loadMore(tab)'])
   assert.equal(
     result.readDomainTakesKind,
@@ -100,7 +108,7 @@ test('pager 的签名与调用约定一致：loadMore 收 kind，readDomain 按 
 })
 
 test('反向控制：零参调用会被同一套判据判为不合格', () => {
-  const wiring = pagerWiring(readFileSync(PANEL, 'utf8'))
+  const wiring = pagerWiring(readFileSync(PAGER, 'utf8'))
   const oldCalls = ['void loadMore()']
   const result = audit(wiring, oldCalls)
   assert.equal(result.callWithoutKind, true, '零参判据抓不住 loadMore()，等于没有这条检查')

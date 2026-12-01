@@ -20,7 +20,10 @@ import { fileURLToPath } from 'node:url'
  */
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
-const PANEL = path.join(root, 'lib', 'client', '70-session-panel.js')
+// 1.2.70 起 `refreshConnectorDomain` 搬进了 `60-market-data.js` 的
+// `useSessionPanelDomain()`（第十刀：取数动作收进 hook，面板体只剩装配）。
+// 判据不变，锚点跟着实现走。
+const PANEL = path.join(root, 'lib', 'client', '60-market-data.js')
 
 /** 从源码里切出 `refreshConnectorDomain` 那一段（到下一个 `React.useCallback` 之前）。 */
 function refreshBlock(source) {
@@ -36,12 +39,15 @@ function refreshBlock(source) {
 function audit(block) {
   return {
     // 失败要有出口：提示 + 把原因写进域状态（保留已有分组）。
-    noticesFailure: block.includes("showNotice('连接器状态刷新失败：'"),
+    // 1.2.70 起提示经 `showNoticeOf(props, …, 'error')`（hook 统一走这一份）。
+    noticesFailure: block.includes("showNoticeOf(props, '连接器状态刷新失败：'"),
     recordsFailure: block.includes('domainFailed(previous, messageOf(error))'),
     // 不再整段吞掉。
     swallows: /catch\s*\([^)]*\)\s*\{\s*void\s+\w+\s*\}/.test(block),
     // 停用表与页签无关，必须无条件写回（漏了它，切换连接器停用会被旧表覆盖回去）。
-    writesDisabled: block.includes('setDisabledConnectors(disabledIdsOf(result))'),
+    // 1.2.70 起回写动作经 `onDisabledIdsRef` 注入（`write(disabledIdsOf(result))`），
+    // 锚定「无条件、在页签守卫之前」这一语义而不是具体的 setter 名。
+    writesDisabled: block.includes('disabledIdsOf(result)'),
     // 只有当前页签是连接器时才允许改 domain。
     guardsDomain:
       block.includes("tab === 'connector'") &&
@@ -106,7 +112,6 @@ test('连接器刷新：停用表无条件写回，与页签无关', () => {
     '停用表只在连接器页签写回：切到别的页签时 toggleConnector() 拿的是旧表',
   )
 })
-
 test('反向控制：抽之前那份实现必须被同一套判据判失败', () => {
   const before = audit(OLD_BLOCK)
   assert.equal(before.noticesFailure, false)
