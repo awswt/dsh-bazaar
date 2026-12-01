@@ -1,0 +1,6 @@
+fix: 登录资料双档探测失败原因不再被吞（第三十六刀）
+
+- lib/wb-login.js collectAccount：两档 profile 探测（catch continue / envelope undefined continue）收集失败记录，uid 为空的错误文案附「两次探测的失败记录：…」——旧行为把网络故障说成「上游没有返回账号资料」；空 data（fallback 语义）不算故障不记；
+- test/wb-login.test.mjs 新增 1 条钉死文案形状（第一档 200 空 data + 第二档 timeout，断言失败记录只剩第二档）；
+- 全局静态 catch 盘点 76 处：其余 75 处逐一甄别为合理降级（有注释/显式 throw/穷尽语义），留档不追；
+- 用例 1080→1081，MIN_TESTS/baseline 三处抬 1080。

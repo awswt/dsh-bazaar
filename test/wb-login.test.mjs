@@ -159,6 +159,26 @@ test('collectAccount refuses to invent a uid', async () => {
   )
 })
 
+test('collectAccount surfaces the transport failure when both endpoints die', async () => {
+  // 两档探测全挂（网络错）时，错误文案必须带上真实原因，而不是把故障说成
+  // 「上游没有返回账号资料」。第一档回 200 但空 data（fallback 语义，不算故障），
+  // 第二档网络错，失败记录应只剩第二档。
+  const fetchImpl = makeFetch(record => {
+    if (record.url.endsWith(`${API}/account`)) return { body: { code: 0, data: {} } }
+    if (record.url.endsWith(`${API}/login/account`)) return new Error('timeout after 10000ms')
+    return { body: { code: 0, data: {} } }
+  })
+  await assert.rejects(
+    () => collectAccount({ base: 'https://www.codebuddy.cn', accessToken: jwtToken({}), fetchImpl }),
+    error => {
+      assert.match(error.message, /无法识别这个账号/)
+      assert.match(error.message, /两次探测的失败记录/)
+      assert.match(error.message, /\/v2\/plugin\/login\/account timeout after 10000ms/)
+      return true
+    },
+  )
+})
+
 test('startLogin returns the upstream verification URL and the region it belongs to', async () => {
   const fetchImpl = makeFetch(() => ({
     body: { code: 0, data: { state: 'state-abc', authUrl: 'https://www.codebuddy.cn/login?platform=workbuddy&state=state-abc' } },
