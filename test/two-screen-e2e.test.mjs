@@ -1627,6 +1627,11 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
       true,
       '托管条目要标「豆包云端托管」，不能笼统说只能在豆包内使用',
     )
+    assert.equal(
+      ui.tree.findAll((node) => node.text.trim().includes('不向本机下发 MCP 端点')).length,
+      0,
+      '托管视图不应每行重复同一段原因，统一说明放在卡片底部',
+    )
     await ui.click('data-connector-collapse', 'workbuddy')
 
     // ③ 复制片段这类「让用户自己拼配置」的入口已经全删。
