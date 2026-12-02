@@ -1,48 +1,67 @@
 /**
- * 生成 lib/client.js：把 lib/client/ 下的分片按文件名排序后原样拼接。
+ * 构建 dist/client.js：经 esbuild 将 src/client/ 模块化 TS/CSS 源码打包为
+ * 符合 DSH 宿主 ModuleLoader 契约的单产物工厂脚本。
  *
- * ⚠️ `lib/client.js` 是生成物，不要手改。改代码改 `lib/client/` 里的分片，然后跑
- * `npm run build:client`（= `node scripts/build-client.mjs`）重新生成；提交前用
- * `node scripts/build-client.mjs --check` 或质量门确认产物与分片一致。
- *
- * 为什么是「直接 join('')」而不是套模板：分片是同一个 factory 体按顶层声明切开的
- * 连续字节，首片以 `window.__ModuleLoader__.load({` 开头、末片含 `return module.exports`，
- * 任何拼装装饰（banner、换行、缩进）都会改变产物字节。宿主按 client bundle 的
- * mtime/ctime/size 算 revision，产物一变就是一次重新加载，所以这里只做字节搬运。
- *
- * 零依赖：只用 node:fs / node:path / node:url。
- *
- * 用法：
- *   node scripts/build-client.mjs           写入 lib/client.js（内容已一致则不落盘）
- *   node scripts/build-client.mjs --check   只比较不写入；不一致时打印首个差异的行号
- *                                           与上下文，退出码 1；一致时退出码 0
+ * 纪律：
+ * - react / react-dom 必须保持 external，绝不打入产物；
+ * - 产物包裹为 window.__ModuleLoader__.load({ id: 'dsh-bazaar', factory: function (require) { ... } })；
+ * - 内容一致时不覆写磁盘文件（保持 mtime 稳定，避免宿主无谓重载）；
+ * - 支持 `--check` 只读一致性校验，打印首个差异行号与上下文。
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as esbuild from 'esbuild'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
-const FRAGMENT_DIR = path.join(root, 'lib', 'client')
-const OUTPUT_FILE = path.join(root, 'lib', 'client.js')
+export const CLIENT_ENTRY = path.join(root, 'src', 'client', 'index.ts')
+export const CLIENT_OUTPUT = path.join(root, 'dist', 'client.js')
+export const MODULE_ID = 'dsh-bazaar'
 
-/** 读分片并按文件名排序：两位数字前缀就是拼接顺序。 */
-export function readFragments(dir = FRAGMENT_DIR) {
-  return readdirSync(dir)
-    .filter((name) => name.endsWith('.js'))
-    .sort()
-    .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }))
+/** 在内存里将 src/client 打包为单产物字符串；`--check` 与测试共用同一管线。 */
+export async function buildClient(options = {}) {
+  const entry = typeof options.entry === 'string' ? options.entry : CLIENT_ENTRY
+  const result = await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: 'cjs',
+    platform: 'browser',
+    target: 'es2020',
+    external: ['react', 'react-dom'],
+    loader: { '.css': 'text' },
+    legalComments: 'none',
+    charset: 'utf8',
+    logLevel: 'silent',
+  })
+  const outputFile = result.outputFiles[0]
+  if (outputFile === undefined) {
+    throw new Error('esbuild produced no output for client bundle')
+  }
+  const inner = outputFile.text.replace(/\r\n/g, '\n').trimEnd()
+  const bundle = [
+    'window.__ModuleLoader__.load({',
+    `  id: '${MODULE_ID}',`,
+    '  factory: function (require) {',
+    '    var module = { exports: {} }',
+    '    var exports = module.exports',
+    inner,
+    '    return module.exports',
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+  const inputs = Object.keys(result.metafile?.inputs ?? {}).sort()
+  return {
+    bundle,
+    bytes: Buffer.byteLength(bundle, 'utf8'),
+    inputs,
+    metafile: result.metafile,
+  }
 }
 
-/** 在内存里拼出完整 bundle；`--check` 与用例都走这一条逻辑。 */
-export function buildClient(dir = FRAGMENT_DIR) {
-  const fragments = readFragments(dir)
-  return { fragments, bundle: fragments.map((fragment) => fragment.text).join('') }
-}
-
-/**
- * 逐行找首个差异，返回「行号 + 差异行前后各一行」的可读报告。
- * 与写入逻辑共用同一套比较：先纯文本相等判断，只有不等时才做逐行定位。
- */
+/** 逐行找首个差异，返回「行号 + 差异行前后各一行」的可读报告。 */
 export function describeDifference(expected, actual) {
   const expectedLines = expected.split('\n')
   const actualLines = actual.split('\n')
@@ -62,25 +81,24 @@ export function describeDifference(expected, actual) {
   }
   return [
     'client bundle is stale: first difference at line ' + (index + 1),
-    ...block('fragments → lib/client.js would be:', expectedLines),
-    ...block('current lib/client.js:', actualLines),
+    ...block('src/client → dist/client.js would be:', expectedLines),
+    ...block('current dist/client.js:', actualLines),
   ].join('\n')
 }
 
-function main(argv) {
-  const { fragments, bundle } = buildClient()
-  const bytes = Buffer.byteLength(bundle, 'utf8')
+async function main(argv) {
+  const { bundle, bytes, inputs } = await buildClient()
   const checkOnly = argv.includes('--check')
   let current
   try {
-    current = readFileSync(OUTPUT_FILE, 'utf8')
+    current = readFileSync(CLIENT_OUTPUT, 'utf8')
   } catch {
     current = null
   }
 
   if (current === bundle) {
     process.stdout.write(
-      'client bundle is up to date (' + fragments.length + ' fragments, ' + bytes + ' bytes)\n',
+      'client bundle is up to date (' + inputs.length + ' modules, ' + bytes + ' bytes)\n',
     )
     return 0
   }
@@ -88,9 +106,10 @@ function main(argv) {
     process.stdout.write(describeDifference(bundle, current === null ? '' : current) + '\n')
     return 1
   }
-  writeFileSync(OUTPUT_FILE, bundle, 'utf8')
+  mkdirSync(path.dirname(CLIENT_OUTPUT), { recursive: true })
+  writeFileSync(CLIENT_OUTPUT, bundle, 'utf8')
   process.stdout.write(
-    'client bundle written (' + fragments.length + ' fragments, ' + bytes + ' bytes)\n',
+    'client bundle written (' + inputs.length + ' modules, ' + bytes + ' bytes)\n',
   )
   return 0
 }
@@ -99,5 +118,5 @@ if (
   process.argv[1] !== undefined &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
 ) {
-  process.exitCode = main(process.argv.slice(2))
+  process.exitCode = await main(process.argv.slice(2))
 }
