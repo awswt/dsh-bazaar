@@ -39,7 +39,10 @@ export type OkEnvelope<T extends object = PlainObject> = {
 export type ResultEnvelope<T extends object = PlainObject> = OkEnvelope<T> | FailEnvelope
 
 export interface FsPromisesLike {
-  mkdir: (dir: string, options?: { recursive?: boolean; mode?: number }) => Promise<string | undefined>
+  mkdir: (
+    dir: string,
+    options?: { recursive?: boolean; mode?: number },
+  ) => Promise<string | undefined>
   readFile: {
     (file: string, encoding: BufferEncoding): Promise<string>
     (file: string): Promise<Buffer>

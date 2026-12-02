@@ -196,7 +196,9 @@ const OPTIONAL_SHAPES: Record<string, (value: unknown) => boolean> = {
     return typeof value === 'string' && value.length > 0
   },
   allowHosts(value) {
-    return Array.isArray(value) && value.every((host) => typeof host === 'string' && host.length > 0)
+    return (
+      Array.isArray(value) && value.every((host) => typeof host === 'string' && host.length > 0)
+    )
   },
   allowInsecureLoopback(value) {
     return typeof value === 'boolean'

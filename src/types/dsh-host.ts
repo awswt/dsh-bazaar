@@ -61,7 +61,9 @@ export interface CredentialRecord {
 }
 
 export interface CredentialsService {
-  get?: (name: string) => Promise<string | CredentialRecord | undefined> | string | CredentialRecord | undefined
+  get?: (
+    name: string,
+  ) => Promise<string | CredentialRecord | undefined> | string | CredentialRecord | undefined
   resolve?: (name: string) => Promise<string | undefined> | string | undefined
   has?: (name: string) => Promise<boolean> | boolean
   list?: () => Promise<Array<string | CredentialRecord>> | Array<string | CredentialRecord>
@@ -70,7 +72,9 @@ export interface CredentialsService {
   remove?: (name: string) => Promise<boolean | void> | boolean | void
   modifyRecord?: (
     name: string,
-    updater: (current: CredentialRecord | undefined) => CredentialRecord | undefined | null | Promise<CredentialRecord | undefined | null>,
+    updater: (
+      current: CredentialRecord | undefined,
+    ) => CredentialRecord | undefined | null | Promise<CredentialRecord | undefined | null>,
   ) => Promise<unknown>
 }
 
@@ -149,7 +153,10 @@ export interface HostContext {
   credentials?: CredentialsService
   loader?: LoaderService
   bazaar?: unknown
-  inject?: (deps: readonly string[], callback: (scoped: HostContext) => void | Disposer) => Disposer | void
+  inject?: (
+    deps: readonly string[],
+    callback: (scoped: HostContext) => void | Disposer,
+  ) => Disposer | void
   get?: <T = unknown>(name: string) => T | undefined
   provide?: (name: string, service: unknown) => void
   plugin?: (plugin: unknown, config?: unknown) => { dispose?: () => void } | Disposer | void

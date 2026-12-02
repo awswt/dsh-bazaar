@@ -79,9 +79,7 @@ export function readBody(
       }
       try {
         const parsed: unknown = JSON.parse(text)
-        resolve(
-          parsed !== null && typeof parsed === 'object' ? (parsed as PlainObject) : undefined,
-        )
+        resolve(parsed !== null && typeof parsed === 'object' ? (parsed as PlainObject) : undefined)
       } catch {
         resolve(undefined)
       }

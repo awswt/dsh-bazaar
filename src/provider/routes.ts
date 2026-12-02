@@ -87,7 +87,8 @@ export function registerProviderRoutes(
     }
   }
 
-  const wrap = (handler: (request: HttpRequest, response: HttpResponse) => Promise<void>): HttpHandler =>
+  const wrap =
+    (handler: (request: HttpRequest, response: HttpResponse) => Promise<void>): HttpHandler =>
     async (request, response) => {
       try {
         await handler(request, response)
@@ -250,8 +251,7 @@ export function registerProviderRoutes(
             return
           }
           const result = (await implementation({ ...body, providerId: pathProviderId })) as
-            | PlainObject
-            | undefined
+            PlainObject | undefined
           send(response, result?.ok === false ? 400 : 200, result ?? ok({}))
           return
         }

@@ -31,7 +31,9 @@ export interface ProviderRegistry {
   ) => Promise<OkEnvelope<{ provider: ProviderDeclarationProjection }> | FailEnvelope>
   unregister: (providerId: unknown) => Promise<OkEnvelope<{ providerId: string }> | FailEnvelope>
   list: () => ProviderDeclarationProjection[]
-  get: (providerId: unknown) => OkEnvelope<{ provider: ProviderDeclarationProjection }> | FailEnvelope
+  get: (
+    providerId: unknown,
+  ) => OkEnvelope<{ provider: ProviderDeclarationProjection }> | FailEnvelope
   getRecord: (providerId: unknown) => ProviderRecord | undefined
   ids: () => string[]
   declares: (

@@ -163,5 +163,7 @@ export function isAuthRequiredCode(code: unknown): boolean {
 export function isFailure(value: unknown): value is FailEnvelope {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
-  return record.ok === false && typeof record.code === 'string' && typeof record.message === 'string'
+  return (
+    record.ok === false && typeof record.code === 'string' && typeof record.message === 'string'
+  )
 }

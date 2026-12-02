@@ -16,8 +16,7 @@ export type AssertProviderIdResult = { ok: true; id: string } | FailEnvelope
 export type PathResult = { ok: true; path: string } | FailEnvelope
 export type CredentialNameResult = { ok: true; name: string } | FailEnvelope
 export type ResolvedCredentialNameResult =
-  | { ok: true; name: string; derived: boolean }
-  | FailEnvelope
+  { ok: true; name: string; derived: boolean } | FailEnvelope
 
 export interface ResolveCredentialNameInput {
   providerId?: unknown
