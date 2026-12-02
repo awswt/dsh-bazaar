@@ -2,7 +2,7 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
-**版本序列已重置**：旧 `1.x` JavaScript 架构（`1.0.0` – `1.2.114`）于 2026-12-02 整体退役，仓库从 `0.0.1` 重新起算（TypeScript 标准仓库）。旧版本的变动记录保留在文末「历史归档」，对应的 GitHub Release 与 Tag 已清除。
+**版本序列已重置**：旧 `1.x` JavaScript 架构（`1.0.0` – `1.2.114`，源码在 `lib/`）于 2026-12-02 整体退役，仓库从 `0.0.1` 重新起算（TypeScript 标准仓库）。旧版本的变动记录保留在文末「历史归档」，对应的 GitHub Release 与 Tag 已清除。
 
 逐版的安装包哈希、字节数与改动文件清单由 `npm run release` 生成在 `docs/releases/vX.Y.Z.md`，本文件只记变动本身。
 
@@ -19,7 +19,7 @@
 - **工程底座**：`tsconfig.json` / `build` / `client` / `test` 四份严格配置（`strict`、`noUncheckedIndexedAccess`、`verbatimModuleSyntax`、`erasableSyntaxOnly`），ESLint 10 + typescript-eslint 抑制基线清零，Prettier 覆盖全部 `src` / `test` / `scripts`。
 - **质量门升级**：`npm run check` 新增三份 tsconfig 类型检查与 `dist/client.js` 逐字节一致性校验，共 9 项全绿；`npm run typecheck` 会先编译服务端产物，保证 `test/` 对 `dist/` 的类型引用可解析。
 - **测试套件**：123 个 `.test.ts` / 1107 条用例全部迁移到 `test/`，对编译产物 `dist/` 运行；`layering`、`tool-def`、`client-build`、`dead-exports`、`hook-order`、`a11y-semantics`、`legacy-name-scan` 等静态守卫保留反向控制。
-- **历史清零**：删除 123 份 `docs/releases/v1.*.md`、122 个本地发布包目录，并清除远端全部旧 Release（121 个）与 Tag，从 `v0.0.1` 重新发版。
+- **历史清零**：删除 123 份 `docs/releases/v1.*.md`、122 个本地发布包目录，并清除远端 119 个旧 Release 与 121 个旧 Tag（`v1.0.6` / `v1.0.7` 为无 Release 的孤儿标签），从 `v0.0.1` 重新发版。
 
 ## 历史归档（旧 JavaScript 架构，已退役）
 
