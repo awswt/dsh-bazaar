@@ -6,8 +6,8 @@
 node examples/minimal-provider/index.mjs
 ```
 
-- 契约的机检实现在 [`lib/provider/contract.js`](../lib/provider/contract.js)（306 行），注册表在 [`lib/provider/registry.js`](../lib/provider/registry.js)（167 行），域入口判定在 [`lib/provider/dispatch.js`](../lib/provider/dispatch.js)（201 行），目录与凭据名推导在 [`lib/provider/paths.js`](../lib/provider/paths.js)（209 行）。
-- 对外只需要 import 一个入口：`dsh-bazaar/provider`（源码位置 [`lib/provider/index.js`](../lib/provider/index.js)）。它导出常量、错误码、`validateContract`、`createProviderRegistry`、`createDomainDispatcher`，**不是**第二条注册通道——运行期注册只走 `ctx.bazaar.providers.register`。
+- 契约的机检实现在 [`src/provider/contract`](../src/provider/contract)（306 行），注册表在 [`src/provider/registry`](../src/provider/registry)（167 行），域入口判定在 [`src/provider/dispatch`](../src/provider/dispatch)（201 行），目录与凭据名推导在 [`src/provider/paths`](../src/provider/paths)（209 行）。
+- 对外只需要 import 一个入口：`dsh-bazaar/provider`（源码位置 [`src/provider/index`](../src/provider/index)）。它导出常量、错误码、`validateContract`、`createProviderRegistry`、`createDomainDispatcher`，**不是**第二条注册通道——运行期注册只走 `ctx.bazaar.providers.register`。
 - 连接器域在 1.1.0 扩容（条目字段、热挂载、凭据模板、OAuth），设计与验收见 [`docs/connector-market.md`](connector-market.md)；本文件只描述**契约面**必须长什么样。
 
 ---
@@ -54,9 +54,9 @@ node examples/minimal-provider/index.mjs
 
 ### 1.2 `id` 的两种用途
 
-`id` 不只是标识符，它直接参与两处拼装，因此注册期与拼装期用的是**同一个正则**（`PROVIDER_ID_PATTERN`，两处都从 [`lib/provider/contract.js`](../lib/provider/contract.js) 取，不各抄一份）：
+`id` 不只是标识符，它直接参与两处拼装，因此注册期与拼装期用的是**同一个正则**（`PROVIDER_ID_PATTERN`，两处都从 [`src/provider/contract`](../src/provider/contract) 取，不各抄一份）：
 
-- **数据目录**：`<DSH_HOME>/bazaar/providers/<id>/`，其下三个子目录 `accounts` / `vault` / `cache`，外加连接器 store `connectors.json`。这四个落点由 [`providerLayout()`](../lib/provider/paths.js) 恒由 `providerId` 推导，**调用方不能指定目录**。
+- **数据目录**：`<DSH_HOME>/bazaar/providers/<id>/`，其下三个子目录 `accounts` / `vault` / `cache`，外加连接器 store `connectors.json`。这四个落点由 [`providerLayout()`](../src/provider/paths) 恒由 `providerId` 推导，**调用方不能指定目录**。
 - **凭据名**：默认 `BAZAAR_<UPPER_SNAKE(id)>_TOKEN`（连字符转下划线并大写）。
 
 第二道防线在 `safeJoin()`：即使注册被绕过、或调用方自己传了拼接片段，落点仍必须在该 provider 自己的子树内，锚点是 `providers/<id>` 而不是 `providers/`。绝对路径片段同样拦下（`escaped: true`）。`paths` 模块是**纯函数**：只算路径，绝不 `mkdir`、绝不读写——所以非法 id 不会在 `providers/` 下留下任何目录。
@@ -182,13 +182,13 @@ accountAction({ action, accountId?, region?, token?, loginId? })  // → { actio
 | 动作返回 | `{ ok, action, ...outcome }` | `{ ok, action, result, ...result }`：契约信封 `{ action, result }` 保留在 `result` 字段，同时把 `result` 的键平铺到顶层——兼容期双写，老调用方读到的字段名不变 |
 | 轮询快照 | 轮询成功时附 `accounts` | 同（`refresh` / `remove` 也附，`poll` 仅在带 `account` 时附） |
 | provider 定位 | 固定内置库 | 扁平路由固定 `deps.builtinProviderId`；分组路由必须显式带 `providerId` |
-| region 校验 | 路由层做一遍、服务对象再做一遍 | **只在服务对象**（`lib/wb-accounts.js` 的 `start()`）判定，路由不重复 |
+| region 校验 | 路由层做一遍、服务对象再做一遍 | **只在服务对象**（`src/core/wb-accounts.ts` 的 `start()`）判定，路由不重复 |
 
 判定口径：
 
 - 新代码一律走按 provider 分组的接口；扁平 `/accounts` 只为老调用方保留，不新增能力。
-- 扁平路由不再 import 任何内置库的私有服务对象——`test/layering.test.mjs` 里 `WEBUI_DEPS_BASELINE.upstream.accounts` 条目已随本次收口删除，**再出现 `deps.accounts` 一律按回归处理**（计数基线已归零，新增一处即红）。
-- 动词归一与信封双写都只在 `lib/webui.js` 的扁平两条路由里做；分组路由与域方法始终是 `login` + `{ action, result }`，不掺兼容分支。
+- 扁平路由不再 import 任何内置库的私有服务对象——`test/layering.test.ts` 里 `WEBUI_DEPS_BASELINE.upstream.accounts` 条目已随本次收口删除，**再出现 `deps.accounts` 一律按回归处理**（计数基线已归零，新增一处即红）。
+- 动词归一与信封双写都只在 `src/core/webui.ts` 的扁平两条路由里做；分组路由与域方法始终是 `login` + `{ action, result }`，不掺兼容分支。
 
 ### 2.6 声明了域但没有数据 ≠ 错误
 
@@ -216,7 +216,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 - **注销后同名重注册放行**，按全新注册处理；该会话的 `activeProviders` 里已不含它（需用户重新勾选）。
 - `onChange` 通知（`registered` / `unregistered`）用于让面板、路由、会话门控重算。监听器抛错不改变注册结果。
 
-内置 provider（`id: 'workbuddy'`，见 [`lib/providers/workbuddy/index.js`](../lib/providers/workbuddy/index.js)）在 `apply()` 里自注册，注册失败只记 `warn` 日志、不阻断宿主启动——一个上游库注册不上，不该让整个插件加载失败。
+内置 provider（`id: 'workbuddy'`，见 [`src/providers/workbuddy/index`](../src/providers/workbuddy/index)）在 `apply()` 里自注册，注册失败只记 `warn` 日志、不阻断宿主启动——一个上游库注册不上，不该让整个插件加载失败。
 
 ---
 
@@ -279,13 +279,13 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 未登录时的行为是契约的一部分：`expertMarket` 返 `BAZAAR_AUTH_MISSING` 信封（视图层折成 `status: 'error'` 分区），**不是**空列表——空列表会被读成「这个库没有专家」。`skillMarket` / `connectorMarket` 不依赖飞书凭据，未登录照常可用，这个非对称是上游事实，不是实现偷懒。
 
-`allowHosts` 的代价：`assertAllowedUrl` 只做 host 精确匹配、没有通配，所以 161 个连接器背后的 host 必须逐个硬编码进 `lib/providers/doubao/hosts.js`。上游新增连接器时要人工补清单；被拒时的报错会带具体 host，照着补即可。
+`allowHosts` 的代价：`assertAllowedUrl` 只做 host 精确匹配、没有通配，所以 161 个连接器背后的 host 必须逐个硬编码进 `src/providers/doubao/hosts`。上游新增连接器时要人工补清单；被拒时的报错会带具体 host，照着补即可。
 
 ---
 
 ## 6. 错误码表
 
-全部码名以 [`lib/provider/errors.js`](../lib/provider/errors.js) 的 `CODES` 为唯一清单（新增码必须先登记到那里，再回到本表）。前缀统一 `BAZAAR_`。
+全部码名以 [`src/provider/errors`](../src/provider/errors) 的 `CODES` 为唯一清单（新增码必须先登记到那里，再回到本表）。前缀统一 `BAZAAR_`。
 
 ### 契约与注册表
 
@@ -323,7 +323,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 ### 连接器
 
-已全部登记于 `lib/provider/errors.js`：
+已全部登记于 `src/provider/errors`：
 
 | 码 | 触发条件 |
 | --- | --- |
@@ -336,7 +336,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 ### 认证与凭据
 
-已全部登记于 `lib/provider/errors.js`：
+已全部登记于 `src/provider/errors`：
 
 | 码 | 触发条件 |
 | --- | --- |
@@ -348,7 +348,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 | `BAZAAR_CREDENTIAL_INVALID` | 令牌未过形状守卫（空串 / `[object Object]` / 未替换的 `${…}` / 控制符 / 超 8192 字节） |
 | `BAZAAR_LOGIN_EXPIRED` | 登录态过期，需要重新登录 |
 
-### OAuth（已登记于 `lib/provider/errors.js`）
+### OAuth（已登记于 `src/provider/errors`）
 
 | 码 | 触发条件 |
 | --- | --- |
@@ -370,7 +370,7 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 
 ## 7. 抄示例时最容易写错的三件事
 
-活样例在 [`examples/minimal-provider/`](../examples/minimal-provider/)（读本地 JSON、不联网、不登录，不进 `lib/`，也不进发布白名单）：
+活样例在 [`examples/minimal-provider/`](../examples/minimal-provider/)（读本地 JSON、不联网、不登录，不进 `src/`，也不进发布白名单）：
 
 ```bash
 node examples/minimal-provider/index.mjs

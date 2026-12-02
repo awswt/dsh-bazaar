@@ -1,5 +1,7 @@
 # dsh-bazaar
 
+> **升级提示（适用 1.2.x 老用户）**：本仓库已整体迁移为 TypeScript 标准架构并把版本序列重置为 `0.0.1`。插件内置的更新器按语义化版本比较，会把 `1.2.x` 视为「更高版本」而不再提示更新——请**手动重装一次** `dsh-bazaar-0.0.1.tgz`（`dsh plugin --profile <profile> add <tgz 路径>`）；此后 `0.0.2+` 恢复正常自更新。
+
 DeepSeek Harness（DSH）的**以会话为基本单位的多来源通用能力集市**。
 
 一个插件即可在当前会话中统一浏览、启用与管理多个上游市场提供的 **专家**、**技能（Skills）** 与 **MCP 连接器**，支持会话级即插即用与独立隔离，互不串扰。
@@ -39,13 +41,17 @@ DeepSeek Harness（DSH）的**以会话为基本单位的多来源通用能力�
 ### 安装方式
 
 ```bash
-# 从 GitHub 安装（推荐）
-dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
-
-# 从本地目录或安装包安装
-dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
+# 从 GitHub Release 安装包安装（推荐：包内已含编译好的 dist/ 与服务端类型声明）
 dsh plugin --profile <profile> add /absolute/path/to/dsh-bazaar-x.y.z.tgz
+
+# 从本地仓库目录安装（会触发 prepare 构建，需要仓库内 devDependencies：typescript / esbuild）
+dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
+
+# 直接从 GitHub 源码安装（同样走 prepare 构建；若宿主侧 pnpm 禁用了构建脚本会失败）
+dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
 ```
+
+> `dist/` 不入 git：仓库以 GitHub Release 的 `.tgz` 为标准分发形态，tgz 由 `npm run release` 在 `prepack` 中自动构建并上传。
 
 ### 插件内更新
 
@@ -191,8 +197,12 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-bazaar-x.y.z.tgz
 - **本地开发与检查命令**：
 
   ```bash
-  npm test                     # 运行全部测试
-  npm run check                # 运行全量质量门（EOL / 语法 / 全量测试 / ESLint / Prettier）
-  npm run build:client         # 修改 lib/client/ 分片后构建 lib/client.js
-  node scripts/e2e.mjs --plan ui  # 运行前端两屏离线端到端回放
+  npm test                     # 运行全部测试（123 个 test/*.test.ts，对 dist/ 产物验证）
+  npm run typecheck            # 三份 tsconfig 严格类型检查（先编译服务端到 dist/）
+  npm run build                # 构建 dist/：tsc 服务端产物 + esbuild 打包 dist/client.js
+  npm run check                # 全量质量门（EOL / 类型 / 产物一致性 / 语法 / 用例 / ESLint / Prettier）
+  node scripts/e2e.mjs --plan ui  # 前端两屏离线端到端回放
+  node scripts/e2e.mjs --source local  # 隔离 DSH_HOME 全链路（需本机 dsh CLI）
   ```
+
+  源码目录为 `src/`（`provider` 注册契约 / `core` 共享基建 / `providers` 上游实现 / `client` 前端模块 / `types` 宿主类型），编译产物与前端单产物都落在 `dist/`，不要手改 `dist/`。

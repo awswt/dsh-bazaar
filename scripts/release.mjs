@@ -84,6 +84,18 @@ function parseArgs(argv) {
   return options
 }
 
+/**
+ * 把 package.json 顶层的 version 换成 nextVersion。
+ *
+ * 允许「目标版本与当前一致」：首版 v0.0.1 的重置与发布是同一次操作，替换后字符串不变
+ * 并不代表锚点缺失，只有压根找不到 version 字段才该报错。
+ */
+function withVersion(raw, nextVersion) {
+  const pattern = /("version"\s*:\s*")[^"]+(")/
+  if (pattern.test(raw) === false) throw new Error('could not locate "version" in package.json')
+  return raw.replace(pattern, `$1${nextVersion}$2`)
+}
+
 function bumpVersion(version, kind) {
   const match = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(String(version).trim())
   if (match === null) throw new Error(`not a semver version: ${version}`)
@@ -510,9 +522,8 @@ async function main() {
     )
 
   out('\n[2/7] bump version')
-  const nextRaw = raw.replace(/("version"\s*:\s*")[^"]+(")/, `$1${nextVersion}$2`)
-  if (nextRaw === raw) throw new Error('could not locate "version" in package.json')
-  await writeFile(packagePath, nextRaw, 'utf8')
+  const nextRaw = withVersion(raw, nextVersion)
+  if (nextRaw !== raw) await writeFile(packagePath, nextRaw, 'utf8')
 
   const previous = previousTag()
   const commits = commitsSince(previous)
@@ -632,4 +643,5 @@ export {
   passwordOf,
   publishGithubRelease,
   pickPackedEntry,
+  withVersion,
 }

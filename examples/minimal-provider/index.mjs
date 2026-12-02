@@ -2,12 +2,12 @@
  * 最小可用 provider：契约的活样例（任务 2.7）。
  *
  * 这个文件的价值在于「能被真的注册进去、列举出来、按域派发」，而不是功能齐全：
- * 它只读同目录的 data/experts.json，**不联网、不登录、不写盘**，也不落在 lib/ 里
+ * 它只读同目录的 data/experts.json，**不联网、不登录、不写盘**，也不落在 src/ 里
  * （package.json 的 files 不含 examples，因此它不会随包发布）。
  *
  * 三个刻意的选择，抄的时候请照抄：
  * 1. 只声明 expertMarket。capabilities 是「我真的能提供什么」的声明，不是待办清单；
- *    声明了却没实现，注册期就会被 PROVIDER_IMPL_MISSING 挡下（见 lib/provider/contract.js）。
+ *    声明了却没实现，注册期就会被 PROVIDER_IMPL_MISSING 挡下（见 src/provider/contract）。
  *    未声明的域即使被调用，也由派发层统一回 BAZAAR_CAPABILITY_UNDECLARED。
  * 2. 失败一律返回 { ok:false, code, message }，绝不 throw。域方法的抛错会被边界层
  *    折成 BAZAAR_PROVIDER_THROWN，那等于把「我违约了」写进日志。

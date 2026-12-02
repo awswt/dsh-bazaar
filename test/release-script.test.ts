@@ -25,6 +25,7 @@ import {
   credentialManagerToken,
   passwordOf,
   pickPackedEntry,
+  withVersion,
 } from '../scripts/release.mjs'
 import { tapPassCount } from '../scripts/spawn-util.mjs'
 
@@ -89,6 +90,18 @@ test('the script exits 0 on a dry run even with a child process that writes to s
   assert.match(stdout, /^release \d+\.\d+\.\d+ -> \d+\.\d+\.\d+ \(patch\), \d+ test files$/m)
   assert.match(stdout, /dry run:/)
   assert.equal(stderr, '')
+})
+
+test('withVersion rewrites the anchor, tolerates an already-current version, and refuses a manifest without one', () => {
+  // 首版 v0.0.1 是「重置到 0.0.1 + 发布 0.0.1」一次做完：替换结果与原串相同并不代表锚点丢了。
+  const raw = JSON.stringify({ name: 'dsh-bazaar', version: '0.0.1' }, null, 2)
+  assert.equal(withVersion(raw, '0.0.1'), raw)
+  assert.match(withVersion(raw, '0.0.2'), /"version": "0\.0\.2"/)
+  // 反向控制：没有 version 字段必须报错，绝不静默产出一个没改版本的发布。
+  assert.throws(
+    () => withVersion(JSON.stringify({ name: 'dsh-bazaar' }), '0.0.1'),
+    /could not locate/,
+  )
 })
 
 test('bumpVersion walks patch, minor and major without inventing a prerelease', () => {

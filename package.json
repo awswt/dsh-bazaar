@@ -1,6 +1,6 @@
 {
   "name": "dsh-bazaar",
-  "version": "1.2.114",
+  "version": "0.0.1",
   "description": "Multi-provider marketplace plugin for DeepSeek Harness: provider registry, expert/skill/connector/account markets, session assistant panel.",
   "type": "module",
   "main": "./dist/index.js",
@@ -86,7 +86,7 @@
     "typecheck:server": "tsc -p tsconfig.build.json --noEmit",
     "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
     "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
-    "typecheck": "npm run typecheck:server && npm run typecheck:client && npm run typecheck:test",
+    "typecheck": "npm run build:server && npm run typecheck:client && npm run typecheck:test",
     "check": "node scripts/quality-gate.mjs",
     "lint": "eslint src scripts test --suppressions-location ./eslint-suppressions.json",
     "lint:live": "eslint src scripts test",
