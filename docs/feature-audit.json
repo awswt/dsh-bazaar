@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T08:20:51.496Z",
+  "generatedAt": "2026-12-02T08:26:17.309Z",
   "layer": "all",
   "command": "C:\\Users\\Administrator\\AppData\\Local\\Doubao\\User Data\\sandbox_runtime\\bases\\fa694f517e5995233c80a9a8db5212c2\\node\\node.exe E:\\DSH\\workspace\\dsh-bazaar\\scripts\\feature-audit.mjs --layer all --no-run --report docs/feature-audit.md",
   "summary": {
@@ -2140,13 +2140,13 @@
     },
     {
       "id": "F125",
-      "title": "专家/技能/连接器选择 + 真实对话使用",
+      "title": "专家/连接器选择 + 技能安装的真实使用",
       "layer": "real",
       "group": "N",
       "groupName": "真机集成",
       "files": [],
       "status": "PASS",
-      "reason": "真实 DSH 会话证据：E1 豆包 PPT 制作专家选择 toast=成功、状态 experts.doubao.id=3d6d1e04-d19f-4c0b-94e2-eadc9061a672/promptChars=379，下一条真实对话调用 bazaar_helper 返回“PPT 制作专家 / doubao”，并输出 10 页×3 要点大纲；E2 豆包数据分析师在独立会话计算均值 17.5、Q1 12、中位数 16、Q3 22、IQR 10、界 -3/37，人格生效；E3 WorkBuddy 程枢 promptChars=5705，真实回复 Agent 开发工程师方案；E5 关闭豆包后 POST /select 返回 400 BAZAAR_PROVIDER_REQUIRED，状态不写，重开后选择成功并回复 PPT 人格。S1 docx：真实安装点击成功，session state globalMode=all 且 globalSkills 中 docx enabled=true；真实生成 E:\\DSH\\workspace\\real-skill-docx.docx（38,563 bytes，SHA-256 DCEC76A0DFB7799F0720C59D0674FC6202070541CB2ADCE95E337C3BA15EEF7C，24 段落/1 表格/5 行 20 单元格），不是口述。连接器 C1 真实调用 mcp_connector_status 返回 2 条 MCP 连接；C2 真实调用 mcp__context7__resolve-library-id 与 mcp__context7__query-docs 返回 React useEffect 文档；C3 停用后 mcp_connector_status 变为 unknown tool，重启后恢复真实调用。现存边界：技能没有独立的会话级“选择/启用”按钮，按 globalMode=all 自动启用，S2 因此记 SKIP；E4 同会话退出后仍受历史上下文影响，新无专家会话负向对照已 PASS。截图见 .workbuddy/audit/conversation/e1-helper.png、e2-data-analyst-isolated4.png、e3-workbuddy-chengshu.png、e5-restored.png、s1-docx3.png、c1-mcp-status.png、c2-context7.png、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
+      "reason": "真实 DSH 会话证据：E1 豆包 PPT 制作专家选择 toast=成功、状态 experts.doubao.id=3d6d1e04-d19f-4c0b-94e2-eadc9061a672/promptChars=379，下一条真实对话调用 bazaar_helper 返回“PPT 制作专家 / doubao”，并输出 10 页×3 要点大纲；E2 豆包数据分析师在独立会话计算均值 17.5、Q1 12、中位数 16、Q3 22、IQR 10、界 -3/37，人格生效；E3 WorkBuddy 程枢 promptChars=5705，真实回复 Agent 开发工程师方案；E5 关闭豆包后 POST /select 返回 400 BAZAAR_PROVIDER_REQUIRED，状态不写，重开后选择成功并回复 PPT 人格。S1 docx：技能市场“安装”真实点击成功，落到工作区 E:\\DSH\\workspace\\.dsh\\skills\\docx\\SKILL.md（5,285 bytes）；session skills.globalMode=all、globalNames=[]，S1 contextTimeline 出现 cat=skill/tool=skill，usedSkills 中 docx=true；真实生成 E:\\DSH\\workspace\\real-skill-docx.docx（38,563 bytes，SHA-256 DCEC76A0DFB7799F0720C59D0674FC6202070541CB2ADCE95E337C3BA15EEF7C，24 段落/1 表格/5 行 20 单元格），不是口述。连接器 C1 真实调用 mcp_connector_status 返回 2 条 MCP 连接；C2 真实调用 mcp__context7__resolve-library-id 与 mcp__context7__query-docs 返回 React useEffect 文档；C3 停用后 mcp_connector_status 变为 unknown tool，重启后恢复真实调用。现存边界：技能没有独立的会话级“选择/启用”按钮，按 globalMode=all 自动启用，S2 因此记 SKIP；E4 同会话退出后仍受历史上下文影响，新无专家会话负向对照已 PASS。截图见 .workbuddy/audit/conversation/e1-helper.png、e2-data-analyst-isolated4.png、e3-workbuddy-chengshu.png、e5-restored.png、s1-docx3.png、c1-mcp-status.png、c2-context7.png、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
     },
     {
       "id": "F126",
@@ -2687,7 +2687,7 @@
       "F125": {
         "status": "PASS",
         "ok": true,
-        "evidence": "真实 DSH 会话证据：E1 豆包 PPT 制作专家选择 toast=成功、状态 experts.doubao.id=3d6d1e04-d19f-4c0b-94e2-eadc9061a672/promptChars=379，下一条真实对话调用 bazaar_helper 返回“PPT 制作专家 / doubao”，并输出 10 页×3 要点大纲；E2 豆包数据分析师在独立会话计算均值 17.5、Q1 12、中位数 16、Q3 22、IQR 10、界 -3/37，人格生效；E3 WorkBuddy 程枢 promptChars=5705，真实回复 Agent 开发工程师方案；E5 关闭豆包后 POST /select 返回 400 BAZAAR_PROVIDER_REQUIRED，状态不写，重开后选择成功并回复 PPT 人格。S1 docx：真实安装点击成功，session state globalMode=all 且 globalSkills 中 docx enabled=true；真实生成 E:\\DSH\\workspace\\real-skill-docx.docx（38,563 bytes，SHA-256 DCEC76A0DFB7799F0720C59D0674FC6202070541CB2ADCE95E337C3BA15EEF7C，24 段落/1 表格/5 行 20 单元格），不是口述。连接器 C1 真实调用 mcp_connector_status 返回 2 条 MCP 连接；C2 真实调用 mcp__context7__resolve-library-id 与 mcp__context7__query-docs 返回 React useEffect 文档；C3 停用后 mcp_connector_status 变为 unknown tool，重启后恢复真实调用。现存边界：技能没有独立的会话级“选择/启用”按钮，按 globalMode=all 自动启用，S2 因此记 SKIP；E4 同会话退出后仍受历史上下文影响，新无专家会话负向对照已 PASS。截图见 .workbuddy/audit/conversation/e1-helper.png、e2-data-analyst-isolated4.png、e3-workbuddy-chengshu.png、e5-restored.png、s1-docx3.png、c1-mcp-status.png、c2-context7.png、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
+        "evidence": "真实 DSH 会话证据：E1 豆包 PPT 制作专家选择 toast=成功、状态 experts.doubao.id=3d6d1e04-d19f-4c0b-94e2-eadc9061a672/promptChars=379，下一条真实对话调用 bazaar_helper 返回“PPT 制作专家 / doubao”，并输出 10 页×3 要点大纲；E2 豆包数据分析师在独立会话计算均值 17.5、Q1 12、中位数 16、Q3 22、IQR 10、界 -3/37，人格生效；E3 WorkBuddy 程枢 promptChars=5705，真实回复 Agent 开发工程师方案；E5 关闭豆包后 POST /select 返回 400 BAZAAR_PROVIDER_REQUIRED，状态不写，重开后选择成功并回复 PPT 人格。S1 docx：技能市场“安装”真实点击成功，落到工作区 E:\\DSH\\workspace\\.dsh\\skills\\docx\\SKILL.md（5,285 bytes）；session skills.globalMode=all、globalNames=[]，S1 contextTimeline 出现 cat=skill/tool=skill，usedSkills 中 docx=true；真实生成 E:\\DSH\\workspace\\real-skill-docx.docx（38,563 bytes，SHA-256 DCEC76A0DFB7799F0720C59D0674FC6202070541CB2ADCE95E337C3BA15EEF7C，24 段落/1 表格/5 行 20 单元格），不是口述。连接器 C1 真实调用 mcp_connector_status 返回 2 条 MCP 连接；C2 真实调用 mcp__context7__resolve-library-id 与 mcp__context7__query-docs 返回 React useEffect 文档；C3 停用后 mcp_connector_status 变为 unknown tool，重启后恢复真实调用。现存边界：技能没有独立的会话级“选择/启用”按钮，按 globalMode=all 自动启用，S2 因此记 SKIP；E4 同会话退出后仍受历史上下文影响，新无专家会话负向对照已 PASS。截图见 .workbuddy/audit/conversation/e1-helper.png、e2-data-analyst-isolated4.png、e3-workbuddy-chengshu.png、e5-restored.png、s1-docx3.png、c1-mcp-status.png、c2-context7.png、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
       },
       "F126": {
         "status": "PASS",
