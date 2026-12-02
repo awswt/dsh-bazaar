@@ -158,13 +158,40 @@ function pickPackedEntry(parsed) {
   return first !== null && typeof first === 'object' ? first : undefined
 }
 
+/**
+ * 从 `npm pack --json` 的整段输出里取 JSON。
+ *
+ * prepack 会先跑 `npm run build`，构建脚本自己的 stdout（如 build-client 的
+ * "client bundle written (...)"）会排在 JSON 前面，直接 `JSON.parse` 必崩。
+ * 这里先按整体解析，失败再逐行寻找第一个以 `[` / `{` 开头的行作为 JSON 起点。
+ */
+function parsePackJson(output) {
+  const attempt = (text) => {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+  const direct = attempt(output)
+  if (direct !== undefined) return direct
+  const lines = output.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const head = lines[index]?.trimStart()[0]
+    if (head !== '[' && head !== '{') continue
+    const parsed = attempt(lines.slice(index).join('\n').trim())
+    if (parsed !== undefined) return parsed
+  }
+  throw new Error(`npm pack --json did not emit parseable JSON: ${output.slice(0, 400)}`)
+}
+
 /** 只有本包的 tgz 是对外产物；别把 npm pack 顺带打出来的日志当文件。 */
 async function packTarball(version, outDir) {
   await rm(outDir, { recursive: true, force: true })
   await mkdir(outDir, { recursive: true })
   const pack = npmInvocation(['pack', '--pack-destination', outDir, '--json'])
   const output = run(pack.command, pack.args, { capture: true })
-  const parsed = JSON.parse(output)
+  const parsed = parsePackJson(output)
   // npm 的 --json 输出形状随版本变过：老版本是数组（`[{filename}]`），
   // npm 12 起是「包名 → 产物」的对象映射（`{"dsh-bazaar": {filename}}`）。
   // 只认数组会在升级 npm 之后报 "did not report a filename" —— 产物其实已经打出来了，
@@ -643,5 +670,6 @@ export {
   passwordOf,
   publishGithubRelease,
   pickPackedEntry,
+  parsePackJson,
   withVersion,
 }

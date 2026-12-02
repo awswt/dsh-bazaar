@@ -25,6 +25,7 @@ import {
   credentialManagerToken,
   passwordOf,
   pickPackedEntry,
+  parsePackJson,
   withVersion,
 } from '../scripts/release.mjs'
 import { tapPassCount } from '../scripts/spawn-util.mjs'
@@ -408,4 +409,24 @@ test('pickPackedEntry 认得 npm pack --json 的两种历史形状', () => {
   assert.equal(pickPackedEntry(null), undefined)
   assert.equal(pickPackedEntry('dsh-bazaar-1.2.7.tgz'), undefined)
   assert.equal(pickPackedEntry({ 'dsh-bazaar': 'nope' }), undefined)
+})
+
+test('parsePackJson 跳过 prepack 构建日志，仍能取到 npm pack 的 JSON', () => {
+  // 真事故：prepack 先跑 build，build-client 的 stdout 排在 JSON 前面，直接 parse 必崩。
+  const arrayShape = '[{"filename":"dsh-bazaar-0.0.1.tgz"}]'
+  assert.deepEqual(
+    parsePackJson(`client bundle written (38 modules, 272955 bytes)\n${arrayShape}`),
+    [{ filename: 'dsh-bazaar-0.0.1.tgz' }],
+  )
+  const objectShape = '{"dsh-bazaar":{"filename":"dsh-bazaar-0.0.1.tgz"}}'
+  assert.deepEqual(parsePackJson(`> dsh-bazaar@0.0.1 prepack\n> npm run build\n${objectShape}`), {
+    'dsh-bazaar': { filename: 'dsh-bazaar-0.0.1.tgz' },
+  })
+  // 纯 JSON 仍走快速路径。
+  assert.deepEqual(parsePackJson(arrayShape), [{ filename: 'dsh-bazaar-0.0.1.tgz' }])
+  // 完全没有 JSON 时给出可诊断的错误，不猜文件名。
+  assert.throws(
+    () => parsePackJson('client bundle written (38 modules)'),
+    /did not emit parseable JSON/,
+  )
 })
