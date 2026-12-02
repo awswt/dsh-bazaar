@@ -126,7 +126,7 @@ test('client primary button no longer relies on the flipping brand token', async
   const block = source.slice(primaryStart, primaryEnd)
   assert.equal(block.includes('--dsw-alias-brand-primary'), false)
   assert.equal(block.includes('--dsw-alias-label-primary'), true)
-  assert.equal(block.includes('--dsw-alias-bg-layer-2'), true)
+  assert.equal(block.includes('--dsw-alias-label-primary-foreground'), true)
 })
 
 test('profile dir resolves from --profile argv even under pnpm realpath', async () => {

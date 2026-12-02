@@ -296,4 +296,9 @@ test('样式表不写死颜色，只消费宿主 alias 令牌（深色模式靠 
   for (const token of ['--bz-bg-alt:var(--dsw-alias-', '--bz-ok-bg:', '--bz-danger-bg:']) {
     assert.ok(css.includes(token), `${token} must derive from host aliases`)
   }
+  assert.match(
+    css,
+    /\.bz-btn--primary\{[^}]*color:var\(--dsw-alias-label-primary-foreground/,
+    '主按钮前景必须与 label-primary 配对；bg-layer-2 在暗色主题下是半透明深色，文字会不可读',
+  )
 })
