@@ -17,7 +17,7 @@
 //    server 名在同一份 patch 里互相覆盖。注意 `buildPatchSnippet` 的 `dz_` 只是「手工粘贴
 //    片段」用的名字，真正挂载时 server name 由 provisioner 的 `serverNameFor` 派生（`bz_` 前缀）。
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -43,6 +43,26 @@ function fixtureOf(id) {
   const found = CONNECTORS.find((item) => item.connector_id === id)
   assert.notEqual(found, undefined, '夹具里没有连接器 ' + id)
   return found
+}
+
+/**
+ * type=1 但不带 mcp_config 的普通条目。真实目录里这类有 17 条，详情接口
+ * 有可能补回端点；这里用于「详情也没有端点」的兜底分支，不能拿 type=2 的
+ * 云端托管条目冒充——那类条目已经在查询层被过滤，根本到不了动作层。
+ */
+function missingConfigConnector() {
+  const item = {
+    ...fixtureOf(NOTION),
+    connector_id: 'missing-config',
+    display_name: '缺端点普通连接器',
+    type: 1,
+  }
+  delete item.mcp_config
+  return item
+}
+
+function pagesOf(connectors) {
+  return [[{ plugin_id: 'p1', display_name: '办公', vendor_name: 'doubao', connectors }]]
 }
 
 const NOTION = '356238339842'
@@ -304,15 +324,20 @@ test('buildPatchSnippet 对空 id 回落 dz_connector，不产出 dz_ 空名', (
   assert.match(built.snippet, /transport: streamable-http/)
 })
 
-test('listConnectors 把 3 条夹具全列出来，并给出 source=live', async () => {
+test('listConnectors 只列本机可操作条目，type=2 云端托管在查询层就被过滤', async () => {
   const domain = domainOf()
   const outcome = await domain.listConnectors({})
   assert.equal(outcome.ok, true)
-  assert.equal(outcome.items.length, 3)
-  assert.equal(outcome.total, 3)
+  assert.equal(outcome.items.length, 2, '夹具 3 条里只有 2 条能挂，type=2 不应出现在列表')
+  assert.equal(outcome.total, 2)
   assert.equal(outcome.source, 'live')
+  assert.equal(
+    outcome.items.some((item) => item.id === WECOM),
+    false,
+    '企业微信是 type=2 云端托管，不能出现在可操作列表里',
+  )
   const states = outcome.items.map((item) => item.state).sort()
-  assert.deepEqual(states, ['connectable', 'connectable', 'needs-config'])
+  assert.deepEqual(states, ['connectable', 'connectable'])
   assert.deepEqual(outcome.categories, ['办公'])
 })
 
@@ -322,15 +347,41 @@ test('listConnectors 的 query 只匹配展示字段，status 按 stateKey 与 e
   assert.equal(byQuery.items.length, 1)
   assert.equal(byQuery.items[0].id, NOTION)
 
-  const byState = await domain.listConnectors({ status: 'needs-config' })
-  assert.equal(byState.items.length, 1)
-  assert.equal(byState.items[0].id, WECOM)
+  // 云端托管条目即使按名字搜也搜不到——列表层没有它。
+  const byHostedName = await domain.listConnectors({ query: 'wecom' })
+  assert.equal(byHostedName.items.length, 0)
 
-  // 没有已装条目时 enabled 全为 false，所以 enabled 筛出 0 条、disabled 筛出 3 条。
+  // 没有已装条目时 enabled 全为 false，所以 enabled 筛出 0 条、disabled 筛出 2 条。
   const enabled = await domain.listConnectors({ status: 'enabled' })
   assert.equal(enabled.items.length, 0)
   const disabled = await domain.listConnectors({ status: 'disabled' })
-  assert.equal(disabled.items.length, 3)
+  assert.equal(disabled.items.length, 2)
+})
+
+test('旧缓存里残留的云端托管条目也会在读取时被过滤', async () => {
+  const dir = await tempDir('bz-doubao-cache-filter-')
+  const cached = [describeConnector(fixtureOf(NOTION), {}), describeConnector(fixtureOf(WECOM), {})]
+  writeFileSync(
+    path.join(dir, 'connectors.json'),
+    JSON.stringify({ items: cached, savedAt: Date.now() }),
+    'utf8',
+  )
+  const domain = createDoubaoConnectors({
+    http: fakeHttp({
+      failWith: { ok: false, code: 'BAZAAR_MARKET_UNAVAILABLE', message: 'offline' },
+    }),
+    paths: { cache: dir },
+  })
+  const outcome = await domain.listConnectors({})
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.source, 'cache')
+  assert.equal(outcome.items.length, 1)
+  assert.equal(outcome.items[0].id, NOTION)
+  assert.equal(
+    outcome.items.some((item) => item.providerHosted === true),
+    false,
+    '缓存不是免检通道：旧 providers 数据同样不能把云端托管漏出来',
+  )
 })
 
 test('多页市场轴要翻完：游标读 next_page_token，漏读会只剩第一页', async () => {
@@ -433,41 +484,50 @@ test('connect 把连接器真的挂进宿主：server name 走 provisioner 派�
   assert.equal('Authorization' in (call.spec.headers ?? {}), false)
 })
 
-test('connect 对没有 mcp_config 的连接器直接拒绝，并说清只能去豆包客户端用', async () => {
+test('云端托管条目被查询层过滤后，直接 action 也找不到它', async () => {
   const provisioner = fakeProvisioner()
   const domain = domainOf({ provisioner })
   const outcome = await domain.connectorAction({ action: 'connect', connectorId: WECOM })
   assert.equal(outcome.ok, false)
-  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
-  assert.match(outcome.message, /没有可用的 mcp_config/)
+  assert.equal(outcome.code, 'BAZAAR_CONNECTOR_NOT_FOUND')
   assert.equal(provisioner.calls.length, 0, '不可挂载的条目不该被写进宿主')
 })
 
 test('connect 会用详情接口补端点：目录没下发、详情下发时仍能挂载', async () => {
   const provisioner = fakeProvisioner()
+  // type=1 的普通 MCP，目录漏了 mcp_config；type=2 的云端托管不在这个兜底范围里。
+  const noEndpoint = {
+    ...fixtureOf(NOTION),
+    connector_id: 'detail-only',
+    display_name: '详情补端点',
+    type: 1,
+  }
+  delete noEndpoint.mcp_config
   const domain = domainOf({
     provisioner,
+    pages: [
+      [{ plugin_id: 'p1', display_name: '办公', vendor_name: 'doubao', connectors: [noEndpoint] }],
+    ],
     detail: {
       connector: {
-        connector_id: WECOM,
-        display_name: '企业微信',
+        connector_id: 'detail-only',
+        display_name: '详情补端点',
         auth_type: 2,
         mcp_config: {
-          endpoint: 'https://mcp.wecom.example/mcp',
+          endpoint: 'https://mcp.detail-only.example/mcp',
           transport_type: 1,
-          server_name: 'wecom',
+          server_name: 'detail-only',
         },
       },
     },
   })
-  const outcome = await domain.connectorAction({ action: 'connect', connectorId: WECOM })
+  const outcome = await domain.connectorAction({ action: 'connect', connectorId: 'detail-only' })
   assert.equal(outcome.ok, true, '详情有端点时应该挂载：' + outcome.message)
   assert.equal(outcome.done, true)
   const call = provisioner.calls.find((row) => row.op === 'connect')
   assert.notEqual(call, undefined)
-  assert.equal(call.spec.url, 'https://mcp.wecom.example/mcp')
+  assert.equal(call.spec.url, 'https://mcp.detail-only.example/mcp')
   assert.equal(call.spec.transport, 'streamable-http')
-  // 目录说 providerHosted 不代表永远不能挂：详情一旦给端点，就按可挂载处理。
   assert.equal(
     call.spec.headers?.Authorization,
     undefined,
@@ -591,8 +651,11 @@ test('action=authorize 遇到扫码型（无链接但有 attempt_id）交出会�
 })
 
 test('action=authorize 对没有 mcp_config 也没有链接的连接器直接报不支持', async () => {
-  const domain = domainOf()
-  const outcome = await domain.connectorAction({ action: 'authorize', connectorId: WECOM })
+  const domain = domainOf({ pages: pagesOf([missingConfigConnector()]) })
+  const outcome = await domain.connectorAction({
+    action: 'authorize',
+    connectorId: 'missing-config',
+  })
   assert.equal(outcome.ok, false)
   assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
   assert.equal(outcome.state, 'needs-config')
@@ -660,8 +723,11 @@ test('action=copy-config 对有端点的连接器返回片段，authHint 取自�
 })
 
 test('action=copy-config 对 needs-config 的连接器报不支持，并带上原因', async () => {
-  const domain = domainOf()
-  const outcome = await domain.connectorAction({ action: 'copy-config', connectorId: WECOM })
+  const domain = domainOf({ pages: pagesOf([missingConfigConnector()]) })
+  const outcome = await domain.connectorAction({
+    action: 'copy-config',
+    connectorId: 'missing-config',
+  })
   assert.equal(outcome.ok, false)
   assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
   assert.equal(outcome.state, 'needs-config')
@@ -720,7 +786,7 @@ test('上游失败但内存里有旧值时返 stale，而不是「没有连接�
   const http = fakeHttp()
   const domain = createDoubaoConnectors({ http })
   const first = await domain.listConnectors({})
-  assert.equal(first.items.length, 3)
+  assert.equal(first.items.length, 2)
 
   // 把上游切成全失败，再强制重拉。
   http.post = async () => ({ ok: false, code: 'BAZAAR_MARKET_UNAVAILABLE', message: '上游 502' })
@@ -728,7 +794,7 @@ test('上游失败但内存里有旧值时返 stale，而不是「没有连接�
   assert.equal(stale.ok, true)
   assert.equal(stale.source, 'stale')
   assert.equal(stale.stale, true)
-  assert.equal(stale.items.length, 3)
+  assert.equal(stale.items.length, 2)
   assert.match(stale.warning, /502/)
 })
 
@@ -752,7 +818,7 @@ test('磁盘缓存跨实例复用：第二个实例一次上游都不打', async
   const b = createDoubaoConnectors({ http: httpB, paths: { cache: cacheDir } })
   const second = await b.listConnectors({})
   assert.equal(second.source, 'cache')
-  assert.equal(second.items.length, 3)
+  assert.equal(second.items.length, 2)
   assert.equal(httpB.calls.length, 0)
 })
 

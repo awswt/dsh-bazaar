@@ -1604,35 +1604,23 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
       '没有 mcp_config 的条目不该给「授权」按钮',
     )
 
-    // ②-2 云端托管是独立视图：点开后只列托管条目，不能把它追加在 321 条
-    // 可操作条目后面——默认 5 行/展开 50 行时永远滚不到。
-    assert.notEqual(
+    // ②-2 云端托管不再出现在设置页：没有「显示云端托管」入口，也不占计数与列表。
+    assert.equal(
       ui.find('data-connector-hosted', 'workbuddy'),
       null,
-      '有云端托管条目时必须给「显示云端托管」入口',
+      '设置页不再给云端托管入口——不可操作的条目不该展示',
     )
-    await ui.click('data-connector-hosted', 'workbuddy')
     assert.equal(
       ui.texts().includes('企业微信托管'),
+      false,
+      'providerHosted 条目必须被过滤掉，不能出现在任何一行',
+    )
+    assert.equal(ui.texts().includes('豆包云端托管'), false)
+    assert.equal(
+      ui.texts().includes('已连接 0 · 可操作 2'),
       true,
-      '点「显示云端托管」后必须真的列出托管条目',
+      '计数要按过滤后的可操作条目算，云端 22 项不占名额',
     )
-    assert.equal(
-      ui.find('data-connect-connector', 'workbuddy:notion'),
-      null,
-      '云端托管视图不应混入普通可连接条目',
-    )
-    assert.equal(
-      ui.texts().includes('豆包云端托管'),
-      true,
-      '托管条目要标「豆包云端托管」，不能笼统说只能在豆包内使用',
-    )
-    assert.equal(
-      ui.tree.findAll((node) => node.text.trim().includes('不向本机下发 MCP 端点')).length,
-      0,
-      '托管视图不应每行重复同一段原因，统一说明放在卡片底部',
-    )
-    await ui.click('data-connector-collapse', 'workbuddy')
 
     // ③ 复制片段这类「让用户自己拼配置」的入口已经全删。
     assert.equal(
