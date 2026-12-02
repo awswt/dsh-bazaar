@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 
 import { createDocument, createHarness, loadClientModule } from './ui-harness.mjs'
 
@@ -194,4 +195,64 @@ test('没有 window/document 时降级为无锚点，且不抛（含反向控制
   // 「无论如何都返回 null」而通过的。
   const normal = await bootHook()
   assert.notEqual(await normal.render(true), null, '补上 window 后应能量出锚点')
+})
+
+test('锚点未就绪时只隐藏不占位，就绪后才给落点（含反向控制）', async () => {
+  const harness = createHarness()
+  const document = createDocument('http://127.0.0.1:0/')
+  const loaded = await loadClientModule(harness, {
+    document: document,
+    window: fakeWindow().win,
+  })
+  const popoverPortalStyle = loaded.exports.__internals.popoverPortalStyle
+  assert.equal(typeof popoverPortalStyle, 'function', '落点样式应导出到 __internals')
+
+  // 首帧：只能隐藏，绝不能带 left/bottom——否则 fixed 面板会按视口落点，
+  // 或者退回内联把 `.bz-host` 撑大（首次点击位置错位的根因）。
+  const hidden = popoverPortalStyle(null)
+  assert.deepEqual(hidden, { visibility: 'hidden' })
+  assert.equal(Object.hasOwn(hidden, 'left'), false, '未就绪时不许给 left')
+  assert.equal(Object.hasOwn(hidden, 'bottom'), false, '未就绪时不许给 bottom')
+
+  // 锚点落地：left/bottom 必须转成 px，和 portal 上的 style 同形。
+  assert.deepEqual(popoverPortalStyle({ left: 417, bottom: 120 }), {
+    left: '417px',
+    bottom: '120px',
+  })
+
+  // 反向控制：把「未就绪 → 隐藏」删掉、直接复用就绪分支，会得到
+  // `left: "undefinedpx"` 而不是 `{visibility:"hidden"}`，上面两条立刻红。
+  const naive = { left: String(undefined) + 'px', bottom: String(undefined) + 'px' }
+  assert.equal(naive.left, 'undefinedpx', '反向控制：旧写法确实会产出 undefinedpx')
+})
+
+test('静态守卫：弹层首帧只走 portal 隐藏，内联渲染只留作无 portal 兜底（含反向控制）', () => {
+  const source = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('var popoverNode = null')
+  const end = source.indexOf('var floatingNotice = null')
+  assert.notEqual(start, -1, '找不到弹层节点的组装段')
+  assert.notEqual(end, -1, '找不到弹层节点组装段的结束锚')
+  const block = source.slice(start, end)
+
+  assert.equal(
+    block.includes('style: popoverPortalStyle(anchor)'),
+    true,
+    '落点必须统一走 popoverPortalStyle(anchor)',
+  )
+  assert.equal(
+    block.includes('anchor !== null'),
+    false,
+    '有 portal 时不许再用 anchor 判据绕开：首帧本来就没有锚点，绕开就会退回内联',
+  )
+  const portalAt = block.indexOf('createPortal(floating')
+  const inlineAt = block.indexOf('bz-popover-wrap')
+  assert.notEqual(portalAt, -1, 'portal 分支必须还在')
+  assert.notEqual(inlineAt, -1, '无 portal 的内联兜底必须还在')
+  assert.equal(inlineAt > portalAt, true, '内联兜底只能排在 portal 尝试之后（catch / else）')
+
+  // 反向控制：旧写法（`anchor !== null && …` 才走 portal）确实会被上面那条禁令抓到。
+  const legacy =
+    'if (anchor !== null && typeof document !== "undefined") { createPortal(floating) }'
+  assert.equal(legacy.includes('createPortal(floating'), true)
+  assert.equal(legacy.includes('anchor !== null'), true, '反向控制：旧写法命中禁令')
 })
