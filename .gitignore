@@ -9,6 +9,7 @@ coverage/
 .workbuddy/
 package-lock.json
 dist/
+*.tsbuildinfo
 
 WorkBuddy.exe
 app-64.7z

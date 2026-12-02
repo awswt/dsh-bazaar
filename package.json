@@ -43,7 +43,13 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
+    "clean": "node -e \"import('node:fs').then(f => f.rmSync('dist', { recursive: true, force: true }))\"",
+    "build:server": "tsc -p tsconfig.build.json",
     "build:client": "node scripts/build-client.mjs",
+    "typecheck:server": "tsc -p tsconfig.build.json --noEmit",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
+    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "npm run typecheck:server && npm run typecheck:client && npm run typecheck:test",
     "check": "node scripts/quality-gate.mjs",
     "lint": "eslint lib scripts test --suppressions-location ./eslint-suppressions.json",
     "lint:live": "eslint lib scripts test",
@@ -92,7 +98,12 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "esbuild": "^0.28.2",
     "eslint": "^10.15.0",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
   }
 }
