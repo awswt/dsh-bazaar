@@ -63,9 +63,9 @@
 
 **夹具的自我约束**：`test/two-screen-e2e.test.mjs:171-172` 有一条注释——「与真实服务端一致：技能列表只聚合各 provider 自己的 `skillMarket`。记忆能力已下线，夹具不再产出 `memoryMarket` 来源，否则用例会测一个界面上根本不存在的东西」。改夹具前先读这条。
 
-## 3. 用例矩阵（119 个文件 / 1082 条）
+## 3. 用例矩阵（121 个文件 / 1097 条）
 
-条数为逐文件真跑（`node --test test/<file>`）的汇总，与全量一次跑完的 `# tests 1082` 一致（2026-12-02，v1.2.100）。
+条数为逐文件真跑（`node --test test/<file>`）的汇总，与全量一次跑完的 `# tests 1097` 一致（2026-12-02，v1.2.105）。新增 `doubao-login`（9 条）、`doubao-http`（2 条）与 `doubao-provider` 的登录编排 3 条。
 
 | 域                      | 文件                                       | 条数 |
 | ----------------------- | ------------------------------------------ | ---- |
@@ -175,7 +175,9 @@
 |                         | `test/connectors-shared.test.mjs`          | 11   |
 |                         | `test/doubao-connectors.test.mjs`          | 40   |
 |                         | `test/doubao-experts.test.mjs`             | 13   |
-|                         | `test/doubao-provider.test.mjs`            | 15   |
+|                         | `test/doubao-provider.test.mjs`            | 18   |
+|                         | `test/doubao-login.test.mjs`               | 9    |
+|                         | `test/doubao-http.test.mjs`                | 2    |
 |                         | `test/doubao-skills.test.mjs`              | 21   |
 |                         | `test/failure-status.test.mjs`             | 7    |
 |                         | `test/http-gates.test.mjs`                 | 10   |
@@ -193,8 +195,8 @@
 
 | 位置                           | 断言                                                                                                                            | 当前值                                 |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `scripts/quality-gate.mjs:58`  | `MIN_TESTS = 1081`，第 3 步校验 `pass >= MIN_TESTS && failed === 0`                                                             | 实跑 1082 ≥ 1081 ✅                    |
-| `test/baseline.test.mjs:53-58` | `total >= 1080` 的声明条数下限                                                                                                  | 声明 1153 ≥ 1080 ✅                    |
+| `scripts/quality-gate.mjs:58`  | `MIN_TESTS = 1096`，第 3 步校验 `pass >= MIN_TESTS && failed === 0`                                                             | 实跑 1097 ≥ 1096 ✅                    |
+| `test/baseline.test.mjs:53-58` | `total >= 1096` 的声明条数下限                                                                                                  | 声明 1096 ≥ 1096 ✅                    |
 | `test/baseline.test.mjs:57-72` | 文件数下限 `lib ≥ 20` / `scripts ≥ 4` / `test ≥ 22`，且必须含 `lib/provider/registry.js` 与 `lib/providers/workbuddy/market.js` | `lib` 33 / `scripts` 8 / `test` 128 ✅ |
 
 声明 1153 与实跑 1082 的差 71 来自循环展开的口径差（静态数出 `test(` 少于实际执行条数的文件与循环展开文件相抵）。

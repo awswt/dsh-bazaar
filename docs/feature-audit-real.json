@@ -1,0 +1,52 @@
+{
+  "checkedAt": "2026-12-02T05:06:00.000Z",
+  "layer": "real",
+  "uiSuite": ".workbuddy/audit/ui-suite.json",
+  "features": {
+    "F77": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "test/real/doubao-login.mjs：8730ms 完成，40 条 cookie，hasAily=true，vault 落盘，专家 96 条 / 13 分类"
+    },
+    "F120": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "真机窗口《豆包工作会话测试》ready=complete，三胶囊存在；插件相关 console error=0（宿主 /api/changes.summary 404 已单列）"
+    },
+    "F121": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "真机 DOM 三胶囊：专家/技能/连接器，aria-label 与 data-kind 齐全"
+    },
+    "F122": {
+      "status": "SKIP",
+      "ok": false,
+      "reason": "真机页面没有可定位的设置入口（未打开设置页），未做伪断言"
+    },
+    "F123": {
+      "status": "SKIP",
+      "ok": false,
+      "reason": "真机页面没有挂载会话面板（.bz-panel 不存在），未做伪断言"
+    },
+    "F124": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "真实 DSH 路由 POST /dsh-bazaar/providers/doubao/actions/login 200：40 条 cookie、hasAily=true、vault 落盘；UI 点「立即登录认证」后 toast「当前登录态已包含伙伴市场凭据」且专家列表出现豆包专家"
+    },
+    "F125": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "真实 DSH 路由 GET /providers/doubao/experts 200：total=96、首条 PPT 制作专家；UI 专家列表出现豆包来源条目"
+    },
+    "F126": {
+      "status": "SKIP",
+      "ok": false,
+      "reason": "跨会话隔离与工具可见需要再开一个会话做写入/对比；本轮未执行，未做伪断言"
+    },
+    "F95": {
+      "status": "PASS",
+      "ok": true,
+      "evidence": "真机三胶囊逐个点击弹层均在 1279×820 视口内，Esc 可关；完整面板在视口内；截图 .workbuddy/audit/shots/"
+    }
+  }
+}

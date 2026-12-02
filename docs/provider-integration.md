@@ -267,13 +267,13 @@ ctx.bazaar.providers.get(providerId)             // → { ok:true, provider } | 
 | 域 | 上游 | 需要的凭据 | 说明 |
 | --- | --- | --- | --- |
 | `skillMarket` / `connectorMarket` | `www.doubao.com` | 普通站点 cookie | 读本机豆包客户端已登录的 cookie 库即可 |
-| `expertMarket` | `aily.doubao.com` | `user_token` + `LARK_SUITE_ACCESS_TOKEN` | 飞书 aPaaS play API，**只有浏览器走过飞书 OAuth 之后才存在** |
+| `expertMarket` | `aily.doubao.com` | `LARK_SUITE_ACCESS_TOKEN` | 飞书 aPaaS play API；2026-12 实测 `user_token` 已不再签发，suite token 单独即可 200 |
 
 三条必须照抄的判定：
 
 1. **只能走 `Cookie` 头，不能走 `Authorization: Bearer`。** 给 `aily.doubao.com` 加 Bearer 会回 `401 {"code":99991641,…,"LogoutReason":1}`——它不认令牌，只认 cookie。`resolveAuth` 的 `cookie` 模式（`header: 'Cookie'`）就是为这种上游准备的。
 2. **cookie 解密要校验 `host_key` 摘要。** Chromium v10 密文解出来是 `sha256(host_key)`（32 字节）+ 值，DPAPI 解出的 32 字节 AES key 只能解同一台机器同一用户封的密文。**必须校验前 32 字节再切掉**，否则会把 A 域的 cookie 当 B 域的用——这类错误不会报错，只会静默 401。
-3. **登录态是「一次真人交互」换来的，不能凭空造。** 6 个换 token 的接口只回 `bd_sso_hi3jfd`，磁盘 cookie 库里没有飞书凭据。所以 provider 自带一个登录动作：起带 `--remote-debugging-port` 的临时 profile 浏览器（日常 profile 被客户端进程独占，实测 `WinError 32`）→ 导航到伙伴市场 → 轮询 `Network.getAllCookies` 直到两个凭据同时出现 → 写进本库自己的 vault（`mode 0o600`）→ 关浏览器、删临时目录。
+3. **登录态是「一次真人交互」或「本机桌面端已有登录」换来的，不能凭空造。** 旧实现把判据写成 `user_token + LARK_SUITE_ACCESS_TOKEN`，但 2026-12 实测 `user_token` 已不再签发，导致浏览器里明明已登录也永远判失败。现在的流程是：先读本库 vault，其次读本机豆包桌面端 cookie 库作为种子（`loginSeed()`），注入临时 profile 直接跑 SSO；先停在 `https://www.doubao.com/chat` 约 6 秒让 suite token 补发，再跳 `https://aily.doubao.com/doubao/market/buddies`；轮询 `Storage.getCookies`（退回 `Network.getAllCookies`），只认 `LARK_SUITE_ACCESS_TOKEN` 为完全成功。浏览器提前关闭时若四枚主站核心 cookie（`sessionid`/`sessionid_ss`/`sid_tt`/`uid_tt`）齐全，则保存为 **partial** 并明确提示「还缺伙伴市场凭据」，不把半截会话说成完整成功；否则失败不落盘。
 
 落点与隔离：`<DSH_HOME>/bazaar/providers/<id>/vault/session.json`，用 `sealJson`（AES-256-GCM + DPAPI）封装，**不读、不写别的插件的登录态**（不读 `dsh-connect-doubao` 的存储，也不读别家 vault）。
 

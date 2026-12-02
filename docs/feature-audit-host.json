@@ -1,0 +1,11 @@
+{
+  "checkedAt": "2026-12-02T05:07:00.000Z",
+  "ok": false,
+  "command": "node scripts/e2e.mjs --source local --plan full",
+  "reason": "本机 pnpm 11.25.0 在隔离 profile 注册 store 项目时稳定 EBADF（symlink），换 C:/E: 两处 DSH_HOME 均复现；属于包管理器/本机符号链接环境问题，不是插件安装逻辑。F02/F03/F119 记 SKIP，不计 PASS。",
+  "details": [
+    "dsh: initialized profile wbhelper-e2e",
+    "pnpm: EBADF: bad file descriptor, symlink '...\\profiles\\wbhelper-e2e' -> '...\\.pnpm-store\\v11\\projects\\...'",
+    "dsh: pnpm failed in profile directory"
+  ]
+}

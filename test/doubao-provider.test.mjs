@@ -229,3 +229,117 @@ test('同一个 provider 重复注册被拒，且原记录不被替换', async (
   assert.equal(again.code, 'BAZAAR_PROVIDER_DUPLICATE')
   assert.equal(registry.ids().length, 1)
 })
+
+/**
+ * 登录动作的编排（不真起浏览器）。
+ *
+ * 这里钉三件事：
+ * 1. 种子已含 `LARK_SUITE_ACCESS_TOKEN` 时走快路径，不再起浏览器；
+ * 2. 种子不含时，种子必须原样传给 `loginImpl`（否则桌面端静默续期失效）；
+ * 3. 登录成功后，`partial` 与文案必须如实反映 `hasAily`，不能把「只拿到主站 cookie」报成完全成功。
+ */
+test('actions.login：种子已含伙伴市场凭据时不起浏览器，直接落盘并返回无需登录', async () => {
+  const dir = await tempDir('bz-doubao-login-fast-')
+  const saves = []
+  const loginCalls = []
+  const session = {
+    loginSeed: async () => ({
+      cookies: [
+        { host: '.doubao.com', name: 'sessionid', value: 'x' },
+        { host: '.doubao.com', name: 'LARK_SUITE_ACCESS_TOKEN', value: 'y' },
+      ],
+      source: 'vault',
+    }),
+    saveSession: async (payload) => {
+      saves.push(payload)
+      return {
+        ok: true,
+        cookieCount: payload.cookies.length,
+        hasAily: true,
+        savedAt: '2026-12-02T00:00:00.000Z',
+      }
+    },
+    cookieHeaderFor: () => '',
+    describeSession: () => ({ ok: true }),
+  }
+  const provider = createDoubaoProvider({
+    config: { bazaarDir: dir },
+    session,
+    loginImpl: async (...args) => {
+      loginCalls.push(args)
+      return { ok: false, code: 'SHOULD_NOT_RUN', message: '不应起浏览器' }
+    },
+  })
+  const result = await provider.actions.login()
+  assert.equal(result.ok, true)
+  assert.equal(loginCalls.length, 0)
+  assert.equal(saves.length, 1)
+  assert.equal(result.hasAily, true)
+  assert.equal(result.partial, false)
+  assert.equal(result.seedSource, 'vault')
+  assert.match(result.message, /无需重新登录/)
+})
+
+test('actions.login：种子不含伙伴市场凭据时把种子交给 loginImpl，并如实报 partial', async () => {
+  const dir = await tempDir('bz-doubao-login-seed-')
+  const seedCookies = [{ host: '.doubao.com', name: 'sessionid', value: 'x' }]
+  const saves = []
+  let seenSeed
+  const session = {
+    loginSeed: async () => ({ cookies: seedCookies, source: 'disk' }),
+    saveSession: async (payload) => {
+      saves.push(payload)
+      return {
+        ok: true,
+        cookieCount: payload.cookies.length,
+        hasAily: false,
+        savedAt: '2026-12-02T00:00:00.000Z',
+      }
+    },
+    cookieHeaderFor: () => '',
+    describeSession: () => ({ ok: true }),
+  }
+  const provider = createDoubaoProvider({
+    config: { bazaarDir: dir },
+    session,
+    loginImpl: async (options) => {
+      seenSeed = options.seedCookies
+      return {
+        ok: true,
+        cookies: [...seedCookies, { host: '.doubao.com', name: 'ttwid', value: 'new' }],
+        accountHint: 'browser-login',
+        partial: true,
+        message: '只拿到主站 cookie，缺伙伴市场凭据',
+      }
+    },
+  })
+  const result = await provider.actions.login()
+  assert.deepEqual(seenSeed, seedCookies)
+  assert.equal(saves.length, 1)
+  assert.equal(result.ok, true)
+  assert.equal(result.partial, true)
+  assert.equal(result.hasAily, false)
+  assert.equal(result.message, '只拿到主站 cookie，缺伙伴市场凭据')
+})
+
+test('actions.login：loginImpl 失败时不落盘，直接把失败信封返回', async () => {
+  const dir = await tempDir('bz-doubao-login-fail-')
+  let saveCount = 0
+  const provider = createDoubaoProvider({
+    config: { bazaarDir: dir },
+    session: {
+      loginSeed: async () => ({ cookies: [], source: 'none' }),
+      saveSession: async () => {
+        saveCount += 1
+        return { ok: true }
+      },
+      cookieHeaderFor: () => '',
+      describeSession: () => ({ ok: true }),
+    },
+    loginImpl: async () => ({ ok: false, code: 'DOUBAO_LOGIN_TIMEOUT', message: '等待登录超时' }),
+  })
+  const result = await provider.actions.login()
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'DOUBAO_LOGIN_TIMEOUT')
+  assert.equal(saveCount, 0)
+})
