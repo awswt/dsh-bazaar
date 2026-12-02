@@ -20,12 +20,16 @@
  */
 
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { CODES } from '../lib/provider/errors.js'
+import { createActiveProviderSet } from '../lib/provider/active-set.js'
+import { createDomainDispatcher } from '../lib/provider/dispatch.js'
+import { createDomainViews } from '../lib/provider/domains.js'
+import { createProviderRegistry } from '../lib/provider/registry.js'
 import { createDoubaoExperts, describeExpert } from '../lib/providers/doubao/experts.js'
 import { tempDir } from './temp.mjs'
 
@@ -70,6 +74,57 @@ function fakeHttp(experts, options = {}) {
   }
 }
 
+function contractStack(domain) {
+  const persisted = new Map()
+  const session = {
+    async readActive(sessionId) {
+      return persisted.get(sessionId)
+    },
+    async writeActive(sessionId, ids) {
+      persisted.set(sessionId, ids.slice())
+      return { ok: true, activeProviders: ids.slice() }
+    },
+    async clearProvider() {
+      return { ok: true }
+    },
+  }
+  const registry = createProviderRegistry({ session })
+  const active = createActiveProviderSet(registry, { session, defaultProvider: '' })
+  const dispatcher = createDomainDispatcher(registry, {
+    resolveActive(sessionId) {
+      return active.activeFor(sessionId)
+    },
+  })
+  const views = createDomainViews({ registry, active, dispatcher })
+  return {
+    registry,
+    active,
+    views,
+    async boot() {
+      await registry.register({
+        apiVersion: 1,
+        id: 'doubao',
+        displayName: '豆包',
+        capabilities: { expertMarket: true },
+        impl: { expertMarket: { listExperts: domain.listExperts, getExpert: domain.getExpert } },
+      })
+      await active.setActive('s1', ['doubao'])
+    },
+  }
+}
+
+test('getExpert：真正经过 domain 契约层仍返回 {item}，不能列表能看、选择失败', async () => {
+  const experts = readFixture('experts-sample.json')
+  const domain = createDoubaoExperts({ http: fakeHttp(experts) })
+  const stack = contractStack(domain)
+  await stack.boot()
+  const outcome = await stack.views.getExpert({ providerId: 'doubao', id: experts[0].id })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.item.id, experts[0].id)
+  assert.equal(outcome.item.name, 'PPT 制作专家')
+  assert.equal(outcome.item.prompt.startsWith('## 核心场景'), true)
+})
+
 test('describeExpert 把上游 19 个键映射成视图层认识的形状', () => {
   const raw = readFixture('experts-sample.json')[0]
   const expert = describeExpert(raw)
@@ -87,6 +142,10 @@ test('describeExpert 把上游 19 个键映射成视图层认识的形状', () =
   // 专家包在五个 CDN 前缀下都 404，本域不假装能装。
   assert.equal(expert.installable, false)
   assert.equal(expert.source, 'aily')
+  // 没有 prompt 字段的库必须把公开 readme 映射成可挂载提示词，
+  // 否则选择成功但 promptChars=0，下一轮对话完全没有专家人格。
+  assert.equal(expert.prompt.startsWith('## 核心场景'), true)
+  assert.equal(expert.prompt, expert.readme)
 })
 
 test('welcomeMessage 从 content 里取，content_detail 没有这个键也不报错', () => {
@@ -186,7 +245,10 @@ test('getExpert：空 id 报 PARAM_INVALID，找不到报 EXPERT_NOT_FOUND 并�
 
   const hit = await domain.getExpert({ id: experts[0].id })
   assert.equal(hit.ok, true)
-  assert.equal(hit.expert.name, 'PPT 制作专家')
+  // 契约是 `{ item }`，不是 `{ expert }`。domains.getExpert 只读 outcome.item，
+  // 返回 expert 会让界面先看到 96 条列表、点选却报「没有返回专家」。
+  assert.equal(hit.item.name, 'PPT 制作专家')
+  assert.equal(Object.hasOwn(hit, 'expert'), false)
 })
 
 test('分类轴失败不影响列表：fetchCategories 出错只返回空分类', async () => {
@@ -228,6 +290,33 @@ test('缓存落盘后可被另一个实例复用（换实例不打上游）', as
   assert.equal(outcome.items.length, 3)
   // 第二个实例从磁盘读到了缓存，一次上游都没打。
   assert.equal(second.calls.length, 0)
+})
+
+test('旧磁盘缓存没有 prompt 字段时，读取侧补出可挂载提示词', async () => {
+  const experts = readFixture('experts-sample.json')
+  const cacheDir = await tempDir('bz-doubao-expert-cache-prompt-')
+  const cacheFile = path.join(cacheDir, 'experts.json')
+  const stale = experts.map(function (raw) {
+    const item = describeExpert(raw)
+    delete item.prompt
+    return item
+  })
+  writeFileSync(
+    cacheFile,
+    JSON.stringify({ at: Date.now(), experts: stale, categories: [] }),
+    'utf8',
+  )
+
+  const http = fakeHttp(experts)
+  const outcome = await createDoubaoExperts({ http, cacheDir }).listExperts({
+    page: 1,
+    pageSize: 24,
+  })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.items.length, 3)
+  assert.equal(outcome.items[0].prompt.startsWith('## 核心场景'), true)
+  // 反向控制：补齐 prompt 不能为了保缓存去重新打上游。
+  assert.equal(http.calls.length, 0)
 })
 
 test('refresh:true 绕过缓存重新拉取', async () => {

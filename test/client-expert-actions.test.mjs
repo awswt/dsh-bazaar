@@ -77,6 +77,27 @@ test('labelOf 缺省只报专家名，传了就用它（胶囊要带库名）', 
   }
 })
 
+test('labelOf 注入返回空值时回落到行内专家名，不能写「已选择 undefined」', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchScript([{ body: { ok: true } }])
+  try {
+    const { kit: instance, state } = makeKit(kit, {
+      labelOf() {
+        return undefined
+      },
+    })
+    await instance.pickExpert({
+      providerId: 'doubao',
+      id: '3d6d1e04-d19f-4c0b-94e2-eadc9061a672',
+      displayName: 'PPT 制作专家',
+    })
+    assert.equal(state.notices.at(-1).text, '已选择 PPT 制作专家：下一条消息生效。')
+    assert.equal(state.notices.at(-1).text.includes('undefined'), false)
+  } finally {
+    fetchScript.restore()
+  }
+})
+
 test('失败：报错原文透出，忙标记照样清掉，内容不刷新', async () => {
   const kit = await loadKit()
   const fetchScript = withFetchScript([

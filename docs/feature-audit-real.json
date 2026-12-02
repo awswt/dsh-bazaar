@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-12-02T06:34:42.745Z",
+  "checkedAt": "2026-12-02T08:19:54Z",
   "layer": "real",
   "uiSuite": ".workbuddy/audit/ui-suite.json",
   "features": {
@@ -36,12 +36,12 @@
     "F125": {
       "status": "PASS",
       "ok": true,
-      "evidence": "真实路由 GET /providers/doubao/experts 200：total=96、13 分类、首条 PPT 制作专家；真实面板专家 20+ 行、技能 48/10024、连接器 544 项，且对象型 reason 已正确渲染"
+      "evidence": "真实 DSH 会话证据：E1 豆包 PPT 制作专家选择 toast=成功、状态 experts.doubao.id=3d6d1e04-d19f-4c0b-94e2-eadc9061a672/promptChars=379，下一条真实对话调用 bazaar_helper 返回“PPT 制作专家 / doubao”，并输出 10 页×3 要点大纲；E2 豆包数据分析师在独立会话计算均值 17.5、Q1 12、中位数 16、Q3 22、IQR 10、界 -3/37，人格生效；E3 WorkBuddy 程枢 promptChars=5705，真实回复 Agent 开发工程师方案；E5 关闭豆包后 POST /select 返回 400 BAZAAR_PROVIDER_REQUIRED，状态不写，重开后选择成功并回复 PPT 人格。S1 docx：真实安装点击成功，session state globalMode=all 且 globalSkills 中 docx enabled=true；真实生成 E:\\DSH\\workspace\\real-skill-docx.docx（38,563 bytes，SHA-256 DCEC76A0DFB7799F0720C59D0674FC6202070541CB2ADCE95E337C3BA15EEF7C，24 段落/1 表格/5 行 20 单元格），不是口述。连接器 C1 真实调用 mcp_connector_status 返回 2 条 MCP 连接；C2 真实调用 mcp__context7__resolve-library-id 与 mcp__context7__query-docs 返回 React useEffect 文档；C3 停用后 mcp_connector_status 变为 unknown tool，重启后恢复真实调用。现存边界：技能没有独立的会话级“选择/启用”按钮，按 globalMode=all 自动启用，S2 因此记 SKIP；E4 同会话退出后仍受历史上下文影响，新无专家会话负向对照已 PASS。截图见 .workbuddy/audit/conversation/e1-helper.png、e2-data-analyst-isolated4.png、e3-workbuddy-chengshu.png、e5-restored.png、s1-docx3.png、c1-mcp-status.png、c2-context7.png、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
     },
     "F126": {
       "status": "PASS",
       "ok": true,
-      "evidence": "hello 会话选中程枢后，hello 状态文件 revision 1→2 写入 experts.workbuddy，主会话状态文件保持 revision 13、experts 空；退出后 hello 恢复 experts 空 revision 3。真实上下文页工具定义 369 项展开后可见 bazaar_helper（来源 dsh-bazaar，≈1.1k）（截图 hello-select-expert.png / tool-defs-expanded-3.png）"
+      "evidence": "I1 真实 A/B：A=E1 session-7f1e4454…，experts.doubao=PPT、expertNames 5 个，bazaar_helper 返回 PPT 专家；B=新建 session-74fdce69…，experts=[]，同提示后 bazaar_helper 返回“当前会话未选择任何专家”，状态 revision 各自独立（A=2，B=1）。I2 真实物理点击 Provider 开关：B 关闭豆包后 activeProviders=[workbuddy]、专家行仅 WorkBuddy；A 仍 activeProviders=[workbuddy,doubao] 且 experts 保留；B 重开后 activeProviders 恢复两库、revision 递增。C3 连接器会话级停用后 state connectors.disabled=[dsh-mcp-connector]，工具 mcp_connector_status 未注册；重新启用后真实调用恢复。截图见 i1-b-helper.png、i2-off 相关状态、c3-mcp-disabled.png、c3-mcp-reenabled.png。"
     },
     "F95": {
       "status": "PASS",
