@@ -225,8 +225,10 @@ test('没有 mcp_config 的连接器判为 needs-config，并说明为什么本�
   assert.equal(item.state, 'needs-config')
   assert.equal(item.url, '')
   assert.equal(item.serverName, '')
+  assert.equal(item.providerHosted, true, 'runtime_types 含 2 要标成豆包云端托管')
   assert.equal(item.lastReason.code, 'needs-config')
   assert.match(item.lastReason.message, /mcp_config 没有下发到本机/)
+  assert.match(item.lastReason.message, /runtime_types 含 2/)
 })
 
 test('端点存在但为空串时同样判 needs-config（有 config 不等于能连）', () => {
@@ -439,6 +441,38 @@ test('connect 对没有 mcp_config 的连接器直接拒绝，并说清只能去
   assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
   assert.match(outcome.message, /没有可用的 mcp_config/)
   assert.equal(provisioner.calls.length, 0, '不可挂载的条目不该被写进宿主')
+})
+
+test('connect 会用详情接口补端点：目录没下发、详情下发时仍能挂载', async () => {
+  const provisioner = fakeProvisioner()
+  const domain = domainOf({
+    provisioner,
+    detail: {
+      connector: {
+        connector_id: WECOM,
+        display_name: '企业微信',
+        auth_type: 2,
+        mcp_config: {
+          endpoint: 'https://mcp.wecom.example/mcp',
+          transport_type: 1,
+          server_name: 'wecom',
+        },
+      },
+    },
+  })
+  const outcome = await domain.connectorAction({ action: 'connect', connectorId: WECOM })
+  assert.equal(outcome.ok, true, '详情有端点时应该挂载：' + outcome.message)
+  assert.equal(outcome.done, true)
+  const call = provisioner.calls.find((row) => row.op === 'connect')
+  assert.notEqual(call, undefined)
+  assert.equal(call.spec.url, 'https://mcp.wecom.example/mcp')
+  assert.equal(call.spec.transport, 'streamable-http')
+  // 目录说 providerHosted 不代表永远不能挂：详情一旦给端点，就按可挂载处理。
+  assert.equal(
+    call.spec.headers?.Authorization,
+    undefined,
+    'oauth 类的令牌仍在豆包侧，本机不塞 Authorization',
+  )
 })
 
 test('需要令牌的连接器先返 needsToken 让面板弹表单，填完才真挂', async () => {

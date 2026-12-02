@@ -118,6 +118,16 @@ test('反向控制：不该有动作的态必须一个都没有，可连接态�
   const unmountable = plan({ id: 'wecom', stateKey: 'needs-config', mountable: false })
   assert.equal(unmountable.tag.text, '只能在豆包内使用')
 
+  // 豆包云端/客户端托管的条目不是「缺端点」，不能把产品边界说成配置故障。
+  const hosted = plan({
+    id: 'wecom-cli',
+    stateKey: 'needs-config',
+    mountable: false,
+    providerHosted: true,
+  })
+  assert.equal(hosted.tag.text, '豆包云端托管')
+  assert.deepEqual(dataOf(hosted), [], '托管条目不给任何会失败的动作')
+
   // 可连接态只能出 connect，不能出 authorize——两条通路完全不同（一条挂 MCP 端点，
   // 一条走 OAuth 拿令牌），串了会让用户在错误的弹层里粘贴凭据。
   const connectable = plan({ id: 'figma', stateKey: 'connectable' })

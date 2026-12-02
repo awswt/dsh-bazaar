@@ -809,11 +809,11 @@ test('屏 A：页签由注册表驱动，每页签固定四块，凭据只读', 
     const tablist = ui.tree.find((node) => node.props.role === 'tablist')
     assert.notEqual(tablist, null, '页签条必须是 role=tablist')
 
-    // 四块固定顺序：账号与登录 / 宿主凭据 / 本地缓存 / 连接器授权
+    // 主区只保留账号摘要与连接器；凭据/缓存收进高级折叠区，但仍保留只读凭据契约。
     const headings = ui.tree
       .findAll((node) => node.kind === 'host' && node.type === 'h4')
       .map((node) => node.text.trim())
-    assert.deepEqual(headings, ['账号与登录', '宿主凭据', '本地缓存', '连接器授权'])
+    assert.deepEqual(headings, ['账号与登录', '连接器', '宿主凭据', '本地缓存'])
 
     // 凭据值只读：role=textbox + aria-readonly，且块内没有可编辑控件
     const credentialValue = ui.tree.find(
@@ -821,11 +821,11 @@ test('屏 A：页签由注册表驱动，每页签固定四块，凭据只读', 
     )
     assert.notEqual(credentialValue, null, '凭据值必须以只读 textbox 呈现')
     assert.equal(credentialValue.text.includes('••••'), true, '凭据值必须脱敏')
-    assert.equal(
-      ui.tree.findAll((node) => node.kind === 'host' && node.type === 'input').length,
-      0,
-      '凭据块不得出现可编辑 input',
-    )
+    // 凭据块不得出现可编辑 input；连接器搜索框是唯一允许的输入（它不属于凭据块）。
+    const editableInputs = ui.tree
+      .findAll((node) => node.kind === 'host' && node.type === 'input')
+      .filter((node) => node.props['data-connector-search'] === undefined)
+    assert.equal(editableInputs.length, 0, '凭据块不得出现可编辑 input')
 
     // 切页签：示例库凭据未配置 → 登录按钮禁用并写出原因
     await ui.click('id', 'tab-demo')
@@ -1566,6 +1566,17 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
         mountable: false,
         state: { connected: false },
       },
+      {
+        id: 'wecom-cli',
+        name: '企业微信托管',
+        transport: 'sse',
+        tools: [],
+        stateKey: 'needs-config',
+        connected: false,
+        mountable: false,
+        providerHosted: true,
+        state: { connected: false },
+      },
     ],
   })
   try {
@@ -1592,6 +1603,31 @@ test('屏 A：连接器按 stateKey 分流——能自连的给「连接」，�
       null,
       '没有 mcp_config 的条目不该给「授权」按钮',
     )
+
+    // ②-2 云端托管是独立视图：点开后只列托管条目，不能把它追加在 321 条
+    // 可操作条目后面——默认 5 行/展开 50 行时永远滚不到。
+    assert.notEqual(
+      ui.find('data-connector-hosted', 'workbuddy'),
+      null,
+      '有云端托管条目时必须给「显示云端托管」入口',
+    )
+    await ui.click('data-connector-hosted', 'workbuddy')
+    assert.equal(
+      ui.texts().includes('企业微信托管'),
+      true,
+      '点「显示云端托管」后必须真的列出托管条目',
+    )
+    assert.equal(
+      ui.find('data-connect-connector', 'workbuddy:notion'),
+      null,
+      '云端托管视图不应混入普通可连接条目',
+    )
+    assert.equal(
+      ui.texts().includes('豆包云端托管'),
+      true,
+      '托管条目要标「豆包云端托管」，不能笼统说只能在豆包内使用',
+    )
+    await ui.click('data-connector-collapse', 'workbuddy')
 
     // ③ 复制片段这类「让用户自己拼配置」的入口已经全删。
     assert.equal(
