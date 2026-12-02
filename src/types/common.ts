@@ -32,11 +32,11 @@ export interface FailEnvelope {
   [key: string]: unknown
 }
 
-export type OkEnvelope<T extends PlainObject = PlainObject> = {
+export type OkEnvelope<T extends object = PlainObject> = {
   ok: true
 } & T
 
-export type ResultEnvelope<T extends PlainObject = PlainObject> = OkEnvelope<T> | FailEnvelope
+export type ResultEnvelope<T extends object = PlainObject> = OkEnvelope<T> | FailEnvelope
 
 export interface FsPromisesLike {
   mkdir: (dir: string, options?: { recursive?: boolean; mode?: number }) => Promise<string | undefined>

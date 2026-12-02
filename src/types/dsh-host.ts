@@ -11,16 +11,21 @@ import type { Disposer, FetchLike, LoggerLike, PlainObject } from './common.js'
 export interface HttpRequestLike {
   method?: string
   url?: string
-  headers: IncomingMessage['headers']
-  on?: (event: string, listener: (...args: unknown[]) => void) => unknown
+  headers: Record<string, string | string[] | undefined>
+  on: (event: string, listener: (...args: unknown[]) => void) => unknown
+  destroy?: () => unknown
   [Symbol.asyncIterator]?: () => AsyncIterableIterator<Buffer | string>
 }
 
 export interface HttpResponseLike {
-  statusCode: number
+  statusCode?: number
   headersSent?: boolean
   writableEnded?: boolean
-  setHeader: (name: string, value: string | number | readonly string[]) => unknown
+  writeHead: (
+    statusCode: number,
+    headers?: Record<string, string | number | readonly string[]>,
+  ) => unknown
+  setHeader?: (name: string, value: string | number | readonly string[]) => unknown
   end: (chunk?: string | Buffer | Uint8Array) => unknown
 }
 
