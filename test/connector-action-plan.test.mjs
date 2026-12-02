@@ -197,6 +197,23 @@ test('边界：inactive / busy 只压 disabled，reason 有两条来源', async 
   })
   assert.equal(fromState.reason, '令牌还有 3 天过期')
 
+  // 第三条来源：豆包 stateDetail.reason 是 `{code, message}` 对象（真机 39 个
+  // 「只能在豆包内使用」条目）。必须取 message，不能渲染成 `[object Object]`。
+  const objectReason = plan({
+    id: 'wecom-cli',
+    stateKey: 'needs-config',
+    mountable: false,
+    stateDetail: {
+      reason: {
+        code: 'needs-config',
+        message: '该连接器的 mcp_config 没有下发到本机，请在豆包客户端内使用。',
+      },
+    },
+  })
+  assert.equal(objectReason.reason, '该连接器的 mcp_config 没有下发到本机，请在豆包客户端内使用。')
+  assert.notEqual(objectReason.reason, '[object Object]')
+  assert.equal(objectReason.tag.title, objectReason.reason)
+
   // 两条都没有时是 null，不是空串——渲染器用 `plan.reason === null` 判断「要不要渲染那行」。
   const noReason = plan({ id: 'notion', stateKey: 'connected' })
   assert.equal(noReason.reason, null)

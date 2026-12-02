@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-02T05:06:52.077Z",
+  "generatedAt": "2026-12-02T06:36:01.439Z",
   "layer": "all",
-  "command": "C:\\Users\\Administrator\\AppData\\Local\\Doubao\\User Data\\sandbox_runtime\\bases\\fa694f517e5995233c80a9a8db5212c2\\node\\node.exe E:\\DSH\\workspace\\dsh-bazaar\\scripts\\feature-audit.mjs --layer all",
+  "command": "C:\\Users\\Administrator\\AppData\\Local\\Doubao\\User Data\\sandbox_runtime\\bases\\fa694f517e5995233c80a9a8db5212c2\\node\\node.exe E:\\DSH\\workspace\\dsh-bazaar\\scripts\\feature-audit.mjs --layer all --report docs/feature-audit.md",
   "summary": {
-    "PASS": 119,
+    "PASS": 122,
     "FAIL": 0,
-    "SKIP": 7
+    "SKIP": 4
   },
   "features": [
     {
@@ -2115,8 +2115,8 @@
       "group": "N",
       "groupName": "真机集成",
       "files": [],
-      "status": "SKIP",
-      "reason": "真机页面没有可定位的设置入口（未打开设置页），未做伪断言"
+      "status": "PASS",
+      "reason": "真实 DSH 账号菜单「设置Ctrl+,」→ 设置弹窗 → 左侧「集市」：.bz-settings 挂载，WorkBuddy/豆包两个 .bz-tab，顶部“当前启用 2 / 2 个 Provider”；WorkBuddy 201 项连接器、豆包 343 项；39 条对象型 reason 经 reasonText() 显示真实 message，页面不再出现 [object Object]（截图 settings-fixed.png / settings-fixed-connectors.png）"
     },
     {
       "id": "F123",
@@ -2125,8 +2125,8 @@
       "group": "N",
       "groupName": "真机集成",
       "files": [],
-      "status": "SKIP",
-      "reason": "真机页面没有挂载会话面板（.bz-panel 不存在），未做伪断言"
+      "status": "PASS",
+      "reason": "真实主会话点击 [aria-label=\"打开能力集市完整面板\"] 打开 .bz-modal；根节点 .bz-session-root；专家/技能/连接器三域页签与 WorkBuddy/豆包两个 role=switch 均可用；专家列表真实加载 20+ 行，技能 48/10024，连接器 544 项，搜索“飞书”收敛到 3 项（截图 session-panel-real.png / connectors-real-main.png / connectors-search-real.png）"
     },
     {
       "id": "F124",
@@ -2136,7 +2136,7 @@
       "groupName": "真机集成",
       "files": [],
       "status": "PASS",
-      "reason": "真实 DSH 路由 POST /dsh-bazaar/providers/doubao/actions/login 200：40 条 cookie、hasAily=true、vault 落盘；UI 点「立即登录认证」后 toast「当前登录态已包含伙伴市场凭据」且专家列表出现豆包专家"
+      "reason": "真实设置页点击「打开浏览器登录」→ toast「当前登录态已包含伙伴市场凭据，无需重新登录」；真实路由 POST .../actions/login 200，cookieCount 40、hasAily=true、seedSource vault（截图 settings-login-click.png）"
     },
     {
       "id": "F125",
@@ -2146,7 +2146,7 @@
       "groupName": "真机集成",
       "files": [],
       "status": "PASS",
-      "reason": "真实 DSH 路由 GET /providers/doubao/experts 200：total=96、首条 PPT 制作专家；UI 专家列表出现豆包来源条目"
+      "reason": "真实路由 GET /providers/doubao/experts 200：total=96、13 分类、首条 PPT 制作专家；真实面板专家 20+ 行、技能 48/10024、连接器 544 项，且对象型 reason 已正确渲染"
     },
     {
       "id": "F126",
@@ -2155,8 +2155,8 @@
       "group": "N",
       "groupName": "真机集成",
       "files": [],
-      "status": "SKIP",
-      "reason": "跨会话隔离与工具可见需要再开一个会话做写入/对比；本轮未执行，未做伪断言"
+      "status": "PASS",
+      "reason": "hello 会话选中程枢后，hello 状态文件 revision 1→2 写入 experts.workbuddy，主会话状态文件保持 revision 13、experts 空；退出后 hello 恢复 experts 空 revision 3。真实上下文页工具定义 369 项展开后可见 bazaar_helper（来源 dsh-bazaar，≈1.1k）（截图 hello-select-expert.png / tool-defs-expanded-3.png）"
     }
   ],
   "offline": {
@@ -2636,7 +2636,7 @@
         "fail": 0
       }
     },
-    "elapsedMs": 74392
+    "elapsedMs": 73349
   },
   "host": {
     "checkedAt": "2026-12-02T05:07:00.000Z",
@@ -2650,7 +2650,7 @@
     ]
   },
   "real": {
-    "checkedAt": "2026-12-02T05:06:00.000Z",
+    "checkedAt": "2026-12-02T06:34:42.745Z",
     "layer": "real",
     "uiSuite": ".workbuddy/audit/ui-suite.json",
     "features": {
@@ -2670,29 +2670,29 @@
         "evidence": "真机 DOM 三胶囊：专家/技能/连接器，aria-label 与 data-kind 齐全"
       },
       "F122": {
-        "status": "SKIP",
-        "ok": false,
-        "reason": "真机页面没有可定位的设置入口（未打开设置页），未做伪断言"
+        "status": "PASS",
+        "ok": true,
+        "evidence": "真实 DSH 账号菜单「设置Ctrl+,」→ 设置弹窗 → 左侧「集市」：.bz-settings 挂载，WorkBuddy/豆包两个 .bz-tab，顶部“当前启用 2 / 2 个 Provider”；WorkBuddy 201 项连接器、豆包 343 项；39 条对象型 reason 经 reasonText() 显示真实 message，页面不再出现 [object Object]（截图 settings-fixed.png / settings-fixed-connectors.png）"
       },
       "F123": {
-        "status": "SKIP",
-        "ok": false,
-        "reason": "真机页面没有挂载会话面板（.bz-panel 不存在），未做伪断言"
+        "status": "PASS",
+        "ok": true,
+        "evidence": "真实主会话点击 [aria-label=\"打开能力集市完整面板\"] 打开 .bz-modal；根节点 .bz-session-root；专家/技能/连接器三域页签与 WorkBuddy/豆包两个 role=switch 均可用；专家列表真实加载 20+ 行，技能 48/10024，连接器 544 项，搜索“飞书”收敛到 3 项（截图 session-panel-real.png / connectors-real-main.png / connectors-search-real.png）"
       },
       "F124": {
         "status": "PASS",
         "ok": true,
-        "evidence": "真实 DSH 路由 POST /dsh-bazaar/providers/doubao/actions/login 200：40 条 cookie、hasAily=true、vault 落盘；UI 点「立即登录认证」后 toast「当前登录态已包含伙伴市场凭据」且专家列表出现豆包专家"
+        "evidence": "真实设置页点击「打开浏览器登录」→ toast「当前登录态已包含伙伴市场凭据，无需重新登录」；真实路由 POST .../actions/login 200，cookieCount 40、hasAily=true、seedSource vault（截图 settings-login-click.png）"
       },
       "F125": {
         "status": "PASS",
         "ok": true,
-        "evidence": "真实 DSH 路由 GET /providers/doubao/experts 200：total=96、首条 PPT 制作专家；UI 专家列表出现豆包来源条目"
+        "evidence": "真实路由 GET /providers/doubao/experts 200：total=96、13 分类、首条 PPT 制作专家；真实面板专家 20+ 行、技能 48/10024、连接器 544 项，且对象型 reason 已正确渲染"
       },
       "F126": {
-        "status": "SKIP",
-        "ok": false,
-        "reason": "跨会话隔离与工具可见需要再开一个会话做写入/对比；本轮未执行，未做伪断言"
+        "status": "PASS",
+        "ok": true,
+        "evidence": "hello 会话选中程枢后，hello 状态文件 revision 1→2 写入 experts.workbuddy，主会话状态文件保持 revision 13、experts 空；退出后 hello 恢复 experts 空 revision 3。真实上下文页工具定义 369 项展开后可见 bazaar_helper（来源 dsh-bazaar，≈1.1k）（截图 hello-select-expert.png / tool-defs-expanded-3.png）"
       },
       "F95": {
         "status": "PASS",
