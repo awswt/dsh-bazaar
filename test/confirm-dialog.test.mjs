@@ -20,6 +20,22 @@ async function internals() {
   return loaded.exports.__internals
 }
 
+test('确认框挂 body portal，且层级高于快捷弹层', () => {
+  const dialogSource = readFileSync(
+    path.join(root, 'lib/client/30-primitives-and-dialogs.js'),
+    'utf8',
+  ).replace(/\s+/g, '')
+  assert.match(
+    dialogSource,
+    /createPortal\(dialog,document\.body\)/,
+    '确认框必须和弹层一样挂 body；留在面板层叠上下文里会被弹层遮住',
+  )
+  const styles = readFileSync(path.join(root, 'lib/client/10-styles.js'), 'utf8')
+  const confirmZ = Number(/\.bz-confirm\{[^}]*?z-index:(\d+)/.exec(styles)?.[1] ?? '0')
+  const popoverZ = Number(/\.bz-popover-portal\{[^}]*?z-index:(\d+)/.exec(styles)?.[1] ?? '0')
+  assert.ok(confirmZ > popoverZ, `确认框 z-index ${confirmZ} 必须高于弹层 ${popoverZ}`)
+})
+
 test('openConfirmDialog：request 为空时由 ConfirmDialog 自己返回 null，不抛', async () => {
   const kit = await internals()
   assert.equal(typeof kit.openConfirmDialog, 'function')

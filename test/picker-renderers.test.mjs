@@ -321,6 +321,40 @@ test('picker renderers：列表态分组渲染 + 加载更多 + 查看全部', a
   assert.ok(textOfTree(plainBody).indexOf('/ 0') === -1)
 })
 
+test('picker renderers：弹层默认最多 5 行，常用优先，截断项交给完整面板', async function () {
+  const internals = await loadInternals()
+  const rows = Array.from({ length: 8 }, function (_, index) {
+    return {
+      providerId: 'workbuddy',
+      id: 'ex_' + String(index + 1),
+      displayName: '专家' + String(index + 1),
+      description: '',
+    }
+  })
+  const list = makeRenderers(
+    internals,
+    Object.assign(makeProps({ rows, hasMore: true, total: 20 }), {
+      __noProviders: false,
+      __noActive: false,
+      __filtered: rows,
+      __recentRows: rows.slice(0, 2),
+      __restRows: rows.slice(2),
+      __errorGroups: [],
+    }),
+  )
+  const body = list.renderBody()
+  assert.equal(internals.MARKET_POPOVER_LIMIT, 5)
+  assert.equal(findAllByName(body, 'MarketRow').length, 5, '默认只渲染 5 行')
+  assert.ok(textOfTree(body).indexOf('常用专家 (2)') !== -1)
+  assert.ok(textOfTree(body).indexOf('推荐专家 (3 / 20)') !== -1)
+  assert.equal(
+    findAllByAttr(body, 'data-popover-more', 'expert').length,
+    0,
+    '已截断时不再给「加载更多」——它无法把第 6 行画出来，只会变成无效按钮',
+  )
+  assert.equal(findAllByAttr(body, 'data-open-full', 'expert').length, 1, '完整面板入口必须保留')
+})
+
 test('picker renderers：来源开关组点亮态双标准同源；当前专家条只在专家页签挂', async function () {
   const internals = await loadInternals()
   const props = makeProps({ providers: [WORKBUDDY, DEMO], activeIds: ['workbuddy'] })

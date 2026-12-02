@@ -1,231 +1,198 @@
 # dsh-bazaar
 
-DeepSeek Harness 的**多 provider 集市**：一个 provider 注册表 + 五域编排（专家 / 技能 / 记忆 / 连接器 / 账号）+ 两个前端屏。
-上游事实（域名、端点、凭据、市场模式、页面结构、连接器目录）不再写在插件里，而是下沉进 `providers/<providerId>`。
+DeepSeek Harness（DSH）的**以会话为基本单位的多来源通用能力集市**。
 
-当前内置两家 provider：`workbuddy`（五域全开）与 `doubao`（1.2.0 起，专家 / 技能 / 连接器三域，记忆与账号未声明）。新增一家库不需要改插件代码——注册后它的页签、开关、分区、路由与工具参数会按声明自动出现。
+一个插件即可在当前会话中统一浏览、启用与管理多个上游市场提供的 **专家**、**技能（Skills）** 与 **MCP 连接器**，支持会话级即插即用与独立隔离，互不串扰。
 
-- 记忆域（`memoryMarket`）在契约里保留、面板不再消费：1.0.7 起技能分区只列 `skillMarket` 一列来源，`status` 里的 `mnemon` 字段仅表示「记忆插件探测到的安装状态」。
-- 连接器市场归 provider 所有（WorkBuddy、豆包各有自家市场），插件核心只提供与上游无关的通用能力。见 [`docs/connector-market.md`](docs/connector-market.md)。
-- 契约：provider 声明 `apiVersion: 1` 与 `capabilities`（五域任意组合），缺失能力显示「未声明 · 不适用」而不是空态。
-- 身份：`providerId` 参与目录与凭据名推导，是唯一身份；界面只显示 `displayName`，id 仅作只读限定标签。
-- 隔离：任一 provider 出错只红它自己的分区/页签，其它库的条目与状态不受影响；连接器工具门控与出网白名单同样逐 provider 独立。
+## 核心特性
 
-## 安装
+- **会话级即插即用**：
+  - 专家人设与专属技能仅挂载到当前会话，切换、退出或开启新会话互不影响。
+  - 连接器支持在当前会话内快速「本会话停用 / 启用」，已连接的 MCP 服务由会话级门控隔离。
+  - 工作台来源开关仅决定当前会话使用哪些市场来源，不会改动其他会话。
+- **多 Provider 统一接入**：
+  - 当前内置 **WorkBuddy** 与 **豆包（Doubao）** 两家上游市场。
+  - 提供标准化的 `apiVersion: 1` 注册契约与五域能力模型，可接入更多外部 Provider；接入后设置页签、会话面板分组与模型工具参数自动生效。
+- **双入口交互体验**：
+  - **输入栏快捷胶囊 + 完整工作台**：在对话输入栏一键筛选、检索、切换专家、安装技能、连接与授权连接器，未登录时支持就地内联认证。
+  - **集市设置页**：集中管理各 Provider 的全局启用开关、账号登录、凭据状态、本地缓存清理与插件版本更新。
+- **本地加密与隐私隔离**：
+  - 账号凭据与浏览器登录态按 Provider 分目录隔离并以本地加密保险箱（AES-256-GCM / Windows DPAPI）或宿主凭据服务保存。
+  - 工具返回、状态接口与界面展示不暴露用户身份标识、明文令牌或本机敏感路径。
+
+## 内置 Provider 能力一览
+
+| Provider      | ID          | 专家市场                             | 技能市场                                                    | 连接器市场                                                                                   | 登录与认证                                                                         |
+| ------------- | ----------- | ------------------------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **WorkBuddy** | `workbuddy` | 支持在线搜索、分类与快照模式         | 支持搜索与安装到当前项目 `.dsh/skills/<slug>/`              | 支持官方插件包与目录，支持 OAuth 2.1 PKCE、设备码流、官方代理、令牌接入与热挂载              | 设置页或面板内一键网页认证（单凭证独立存储）                                       |
+| **豆包**      | `doubao`    | 支持伙伴（专家）列表、搜索与分类筛选 | 支持技能包搜索与安装（自动复用本地完整包或生成 `SKILL.md`） | 支持市场目录与即插连接/断开/启用/停用/复制配置片段，支持豆包侧 OAuth 授权（不支持 `remove`） | 技能与连接器自动复用本机豆包客户端登录态；专家市场支持一键拉起浏览器登录并静默续期 |
+
+> 跨库同名冲突保护：当不同来源的技能对应同一本地目录名（`slug`）时，插件会提示归属冲突并阻止静默覆盖已有技能。
+
+## 安装与更新
+
+### 环境要求
+
+- Node.js `^22.19.0 || >=24.0.0`
+- DeepSeek Harness：`@deepseek-ai/dsh >=0.2.0-rc.1 <0.4.0-0`
+
+### 安装方式
 
 ```bash
-# 从 GitHub 装（当前发布形态，最新版见 releases）
+# 从 GitHub 安装（推荐）
 dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
 
-# 开发时装工作树
+# 从本地目录或安装包安装
 dsh plugin --profile <profile> add file:/path/to/dsh-bazaar
+dsh plugin --profile <profile> add /absolute/path/to/dsh-bazaar-x.y.z.tgz
 ```
 
-`cordis.patch.yml` 会把插件层插进 profile 的 patch 层，宿主半侧随之挂载；重复安装/热重载不会堆叠路由（注册同一前缀时先清掉自己前缀的陈旧条目）。
+### 插件内更新
 
-- peer：`@deepseek-ai/dsh >=0.2.0-rc.1 <0.4.0-0`
-- engines：`^22.19.0 || >=24.0.0`
-- 运行依赖：`fflate` / `tar` / `yaml`
-- 宿主内部包不进运行依赖：工具定义由 `lib/tool-def.js` 本地实现（`defineTool` 的等价物），`dependencies` 里没有任何 `@deepseek-ai/*`。把宿主内部包写成运行依赖时，包管理器会在 profile 里装一份副本；宿主升级后启动预检按运行时版本判定这份副本不兼容，把它置为 `disabled`，`tools` 服务随之失去提供者，所有依赖工具的插件一起挂起、宿主根本起不来。这起事故修过一次，`test/tool-def.test.mjs` 守着这两条不变量。
-- **不发布 npm**：`publishConfig` 字段保留，物料只推 GitHub。
+打开 DSH **设置 → 集市**，顶部的 **版本与更新** 区块会自动检查 GitHub 最新 Release；发现新版本时点击「立即更新」，插件会自动下载安装包并备份当前版本后覆盖，重启 DSH 即可生效。
 
-## 两个界面
+## 使用指南
 
-### 屏 A · 设置页（设置 → bazaar）
+### 1. 会话内使用（输入框左侧「专家 / 技能 / 连接器」）
 
-页签集合由 `GET /dsh-bazaar/providers` 驱动：一家库一个页签，标题取 `displayName`，`role="tablist"` + `aria-selected`；单个库加载失败只让该页签内容报错，页签条照常可切换。注册表为空时整块给空态，不渲染假页签。
+对话输入框左侧提供 **专家**、**技能**、**连接器** 三个快捷胶囊及一个 **完整面板** 按钮：
 
-每个页签固定四块，顺序不变：
+- **快捷上浮面板**：
+  - 顶部可快速切换**本会话**启用的市场来源与分类标签。
+  - 中部按「常用 / 推荐」展示条目，底部支持关键词搜索（专家与技能支持防抖或回车远端检索）。
+  - 当某个来源尚未认证时，分区内直接展示内联认证引导，无需跳出当前对话即可完成登录。
+- **完整工作台弹窗**：
+  - 包含 **专家 / 技能 / 连接器** 三个域页签，支持多来源并列对比与分页加载。
+  - **专家**：点击「选择」立即在当前会话启用，点击「退出」移除。
+  - **技能**：一键「安装」到当前项目 `<projectRoot>/.dsh/skills/<slug>/` 或「卸载」；已由其他来源安装的同名技能会标出归属并禁止覆盖。
+  - **连接器**：
+    - 支持直连、OAuth 网页授权、设备码（Device Flow）、手动填写令牌等多种接入方式。
+    - 已连接后支持「本会话停用 / 启用」（仅影响当前会话，不改动本地配置）与「断开」（从宿主配置卸载并清理本连接器令牌）。
+    - 由宿主外部连接器管理页持有的连接会标为只读状态，仅支持复制配置片段，不会被本插件误改写。
+    - 任一来源出错只影响该来源自身分区并支持单独重试，不影响其他来源使用。
 
-| 块         | 内容                                                                                                                                                                                                                                                             |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 账号       | **零表单一键网页认证**：未认证时只有一个「立即登录认证」按钮，不做区域选择、不列多账号。点下去打开上游网页授权页，面板轮询到授权完成即落地凭据（单凭证模型：新授权自动覆盖旧凭证）。已认证显示只读账号标识与到期时间；过期给「访问凭证已过期，请重新登录认证」。 |
-| 凭据       | 凭证名 + 是否已配置 + **脱敏值**（`role="textbox" aria-readonly="true"`，没有编辑入口）。值永不回显、不可在此编辑；配置里出现内联密钥会被拒绝（`BAZAAR_AUTH_INLINE`）。                                                                                          |
-| 缓存       | 占用大小与条目数；「清理缓存」是危险操作，二次确认里写明影响范围与目录。                                                                                                                                                                                         |
-| 连接器授权 | 该库自家连接器市场的条目列表：名称 / 厂商 / 说明 / 授权类型 / 工具数。按授权类型分流——OAuth 弹「等待浏览器授权」，token 类弹字段表单。连上后条目变「已连接」，可「本会话停用」或「断开」。未启用库的连接器禁用并写明「该专家库未启用」。                         |
+### 2. 设置页（设置 → 集市）
 
-### 屏 B · 会话面板（输入框左侧「集市」）
+- **Provider 栏**：每个已注册的 Provider 对应一个独立页签，提供全局「已启用 / 已禁用」开关。全局禁用后，该来源不再出现在会话面板与完整工作台中，原有会话选择会被保留并在重新启用后恢复。
+- **版本与更新**：查看当前版本与最新版本状态，支持一键更新。
+- **分库管理卡片**：
+  - **账号与登录**：WorkBuddy 提供网页授权认证、令牌刷新与退出登录；豆包提供「打开浏览器登录」入口。
+  - **宿主凭据**：只读展示凭据引用名与脱敏状态，永不回显明文密钥。
+  - **本地缓存**：查看该 Provider 缓存占用大小与条目数，支持二次确认后单独清理。
+  - **连接器授权**：查看该 Provider 下的连接器列表、传输方式、工具数量与授权状态，并可直接发起连接、授权或清除授权。
 
-- **专家库开关组**：`role="group"`，标题「选择专家库（可多选）」+「可选」标签；每个开关 `role="switch"` + `aria-checked`，另带「已启用 / 未启用」文字标签。**不是必填项**：全不勾选是合法空态，显示「尚未选择专家库」与入口，且不阻断浏览/搜索。
-- **专家分区**：按勾选的库并列成组，每组自带搜索框、分类 chips、库内分页；条目四态可辨——`当前使用` / `应用中` / `已选` / `禁用：未选择该专家库`；跨库同名才加 `<displayName> ·` 前缀，不改真实 id。单库失败只红该分区并给「重试」。
-- **技能分区**：只列 `skillMarket` 一列来源（记忆能力入口已在 1.0.7 下线）；跨库同名冲突显示「冲突」+ 禁用安装 +「禁用：已被 X 安装」+「查看已有安装」。
+## 模型工具与斜杠命令
 
-连接器与账号只在屏 A；屏 B 只保留会话级的选择（专家库 / 专家 / 技能安装）。
+除界面操作外，对话中的模型与用户也可以直接通过工具 `bazaar_helper` 或斜杠命令 `/bazaar` 操作当前会话。
 
-## 模型工具与命令
+### `bazaar_helper` 工具动作
 
-### `bazaar_helper`（工具）
+| action         | 常用参数                                                         | 说明                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`       | —                                                                | 查看当前会话已选专家、技能作用域、连接器与市场状态摘要                                                                                           |
+| `providers`    | —                                                                | 列举全部已注册 Provider 及其能力声明与当前会话激活状态                                                                                           |
+| `experts`      | `provider`, `query`, `categoryId`, `page`, `pageSize`            | 按来源分组查询可用专家列表                                                                                                                       |
+| `expert`       | `expertId`, `provider`                                           | 在当前会话选用指定专家                                                                                                                           |
+| `off`          | —                                                                | 清空当前会话的专家与技能选择                                                                                                                     |
+| `skills`       | `skillAction=install\|installed`, `skillId`, `provider`, `force` | 查看当前会话技能；传 `install` 安装到工作区，`installed` 列出本地已装技能                                                                        |
+| `set-skills`   | `provider`, `mode=all\|selected`, `names`, `expertNames`         | 配置指定来源在本会话中的全局技能与专家技能过滤范围                                                                                               |
+| `skill-market` | `provider`, `query`, `page`, `pageSize`                          | 检索技能市场                                                                                                                                     |
+| `connector`    | `connectorAction`, `connectorId`, `provider`, `token`            | 支持 `list` / `state` / `authorize` / `poll` / `cancel` / `copy-config` / `remove` / `connect` / `disconnect` / `enable` / `disable` / `refresh` |
+| `account`      | `accountAction`, `accountId`, `region`, `loginId`                | WorkBuddy 账号管理：`list` / `login` / `poll` / `cancel` / `refresh` / `remove`                                                                  |
+| `market`       | `query`                                                          | 检索 WorkBuddy 专家市场（含本地专家包）                                                                                                          |
+| `categories`   | —                                                                | 获取专家分类列表                                                                                                                                 |
 
-| action           | 关键参数                                                                                              | 说明                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `status`         | —                                                                                                     | 当前会话的专家、技能、连接器摘要                                                            |
-| `providers`      | —                                                                                                     | **列举注册表**：每家的 `id` / `displayName` / `capabilities` / `active` / `defaultProvider` |
-| `experts`        | `provider=<id>` `query` `categoryId` `page` `pageSize`                                                | 分组并列的专家列表                                                                          |
-| `expert`         | `expertId` `provider=<id>`                                                                            | 专家详情                                                                                    |
-| `off`            | —                                                                                                     | 清空当前会话的选择                                                                          |
-| `skills`         | —                                                                                                     | 当前技能作用域                                                                              |
-| `skills install` | `skillId` `provider=<id>` `--force`                                                                   | 安装技能包（归属由库决定）                                                                  |
-| `set-skills`     | `provider=<id>` `mode=all\|selected` `names=` `expertNames=`                                          | 设置某库的技能选择                                                                          |
-| `skill-market`   | `provider=<id>` `query` `page` `pageSize`                                                             | 技能市场（只有 `skillMarket` 一列来源）                                                     |
-| `connector`      | `connectorAction=list\|state\|authorize\|poll\|cancel\|copy-config\|remove` `connectorId`             | 连接器列表 / 状态 / 授权 / 复制配置片段 / 清除授权                                          |
-| `account`        | `accountAction=list\|login\|poll\|cancel\|refresh\|remove` `accountId` `region=cn\|global` `loginId=` | 账号登录与维护（`region` 缺省 `cn`，无区域必选）                                            |
-| `market`         | `query`                                                                                               | 内置库的专家市场检索                                                                        |
-| `categories`     | —                                                                                                     | 专家分类                                                                                    |
+> 多来源定位规则：当同时启用多个来源或当前会话未启用任何来源时，写操作与单库查询需显式传入 `provider=<id>`，否则会返回 `BAZAAR_PROVIDER_REQUIRED` 并列出可用来源。
 
-`provider=<id>` 是跨动作的通用开关：不传时按当前会话的活跃集解析，**活跃集为空或有多个库时返回 `BAZAAR_PROVIDER_REQUIRED`**（提示里给出可用的 `provider` 值），不静默猜一家。
+### `/bazaar` 斜杠命令示例
 
-### `/bazaar`（斜杠命令）
-
-```
+```text
 /bazaar status
 /bazaar providers
 /bazaar experts provider=workbuddy 数据
-/bazaar expert <expertId> provider=workbuddy
+/bazaar expert <expertId> provider=doubao
 /bazaar off
 /bazaar skills
 /bazaar skills install <skillId> provider=workbuddy [--force]
 /bazaar skills installed
-/bazaar connector <list|state|authorize|poll|cancel|copy-config|remove> [id]
-/bazaar account <list|login|poll|refresh|remove> [id] [region=cn|global] [loginId=<id>]
-/bazaar market <query>
+/bazaar set-skills provider=workbuddy mode=selected names=skill-a,skill-b
+/bazaar skill-market provider=doubao 文档
+/bazaar connector list
+/bazaar connector connect <connectorId> provider=workbuddy
+/bazaar connector disable <connectorId> provider=workbuddy
+/bazaar account login
 ```
 
-`provider=` / `categoryId=` 可以出现在任意位置（先摘开关再取位置参数）；缺省 action 是 `status`。
+`provider=<id>` 与 `categoryId=<id>` 可写在命令参数任意位置；缺省动作等同于 `/bazaar status`。
 
-## 配置
+## 可选配置
 
-插件配置是**一层扁平键**（`lib/index.js:57 apply(ctx, config)` 直接读），不存在 `config.providers.<id>` 的嵌套读取。下面分两栏只是说明「哪些键由插件入口解释、哪些键下沉给内置 provider 用」，实际都写在同一个 `config:` 下。
+插件默认**零配置即可使用**。如需覆盖默认来源、数据目录或自定义 OAuth 客户端与域名白名单，可在 profile 的 `cordis.patch.yml` 中 `dsh-bazaar` 的 `config:` 下按扁平键配置：
 
 ```yaml
 - id: bazaar
   name: dsh-bazaar
   config:
     enabled: true
-    defaultProvider: '' # 空串 = 没有默认库，绝不静默取注册顺序第一家
-    dataDir: '' # 空 = <DSH_HOME>/bazaar
-    # 下面这些是内置 workbuddy provider 使用的键（同层，不嵌套）
-    marketMode: portal
-    portalBaseUrl: https://www.workbuddy.cn
-    authMode: auto
-    connectorRegion: cn
-    allowHosts:
-      [
-        www.workbuddy.cn,
-        www.workbuddy.ai,
-        www.codebuddy.cn,
-        www.codebuddy.ai,
-        openplatform-cdn.codebuddy.cn,
-        acc-1258344699.cos.accelerate.myqcloud.com,
-      ]
-    allowInsecureLoopback: false
-    githubClientId: '' # 可选：覆盖内置 GitHub Device Flow 公开 client_id（非密钥）
-    oauthClients: {} # 可选：按 OAuth issuer 覆盖公开 client_id / scope
-    timeoutMs: 20000
-    retries: 1
-    cacheTtlMs: 21600000
-    staleWhileErrorMs: 604800000
+    defaultProvider: '' # 可选：未配置时由会话首次加载自动选择已启用来源
+    dataDir: '' # 可选：默认为 <DSH_HOME>/bazaar
+    githubClientId: '' # 可选：覆盖 GitHub 设备码流公开 client_id
+    oauthClients: {} # 可选：按 OAuth issuer 覆盖公开 clientId / scope
+    maxPromptChars: 60000
+    maxSelectedSkills: 64
 ```
 
-插件级（`lib/index.js` 解释、影响整个插件）：
+常用配置项说明：
 
-| 键                | 默认                | 说明                                                                                   |
-| ----------------- | ------------------- | -------------------------------------------------------------------------------------- |
-| `enabled`         | `true`              | `false` 时整个插件不挂载                                                               |
-| `defaultProvider` | `''`                | 指向未注册 id 时报 `BAZAAR_PROVIDER_UNKNOWN` 并回落首个已注册 provider，同时在面板提示 |
-| `dataDir`         | `<DSH_HOME>/bazaar` | 插件数据根目录                                                                         |
+| 配置键                                 | 默认值                       | 说明                                                                              |
+| -------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------- |
+| `enabled`                              | `true`                       | 设为 `false` 时不挂载本插件                                                       |
+| `defaultProvider`                      | `''`                         | 指定默认来源 `id`（指向未注册 `id` 时回落首个已注册来源并在设置页提示）           |
+| `dataDir`                              | `<DSH_HOME>/bazaar`          | 插件状态、加密账号库与缓存目录根路径                                              |
+| `marketMode`                           | `'portal'`                   | WorkBuddy 市场模式：`portal`（仅在线市场）/ `auto` / `cos`                        |
+| `portalBaseUrl`                        | `'https://www.workbuddy.cn'` | WorkBuddy 门户地址（如切换国际版可设为 `https://www.workbuddy.ai`）               |
+| `allowHosts`                           | 内置各上游安全域名           | 追加或限定允许访问的上游主机名白名单（严格逐 Provider 校验 HTTPS）                |
+| `allowInsecureLoopback`                | `false`                      | 仅在对接本机回环调试服务时放行 `http://127.0.0.1` / `localhost`                   |
+| `githubClientId`                       | 内置公开 `client_id`         | 覆盖 GitHub RFC 8628 设备码流使用的公开 OAuth App `client_id`（非密钥）           |
+| `oauthClients`                         | `{}`                         | 按 OAuth `issuer` URL 映射 `{ clientId, scope }`，供无动态注册的 OAuth 服务商使用 |
+| `maxPromptChars` / `maxSelectedSkills` | `60000` / `64`               | 单会话注入系统的技能提示文本与技能数量上限                                        |
 
-内置 provider 使用的键（同一层，`lib/index.js` 解析后以 `config` 传给 `registerWorkbuddyProvider`）：
+> 注意：请勿在配置文件中明文填写访问令牌，明文配置会被插件以 `BAZAAR_AUTH_INLINE` 拦截；请使用界面登录流程或 DSH 宿主凭据服务。
 
-| 键                                     | 默认                                                                | 说明                                                                                                                                                   |
-| -------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `authMode`                             | `auto`                                                              | `auto` / `workbuddy-connector` 走本插件自己的单凭证账号库；`none` / `bearer` / `header` / `cookie` 用于对接宿主凭据服务。`auto` 是默认值，不需要手动填 |
-| `headerName`                           | `Authorization`                                                     | 认证头名；`header` 模式必填，缺失 → `BAZAAR_AUTH_HEADER_MISSING`                                                                                       |
-| `headerPrefix`                         | `Bearer `                                                           | 头值前缀；`header` 模式默认空串                                                                                                                        |
-| `credentialRef`                        | `BAZAAR_<UPPER_SNAKE(providerId)>_TOKEN`                            | 覆盖凭据名（必须仍以 `BAZAAR_` 开头且不含别家 id，否则 `resolveCredentialName` 拒）                                                                    |
-| `connectorRegion`                      | 由 `portalBaseUrl` 推导（`www.workbuddy.ai` → `global`，否则 `cn`） | 选号偏好；**不是界面上的必选区域**，面板不暴露区域选择                                                                                                 |
-| `allowHosts`                           | 内置四个市场域名 + 两个登录域名                                     | 出网白名单，逐 provider 独立                                                                                                                           |
-| `allowInsecureLoopback`                | `false`                                                             | 仅对本 provider 放行本机 http                                                                                                                          |
-| `portalBaseUrl`                        | `https://www.workbuddy.cn`                                          | 门户市场地址                                                                                                                                           |
-| `portalPrefix`                         | `/portal`                                                           | 门户路由前缀（连接器目录端点走 `noPrefix`，不受此项影响）                                                                                              |
-| `marketBaseUrl`                        | 快照市场地址                                                        | 快照市场地址                                                                                                                                           |
-| `marketMode`                           | `portal`                                                            | `portal` 只走需要账号 token 的在线市场，不回落公开快照；`cos` / `auto` 仅在显式配置时可用                                                              |
-| `manifestPath`                         | `/expert_center.json`                                               | 专家中心清单路径                                                                                                                                       |
-| `timeoutMs` / `retries`                | `20000` / `1`                                                       | 出网超时与重试                                                                                                                                         |
-| `cacheTtlMs` / `staleWhileErrorMs`     | `21600000` / `604800000`                                            | 市场缓存 TTL 与出错时旧缓存窗口                                                                                                                        |
-| `maxPromptChars` / `maxSelectedSkills` | `60000` / `64`                                                      | 系统提示词注入的技能文本上限、技能选择上限                                                                                                             |
-| `dshHome` / `accountsDir` / `cacheDir` | 按 `dataDir` 与 `providerLayout()` 推导                             | 覆盖落点（受 `safeJoin` 约束，不能跳出 provider 子树）                                                                                                 |
-| `localRoots`                           | `~/.workbuddy/plugins/marketplaces/{experts,my-experts}`            | 本地专家包扫描目录                                                                                                                                     |
-| `allowPublicMarketAuth`                | `false`                                                             | 仅当 `authMode=workbuddy-connector` 且市场主办方要求时置 `true`，否则拒把令牌发往公开市场主机                                                          |
-| `githubClientId`                       | 内置公开客户端 `client_id`                                          | 可选：覆盖 GitHub RFC 8628 设备码流（无需回调 URI）所使用的公开 OAuth App `client_id`（非密钥）                                                        |
-| `oauthClients`                         | `{}`                                                                | 可选：按 OAuth `issuer` URL 映射到 `{ clientId, scope }`，供无 DCR 的标准 OAuth 服务商走设备码流                                                       |
-| `fetchImpl`                            | 未设置（回落全局 `fetch`）                                          | **仅供测试注入 HTTP 替身**，生产配置不要设置                                                                                                           |
+## 本地数据落盘位置
 
-`marketMode` 默认为 `portal`：只走需要账号 token 的在线市场，不再回落到公开快照。`cos` / `auto` 仅在显式配置时可用。
-
-## 配置键的历史（1.0.0 曾声称的移除，与当前代码的对账）
-
-1.0.0 的发布说明把下面这些当成已移除。逐条对账后，**只有一条仍然成立**，其余要么回来了、要么从来没删掉——留在这里是为了避免有人照旧文档改配置。
-
-| 曾经的宣称                                                                                                              | 当前事实                                                                                                                                                                 |
-| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `authMode` 移除 `auto` / `workbuddy-connector`                                                                          | **不成立**。`lib/index.js:80` 的默认值就是 `auto`，`:101` 与 `:165`/`:203` 仍有 `workbuddy-connector` 分支；1.0.5 起 `auto` 走本插件自己的单凭证账号库，不再依赖旧 vault |
-| `connectorRegion` / `allowPublicMarketAuth` / `accountsDir` / `localRoots` / `manifestPath` / `portalPrefix` 已收进常量 | **不成立**。这些键仍在 `lib/index.js:70-99` 被读取，只是不写进默认 patch                                                                                                 |
-| `dshHome` / `vaultDir` 已随兼容层删除                                                                                   | **部分不成立**：`vaultDir` 确实不再读，`dshHome` 仍是 `settings.dshHome`（`:92`）                                                                                        |
-| `marketMode` 等已下沉 `providers.<id>`                                                                                  | **不成立**。`config.providers` 在 `lib/index.js` 出现 0 次，全部是扁平键（见上一节表格）                                                                                 |
-| `regions` 决定登录区域下拉                                                                                              | **已废弃**。1.0.5 移除区域下拉与多账号列表；现在由 `connectorRegion` 与 `portalBaseUrl` 推导选号偏好，面板不暴露区域                                                     |
-| `maxPackageBytes` / `maxEntries` / `maxTotalBytes` 可配                                                                 | **不成立**。技能包上限是 `lib/skill-install.js:21-23` 的常量：32 MiB / 400 条 / 96 MiB                                                                                   |
-| 错误码 `BAZAAR_CONNECTOR_MISSING` / `BAZAAR_CONNECTOR_NO_TOKEN` 已并入 `BAZAAR_AUTH_MISSING`                            | 成立                                                                                                                                                                     |
-| 连接器动作收敛为七动作、写宿主配置留待 1.1.0                                                                            | **1.1.0 起推翻**，见 [`docs/connector-market.md`](docs/connector-market.md)                                                                                              |
-| 账号动作移除 `import`                                                                                                   | 成立（动作集为 `list` / `login` / `poll` / `cancel` / `refresh` / `remove`）                                                                                             |
-| 不再读 dsh-armory 的军械库桥接                                                                                          | 成立（`test/legacy-name-scan.test.mjs` 把 `remote` + `mcpManager` 组成的字面量列进禁止表）                                                                               |
-
-## 数据与凭据
-
-```
+```text
 <DSH_HOME>/bazaar/
-├── preferences.json                    # Provider 全局启用/禁用（缺省即启用，只记显式 false）
+├── preferences.json                  # 各 Provider 全局启用/禁用偏好
 ├── providers/<providerId>/
-│   ├── accounts/<region>/<accountId>.json  # 账号密文库（version 2，AES-256-GCM 密文 + 0600，目录 0700）
-│   ├── vault/                          # 加密主密钥（Windows 下 DPAPI 封装 .vault-key.dpapi）与连接器 refresh 密文（connectors/*.json）
-│   │                                   # 豆包另存 session.json：浏览器登录换来的 cookie（sealJson 封装 + 0600）
-│   ├── cache/                          # 该库的市场缓存（可整目录删除，自动重建）
-│   └── connectors.json                 # 该库的连接器授权与配置记录（仅元信息，不含明文令牌）
-└── sessions/<sha256(sessionId)>.json
+│   ├── accounts/                     # 加密账号凭据（0600 权限）
+│   ├── vault/                        # 本地密封密钥、连接器 refresh 密文与浏览器登录态
+│   ├── cache/                        # 市场与目录缓存（可安全删除或通过设置页清理）
+│   └── connectors.json               # 连接器授权元数据（不含明文令牌）
+└── sessions/<sha256(sessionId)>.json # 会话隔离状态（按 providerId 分组存储）
 ```
 
-会话状态按会话分文件，内部按 `providerId` 分组（`{ schemaVersion, sessionId, activeProviders, experts, skills, revision, updatedAt }`），原子写入；切换专家库不会覆盖另一家的选择。
+市场技能安装后统一落盘至当前项目目录 `<projectRoot>/.dsh/skills/<slug>/`。
 
-凭据与个人隐私隔离原则：
+## 扩展接入与开发验证
 
-- **静态加密存储**：账号票据与用户身份信息在落盘前全部由 `lib/secret-seal.js` 以 AES-256-GCM（12 字节随机 IV + 16 字节认证标签）封装；Windows 下主密钥经系统 DPAPI（`DataProtectionScope.CurrentUser`）保护在 `.vault-key.dpapi`，磁盘上绝不出现明文 `accessToken`、`refreshToken`、`clientSecret` 或 `uid`/`uin`/`nickname`。连接器的 `refreshToken` 同样只进 `vault/connectors/<hash>.json` 密文库，不再以 `_REFRESH` 明文写入 `.credentials.yaml`。读取历史 v1 明文账密文件时自动原地重封为 v2 密文。
-- **不暴露个人数据**：`bazaar_helper` 工具、`describeAccount()`、`accounts.list()` 与 WebUI 接口严格剥离 `uid`、`uin`、`nickname`、`avatarUrl`、明文令牌以及本机用户路径（`dir`/`file`/`patchPath`），仅暴露不可逆哈希 `accountId` 与脱敏状态摘要。
-- **市场凭据命名**：恒由 `providerId` 推导（`BAZAAR_<UPPER_SNAKE(providerId)>_TOKEN`，内置库即 `BAZAAR_WORKBUDDY_TOKEN`），可被 `credentialRef` 覆盖。值只经宿主凭据服务解析，永不出现在任何响应体或日志里；配置里出现明文密钥一律以 `BAZAAR_AUTH_INLINE` 拦下。连接器访问令牌使用 `BAZAAR_<PROVIDER>_<CONNECTOR>_TOKEN` 经宿主凭据服务写入并配合 `${credential:REF}` 模板解析。
-- **豆包走浏览器登录态**：`skillMarket` / `connectorMarket` 用 `www.doubao.com` 的普通 cookie，`expertMarket` 还要 `aily.doubao.com` 的 `user_token` + `LARK_SUITE_ACCESS_TOKEN`。这套凭据拿不到也不需要令牌服务——只能靠一次真人浏览器交互换来，落 `<DSH_HOME>/bazaar/providers/doubao/vault/session.json`（`sealJson` 封装 + 0600），**不读也不写别的插件的登录态**。未登录时 `expertMarket` 返 `BAZAAR_AUTH_MISSING` 信封，不返空列表——空列表会被读成「这个库没有专家」。细节见 [`docs/provider-integration.md`](docs/provider-integration.md) §5.2。
+- **接入第三方 Provider**：外部插件可通过 `ctx.bazaar.providers.register(contract)` 按 `apiVersion: 1` 契约注册自有的专家、技能、连接器或账号能力，可先运行仓库内的离线示例体验注册与派发流程：
 
-## 不做的两件事
+  ```bash
+  node examples/minimal-provider/index.mjs
+  ```
 
-- **不迁移旧数据**：不探测、不提示、不读取 1.0.0 之前的数据目录与兼容层 vault 目录（旧名逐条列在 `CHANGELOG.md` 的移除清单里）。升级后需重新登录、重新选择专家库、重新授权连接器。
-- **不发布 npm**：物料只推 GitHub，安装走 `dsh plugin --profile <profile> add <spec>`。
+- **延伸文档**：
+  - 接入契约与能力说明：[`docs/provider-integration.md`](docs/provider-integration.md)
+  - 连接器市场与热挂载设计：[`docs/connector-market.md`](docs/connector-market.md)
+  - 模块分层与依赖规范：[`docs/architecture.md`](docs/architecture.md)
+  - 版本变更记录：[`CHANGELOG.md`](CHANGELOG.md)
 
-## 开发与校验
+- **本地开发与检查命令**：
 
-| 命令                                      | 作用                                                                                             |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `npm test`                                | `node --test test/*.test.mjs`（59 文件 / 673 条用例）                                            |
-| `npm run check`                           | 质量门：EOL / `node --check` / 用例数（下限 672）/ ESLint（含压制清单）/ 压制增量门禁 / Prettier |
-| `npm run lint`                            | ESLint + `eslint-suppressions.json`                                                              |
-| `npm run lint:live`                       | 不吃压制清单，看真实违规                                                                         |
-| `npm run format:check` / `npm run format` | Prettier 检查 / 写入（只覆盖受管文件，清单见 `.prettierignore`）                                 |
-| `npm run eol` / `npm run eol:write`       | 行尾规范化 dry-run / 写入                                                                        |
-| `node scripts/e2e.mjs --plan ui`          | 两屏界面离线回放：不装包、不起模型、不出网                                                       |
-| `node scripts/e2e.mjs`                    | 装到隔离 home 的全链路 e2e（需要本机 DSH CLI）                                                   |
-| `npm run release`                         | 跑测试 → bump patch → 打包 → 写发布说明 → commit/tag/push → 发 GitHub Release                    |
-
-## 文档
-
-- [`docs/connector-market.md`](docs/connector-market.md)：连接器市场与热挂载（1.1.0 改造设计与实施依据）
-- [`docs/architecture.md`](docs/architecture.md)：模块分层与依赖方向
-- [`docs/provider-integration.md`](docs/provider-integration.md)：接入一家新 provider 的契约与步骤
-- [`docs/e2e-baseline.md`](docs/e2e-baseline.md)：e2e 基线与用例矩阵
-- [`docs/releases/`](docs/releases)：逐版发布说明（v1.0.0 – v1.0.7）
-- [`CHANGELOG.md`](CHANGELOG.md)：逐条破坏性变更与移除项
+  ```bash
+  npm test                     # 运行全部测试
+  npm run check                # 运行全量质量门（EOL / 语法 / 全量测试 / ESLint / Prettier）
+  npm run build:client         # 修改 lib/client/ 分片后构建 lib/client.js
+  node scripts/e2e.mjs --plan ui  # 运行前端两屏离线端到端回放
+  ```
