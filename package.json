@@ -76,7 +76,7 @@
     "yaml": "^2.9.0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.ts",
     "clean": "node -e \"import('node:fs').then(f => f.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "npm run build:server && npm run build:client",
     "build:server": "tsc -p tsconfig.build.json",
@@ -88,9 +88,9 @@
     "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
     "typecheck": "npm run typecheck:server && npm run typecheck:client && npm run typecheck:test",
     "check": "node scripts/quality-gate.mjs",
-    "lint": "eslint lib scripts test --suppressions-location ./eslint-suppressions.json",
-    "lint:live": "eslint lib scripts test",
-    "lint:baseline": "eslint lib scripts test --suppress-all --prune-suppressions --suppressions-location ./eslint-suppressions.json",
+    "lint": "eslint src scripts test --suppressions-location ./eslint-suppressions.json",
+    "lint:live": "eslint src scripts test",
+    "lint:baseline": "eslint src scripts test --suppress-all --prune-suppressions --suppressions-location ./eslint-suppressions.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "eol": "node scripts/normalize-eol.mjs",

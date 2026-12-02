@@ -299,14 +299,14 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     maxPromptChars: settings.maxPromptChars,
   })
 
-  let views: DomainViews | undefined
+  const runtime: { views?: DomainViews; activeProviders?: ActiveProviderSet } = {}
 
   const sessions = new SessionManager({
     ctx,
     market,
     bundles,
     config: settings,
-    getViews: () => views,
+    getViews: () => runtime.views,
   })
 
   const connectorProvisioner = createConnectorProvisioner({
@@ -317,15 +317,13 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
 
   const connectorCredentials = createCredentialChannel(resolveCredentials)
 
-  let activeProviders: ActiveProviderSet | undefined
-
   const connectors = createConnectorController(ctx, {
     dataDir: settings.dataDir,
     provisioner: connectorProvisioner,
     providerGate: {
       defaultProviderId: settings.providerId,
       activeProvidersOf: (sessionId) =>
-        activeProviders === undefined ? [] : activeProviders.activeFor(sessionId),
+        runtime.activeProviders === undefined ? [] : runtime.activeProviders.activeFor(sessionId),
     },
     sessionStore: {
       read: (sessionId) => sessions.readDisabledConnectors(sessionId),
@@ -391,8 +389,8 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     onWebServer: (server) => {
       webHost.server = server
     },
-    getViews: () => views,
-    getActive: () => activeProviders,
+    getViews: () => runtime.views,
+    getActive: () => runtime.activeProviders,
     builtinProviderId: BUILTIN_PROVIDER_ID,
     marketCatalog,
     connector,
@@ -415,7 +413,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     },
   })
 
-  activeProviders = createActiveProviderSet(registry, {
+  const activeProviders = createActiveProviderSet(registry, {
     defaultProvider: settings.defaultProvider,
     preferences,
     session: {
@@ -426,16 +424,18 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
       ctx.logger?.warn?.(`bazaar: ${notice.message}`)
     },
   })
+  runtime.activeProviders = activeProviders
 
   const dispatcher = createDomainDispatcher(registry, {
     resolveActive: () => [],
   })
-  views = createDomainViews({ registry, active: activeProviders, dispatcher })
+  const views = createDomainViews({ registry, active: activeProviders, dispatcher })
+  runtime.views = views
 
   const providerStatus = createProviderStatus({
     registry,
     layoutOf: providerLayoutOf(settings.dataDir),
-    activeOf: (sessionId) => activeProviders!.activeFor(sessionId),
+    activeOf: (sessionId) => activeProviders.activeFor(sessionId),
     describeCredential: (providerId, record) =>
       describeAuth({ ...authConfig, providerId, credentialRef: record?.credentialRef }, sources),
   })
@@ -445,7 +445,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
       register: (candidate: unknown) => registry.register(candidate),
       async unregister(providerId: unknown) {
         const result = await registry.unregister(providerId)
-        if (result.ok === true) await activeProviders!.clearProvider(providerId)
+        if (result.ok === true) await activeProviders.clearProvider(providerId)
         return result
       },
       list: () => registry.list(),
@@ -527,7 +527,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     connectors,
     mnemonState,
     settings,
-    getViews: () => views!,
+    getViews: () => views,
     describeAuth: () => describeAuth(authConfig, sources),
   })
 

@@ -46,6 +46,8 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { forward } from './spawn-util.mjs'
+
 const REPO = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 /* ─────────────────────────────── arguments ─────────────────────────────── */
@@ -158,8 +160,8 @@ const HELP = `dsh-bazaar end-to-end reproduction
 
 /* ──────────────────────────────── helpers ──────────────────────────────── */
 
-const log = (message) => console.log(`[e2e] ${message}`)
-const warn = (message) => console.warn(`[e2e] ${message}`)
+const log = (message) => forward(`[e2e] ${message}\n`)
+const warn = (message) => process.stderr.write(`[e2e] ${message}\n`)
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -182,16 +184,17 @@ function run(command, args, options = {}) {
       if (options.verbose === true) process.stderr.write(text)
     })
     let timedOut = false
-    const timer = options.timeoutMs === undefined
-      ? null
-      : setTimeout(() => {
-        timedOut = true
-        try {
-          child.kill()
-        } catch {
-          // The process may have exited already.
-        }
-      }, options.timeoutMs)
+    const timer =
+      options.timeoutMs === undefined
+        ? null
+        : setTimeout(() => {
+            timedOut = true
+            try {
+              child.kill()
+            } catch {
+              // The process may have exited already.
+            }
+          }, options.timeoutMs)
     child.on('error', (error) => {
       if (timer !== null) clearTimeout(timer)
       reject(error)
@@ -218,7 +221,16 @@ function readJsonFile(file) {
  */
 function defaultCli() {
   const candidates = [
-    path.join(os.homedir(), '.dsh', 'profiles', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+    path.join(
+      os.homedir(),
+      '.dsh',
+      'profiles',
+      'node_modules',
+      '@deepseek-ai',
+      'dsh',
+      'lib',
+      'bin.js',
+    ),
   ]
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate
@@ -242,7 +254,7 @@ function createChecks() {
       return false
     },
     get failed() {
-      return results.filter(entry => !entry.ok).length
+      return results.filter((entry) => !entry.ok).length
     },
   }
 }
@@ -265,7 +277,7 @@ function createChecks() {
  * `ℹ pass 17`，不是 `# pass 17`，不带这个参数就只能读到「无法解析汇总行」。
  */
 async function runUiPlan({ outDir, timeoutMs, verbose }) {
-  const testFile = 'test/two-screen-e2e.test.mjs'
+  const testFile = 'test/two-screen-e2e.test.ts'
   const run0 = await run(process.execPath, ['--test', '--test-reporter=tap', testFile], {
     cwd: REPO,
     timeoutMs: timeoutMs ?? 180000,
@@ -282,9 +294,10 @@ async function runUiPlan({ outDir, timeoutMs, verbose }) {
     timedOut: run0.timedOut === true,
     pass: passCount === null ? null : Number(passCount[1]),
     fail: failCount === null ? null : Number(failCount[1]),
-    detail: passCount === null || failCount === null
-      ? `无法解析 TAP 汇总行（exit ${run0.code}）：${combined.trim().split('\n').slice(-6).join(' | ')}`
-      : `${passCount[1]} passed / ${failCount[1]} failed`,
+    detail:
+      passCount === null || failCount === null
+        ? `无法解析 TAP 汇总行（exit ${run0.code}）：${combined.trim().split('\n').slice(-6).join(' | ')}`
+        : `${passCount[1]} passed / ${failCount[1]} failed`,
     tail: combined.trim().split('\n').slice(-20).join('\n'),
   }
 }
@@ -299,11 +312,17 @@ async function runUiPlan({ outDir, timeoutMs, verbose }) {
  * (same version, different bytes) slip through in 0.5.0.
  */
 async function runInstalledRegression({ profileDir, outDir, timeoutMs, verbose }) {
-  const libDir = path.join(profileDir, 'node_modules', 'dsh-bazaar', 'lib')
-  if (!fs.existsSync(path.join(libDir, 'connectors.js'))) {
-    return { ok: false, detail: `no installed lib at ${libDir}`, results: null }
+  const pkgRoot = path.join(profileDir, 'node_modules', 'dsh-bazaar')
+  const distDir = path.join(pkgRoot, 'dist')
+  const legacyDir = path.join(pkgRoot, 'lib')
+  const libDir = fs.existsSync(path.join(distDir, 'core', 'connectors.js')) ? distDir : legacyDir
+  if (
+    !fs.existsSync(path.join(libDir, 'core', 'connectors.js')) &&
+    !fs.existsSync(path.join(libDir, 'connectors.js'))
+  ) {
+    return { ok: false, detail: `no installed dist/lib at ${pkgRoot}`, results: null }
   }
-  const testFile = path.join(REPO, 'test', 'connector-shared-state.test.mjs')
+  const testFile = path.join(REPO, 'test', 'connector-shared-state.test.ts')
   if (!fs.existsSync(testFile)) {
     return { ok: false, detail: `missing ${testFile}`, results: null }
   }
@@ -312,13 +331,22 @@ async function runInstalledRegression({ profileDir, outDir, timeoutMs, verbose }
     timeoutMs: timeoutMs ?? 120000,
     verbose: verbose === true,
   })
-  fs.writeFileSync(path.join(outDir, 'regression.txt'), `${outcome.stdout}\n${outcome.stderr}`, 'utf8')
+  fs.writeFileSync(
+    path.join(outDir, 'regression.txt'),
+    `${outcome.stdout}\n${outcome.stderr}`,
+    'utf8',
+  )
   const passed = /^# pass (\d+)/m.exec(outcome.stdout)
   const failed = /^# fail (\d+)/m.exec(outcome.stdout)
-  const detail = passed === null
-    ? `could not parse the TAP summary (exit ${outcome.code}): ${(outcome.stdout + outcome.stderr).slice(-400)}`
-    : `${passed[1]} passed, ${failed?.[1] ?? '?'} failed against ${libDir}`
-  return { ok: outcome.code === 0 && failed?.[1] === '0', detail, results: { passed: passed?.[1], failed: failed?.[1] } }
+  const detail =
+    passed === null
+      ? `could not parse the TAP summary (exit ${outcome.code}): ${(outcome.stdout + outcome.stderr).slice(-400)}`
+      : `${passed[1]} passed, ${failed?.[1] ?? '?'} failed against ${libDir}`
+  return {
+    ok: outcome.code === 0 && failed?.[1] === '0',
+    detail,
+    results: { passed: passed?.[1], failed: failed?.[1] },
+  }
 }
 
 /* ───────────────────────── fake model (SSE dialect) ─────────────────────── */
@@ -358,7 +386,8 @@ function chunkFrame(payload) {
 
 function textOf(message) {
   if (typeof message?.content === 'string') return message.content
-  if (Array.isArray(message?.content)) return message.content.map(part => part?.text ?? '').join('')
+  if (Array.isArray(message?.content))
+    return message.content.map((part) => part?.text ?? '').join('')
   return ''
 }
 
@@ -381,7 +410,7 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
     request.on('data', (part) => chunks.push(part))
     request.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8')
-      let parsed = {}
+      let parsed
       try {
         parsed = JSON.parse(raw)
       } catch {
@@ -390,13 +419,16 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
       const index = sequence
       sequence += 1
       const tools = Array.isArray(parsed.tools) ? parsed.tools : []
-      const helper = tools.find(tool => toolNameOf(tool) === 'bazaar_helper')
+      const helper = tools.find((tool) => toolNameOf(tool) === 'bazaar_helper')
       const parameters = helper?.function?.parameters ?? helper?.parameters ?? {}
       const messages = Array.isArray(parsed.messages) ? parsed.messages : []
-      const system = messages.filter(message => message?.role === 'system').map(textOf).join('\n\n')
+      const system = messages
+        .filter((message) => message?.role === 'system')
+        .map(textOf)
+        .join('\n\n')
       const toolResults = messages
-        .filter(message => message?.role === 'tool')
-        .map(message => ({ toolCallId: message.tool_call_id ?? null, text: textOf(message) }))
+        .filter((message) => message?.role === 'tool')
+        .map((message) => ({ toolCallId: message.tool_call_id ?? null, text: textOf(message) }))
       const skillsMatch = /<available_skills>([\s\S]*?)<\/available_skills>/.exec(
         messages.map(textOf).join('\n'),
       )
@@ -404,7 +436,7 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
       records.push({
         index,
         toolCount: tools.length,
-        toolNames: tools.map(toolNameOf).filter(name => typeof name === 'string'),
+        toolNames: tools.map(toolNameOf).filter((name) => typeof name === 'string'),
         helperKeys: helper === undefined ? null : Object.keys(parameters.properties ?? {}),
         helperRequired: helper === undefined ? null : (parameters.required ?? []),
         systemLength: system.length,
@@ -413,9 +445,15 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
         skillsCatalogSize: skillsMatch === null ? null : skillsMatch[1].length,
         toolResults,
       })
-      fs.writeFileSync(path.join(outDir, 'requests', `${String(index).padStart(2, '0')}-body.json`), raw)
+      fs.writeFileSync(
+        path.join(outDir, 'requests', `${String(index).padStart(2, '0')}-body.json`),
+        raw,
+      )
       if (system !== '') {
-        fs.writeFileSync(path.join(outDir, 'requests', `${String(index).padStart(2, '0')}-system.txt`), system)
+        fs.writeFileSync(
+          path.join(outDir, 'requests', `${String(index).padStart(2, '0')}-system.txt`),
+          system,
+        )
       }
 
       response.statusCode = 200
@@ -437,12 +475,14 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
       if (step < plan.length) {
         const planned = plan[step]
         write({
-          tool_calls: [{
-            index: 0,
-            id: `call_e2e_${step}`,
-            type: 'function',
-            function: { name: 'bazaar_helper', arguments: JSON.stringify(planned.input) },
-          }],
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_e2e_${step}`,
+              type: 'function',
+              function: { name: 'bazaar_helper', arguments: JSON.stringify(planned.input) },
+            },
+          ],
         })
         response.write(
           `data: ${JSON.stringify({ ...chunkFrame({}), choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`,
@@ -466,7 +506,7 @@ async function startFakeModel({ port, plan, outDir, finalText }) {
   return {
     records,
     port: typeof address === 'object' && address !== null ? address.port : port,
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise((resolve) => server.close(resolve)),
   }
 }
 
@@ -487,9 +527,11 @@ function isBuildGate(stderr) {
   const text = String(stderr)
   // `allowBuilds` alone is specific enough: it is a pnpm-only config key, and the
   // generic "pnpm failed in profile directory" line never mentions it.
-  return /GIT_DEP_PREPARE_NOT_ALLOWED/.test(text)
-    || /allowBuilds/.test(text)
-    || /needs to execute build scripts/i.test(text)
+  return (
+    /GIT_DEP_PREPARE_NOT_ALLOWED/.test(text) ||
+    /allowBuilds/.test(text) ||
+    /needs to execute build scripts/i.test(text)
+  )
 }
 
 /**
@@ -508,14 +550,18 @@ function explainFailure(stderr) {
 }
 
 async function installPlugin({ cli, profile, source, dshHome, verbose }) {
-  const spec = source === 'github'
-    ? 'git+https://github.com/awswt/dsh-bazaar.git'
-    : source === 'local'
-      ? `file:${REPO}`
-      : source
+  const spec =
+    source === 'github'
+      ? 'git+https://github.com/awswt/dsh-bazaar.git'
+      : source === 'local'
+        ? `file:${REPO}`
+        : source
   const env = { ...process.env, DSH_HOME: dshHome }
   const args = [cli, 'plugin', '--profile', profile, 'add', spec]
-  const onDisk = () => readJsonFile(path.join(dshHome, 'profiles', profile, 'node_modules', 'dsh-bazaar', 'package.json'))
+  const onDisk = () =>
+    readJsonFile(
+      path.join(dshHome, 'profiles', profile, 'node_modules', 'dsh-bazaar', 'package.json'),
+    )
 
   log(`installing ${spec} into profile ${profile}`)
   const attempts = []
@@ -591,8 +637,13 @@ async function main() {
     const outDirUi = options.outDir
     await fsp.rm(outDirUi, { recursive: true, force: true })
     await fsp.mkdir(outDirUi, { recursive: true })
-    const ui = await runUiPlan({ outDir: outDirUi, timeoutMs: options.timeoutMs, verbose: options.verbose })
-    if (ui.ok === true) checks.pass('两屏界面回放（离线）', `test/two-screen-e2e.test.mjs: ${ui.detail}`)
+    const ui = await runUiPlan({
+      outDir: outDirUi,
+      timeoutMs: options.timeoutMs,
+      verbose: options.verbose,
+    })
+    if (ui.ok === true)
+      checks.pass('两屏界面回放（离线）', `test/two-screen-e2e.test.ts: ${ui.detail}`)
     else checks.fail('两屏界面回放（离线）', ui.detail)
     await fsp.writeFile(
       path.join(outDirUi, 'report.json'),
@@ -632,7 +683,7 @@ async function main() {
   await fsp.mkdir(outDir, { recursive: true })
 
   const ownsHome = options.dshHome === null
-  const dshHome = options.dshHome ?? await fsp.mkdtemp(path.join(os.tmpdir(), 'bz-e2e-home-'))
+  const dshHome = options.dshHome ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'bz-e2e-home-')))
   const profileDir = path.join(dshHome, 'profiles', options.profile)
   const planKey = options.plan
   const plan = PROMPTS[planKey]
@@ -672,11 +723,19 @@ async function main() {
       if (Array.isArray(connectors) && connectors.length > 0) {
         const target = path.join(dshHome, 'storages', 'mcp_connector.json')
         await fsp.mkdir(path.dirname(target), { recursive: true })
-        await fsp.writeFile(target, `${JSON.stringify({
-          unit: catalog.unit ?? { name: 'mcp_connector', version: 1 },
-          global: {},
-          tables: { catalog: { remote: { ...catalog.tables.catalog.remote, connectors } } },
-        }, null, 2)}\n`, 'utf8')
+        await fsp.writeFile(
+          target,
+          `${JSON.stringify(
+            {
+              unit: catalog.unit ?? { name: 'mcp_connector', version: 1 },
+              global: {},
+              tables: { catalog: { remote: { ...catalog.tables.catalog.remote, connectors } } },
+            },
+            null,
+            2,
+          )}\n`,
+          'utf8',
+        )
         log(`copied ${connectors.length} catalog entries (connections/grants deliberately dropped)`)
       } else {
         warn(`no connector catalog at ${realStorage}: the catalog check will report 0`)
@@ -711,13 +770,16 @@ async function main() {
         path.join(profileDir, 'node_modules', 'dsh-bazaar', 'package.json'),
       )
       if (installedPkg === null) {
-        const why = installed.timedOut === true
-          ? 'the install timed out after 300s; check the network, or run with --source local'
-          : /ERR_PNPM_GIT_RESOLVE_FAILED|Could not connect to|ETIMEDOUT|ECONNRESET/.test(installed.stderr)
-            ? 'the network could not reach GitHub; retry, or run with --source local'
-            : isBuildGate(installed.stderr)
-              ? 'pnpm still refused to run the git package build script after a retry — add the depPath it printed under allowBuilds in the profile pnpm-workspace.yaml'
-              : explainFailure(installed.stderr)
+        const why =
+          installed.timedOut === true
+            ? 'the install timed out after 300s; check the network, or run with --source local'
+            : /ERR_PNPM_GIT_RESOLVE_FAILED|Could not connect to|ETIMEDOUT|ECONNRESET/.test(
+                  installed.stderr,
+                )
+              ? 'the network could not reach GitHub; retry, or run with --source local'
+              : isBuildGate(installed.stderr)
+                ? 'pnpm still refused to run the git package build script after a retry — add the depPath it printed under allowBuilds in the profile pnpm-workspace.yaml'
+                : explainFailure(installed.stderr)
         checks.fail(
           'plugin installs',
           `nothing at ${profileDir}/node_modules/dsh-bazaar (exit ${installed.code}, attempts ${installed.attempts.map((a) => a.code).join('/')}): ${why}`,
@@ -730,11 +792,14 @@ async function main() {
         `v${installedPkg.version} on disk (cli exit ${installed.code}${installed.code === 0 ? '' : ', ignored: pnpm still finished'})`,
       )
       if (installedPkg.version !== readJsonFile(path.join(REPO, 'package.json'))?.version) {
-        warn(`installed ${installedPkg.version} but the working tree is ${readJsonFile(path.join(REPO, 'package.json'))?.version}`)
+        warn(
+          `installed ${installedPkg.version} but the working tree is ${readJsonFile(path.join(REPO, 'package.json'))?.version}`,
+        )
       }
       const configured = await configureProfile(profileDir)
       report.steps.push({ step: 'configure', ...configured })
-      if (configured.ok === true) checks.pass('profile bundles configured', configured.bundles.join(', '))
+      if (configured.ok === true)
+        checks.pass('profile bundles configured', configured.bundles.join(', '))
       else checks.fail('profile bundles configured', configured.reason)
     } else {
       log('--skip-install: reusing the existing profile')
@@ -750,12 +815,23 @@ async function main() {
         verbose: options.verbose,
       })
       report.steps.push({ step: 'regression', ...regression })
-      if (regression.ok === true) checks.pass('connector-UI bridge regression (installed package)', regression.detail)
+      if (regression.ok === true)
+        checks.pass('connector-UI bridge regression (installed package)', regression.detail)
       else checks.fail('connector-UI bridge regression (installed package)', regression.detail)
     }
 
-    const dumped = await dumpConfig({ cli, profile: options.profile, dshHome, verbose: options.verbose })
-    report.steps.push({ step: 'dump-config', code: dumped.code, hasPlugin: dumped.hasPlugin, hasHeadless: dumped.hasHeadless })
+    const dumped = await dumpConfig({
+      cli,
+      profile: options.profile,
+      dshHome,
+      verbose: options.verbose,
+    })
+    report.steps.push({
+      step: 'dump-config',
+      code: dumped.code,
+      hasPlugin: dumped.hasPlugin,
+      hasHeadless: dumped.hasHeadless,
+    })
     if (dumped.hasPlugin) checks.pass('loader sees dsh-bazaar')
     else checks.fail('loader sees dsh-bazaar', dumped.text.slice(-600))
     if (dumped.hasHeadless) checks.pass('headless runner present')
@@ -796,7 +872,11 @@ async function main() {
     await fsp.writeFile(path.join(outDir, 'stderr.txt'), session.stderr, 'utf8')
 
     if (session.code === 0) checks.pass('headless session exits cleanly')
-    else checks.fail('headless session exits cleanly', `exit ${session.code}: ${session.stderr.slice(-400)}`)
+    else
+      checks.fail(
+        'headless session exits cleanly',
+        `exit ${session.code}: ${session.stderr.slice(-400)}`,
+      )
 
     if (model.records.length === 0) {
       checks.fail('the model was actually called', 'no request reached the fake model')
@@ -808,20 +888,27 @@ async function main() {
     if (first === undefined) {
       checks.fail('bazaar_helper schema reaches the model')
     } else if (first.helperKeys === null) {
-      checks.fail('bazaar_helper schema reaches the model', `tool names: ${first.toolNames.join(', ').slice(0, 300)}`)
+      checks.fail(
+        'bazaar_helper schema reaches the model',
+        `tool names: ${first.toolNames.join(', ').slice(0, 300)}`,
+      )
     } else {
       // The connector/skill parameters are the whole point of this plugin: if the
       // schema does not carry them the model can never call those actions.
       const expected = ['action', 'expertId', 'connectorAction', 'connectorId']
-      const missing = expected.filter(key => first.helperKeys.includes(key) === false)
-      if (missing.length === 0) checks.pass('bazaar_helper schema reaches the model', first.helperKeys.join('|'))
-      else checks.fail('bazaar_helper schema carries connector parameters', `missing: ${missing.join(', ')}`)
+      const missing = expected.filter((key) => first.helperKeys.includes(key) === false)
+      if (missing.length === 0)
+        checks.pass('bazaar_helper schema reaches the model', first.helperKeys.join('|'))
+      else
+        checks.fail(
+          'bazaar_helper schema carries connector parameters',
+          `missing: ${missing.join(', ')}`,
+        )
     }
 
-    const toolTextAt = (index) => model.records
-      .flatMap(record => record.toolResults)
-      .map(entry => entry.text)
-    const results = toolTextAt()
+    const toolTextAll = () =>
+      model.records.flatMap((record) => record.toolResults).map((entry) => entry.text)
+    const results = toolTextAll()
     const joined = results.join('\n')
 
     if (planKey === 'full' || planKey === 'connector-only') {
@@ -835,9 +922,10 @@ async function main() {
     }
 
     if (planKey === 'full' || planKey === 'skills-only') {
-      const expertOk = model.records.some(record => record.expertBlock === true)
+      const expertOk = model.records.some((record) => record.expertBlock === true)
       if (expertOk) {
-        const name = model.records.find(record => record.expertName !== null)?.expertName ?? 'unknown'
+        const name =
+          model.records.find((record) => record.expertName !== null)?.expertName ?? 'unknown'
         checks.pass('expert persona reaches the next system prompt', name)
       } else {
         // The persona only lands on a request AFTER the tool call, so a one-request
@@ -850,8 +938,8 @@ async function main() {
         )
       }
       const catalogSizes = model.records
-        .map(record => record.skillsCatalogSize)
-        .filter(size => typeof size === 'number')
+        .map((record) => record.skillsCatalogSize)
+        .filter((size) => typeof size === 'number')
       if (catalogSizes.length === 0) {
         checks.fail('skill catalog is injected', 'no <available_skills> block in any request')
       } else {
@@ -863,22 +951,30 @@ async function main() {
 
     await fsp.writeFile(
       path.join(outDir, 'report.json'),
-      JSON.stringify({ ...report, finishedAt: new Date().toISOString(), checks: checks.results }, null, 2),
+      JSON.stringify(
+        { ...report, finishedAt: new Date().toISOString(), checks: checks.results },
+        null,
+        2,
+      ),
       'utf8',
     )
 
     const failed = checks.failed
-    log(failed === 0
-      ? `ALL CHECKS PASSED (${checks.results.length}) — report: ${path.join(outDir, 'report.json')}`
-      : `${failed} CHECK(S) FAILED — report: ${path.join(outDir, 'report.json')}`)
+    log(
+      failed === 0
+        ? `ALL CHECKS PASSED (${checks.results.length}) — report: ${path.join(outDir, 'report.json')}`
+        : `${failed} CHECK(S) FAILED — report: ${path.join(outDir, 'report.json')}`,
+    )
     process.exitCode = failed === 0 ? 0 : 1
   } catch (error) {
     warn(error instanceof Error ? (error.stack ?? error.message) : String(error))
-    await fsp.writeFile(
-      path.join(outDir, 'report.json'),
-      JSON.stringify({ ...report, error: String(error), checks: checks.results }, null, 2),
-      'utf8',
-    ).catch(() => undefined)
+    await fsp
+      .writeFile(
+        path.join(outDir, 'report.json'),
+        JSON.stringify({ ...report, error: String(error), checks: checks.results }, null, 2),
+        'utf8',
+      )
+      .catch(() => undefined)
     process.exitCode = 1
   } finally {
     if (ownsHome === true && options.keepHome === false) {
@@ -890,8 +986,9 @@ async function main() {
 }
 
 // Importable for tests: only run the flow when executed directly.
-const invokedDirectly = process.argv[1] !== undefined
-  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
 if (invokedDirectly) await main()
 
 export { isBuildGate, explainFailure }

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2024", "DOM"],
     "noEmit": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "allowJs": true
   },
   "include": ["test/**/*.ts", "test/**/*.d.ts"]
 }

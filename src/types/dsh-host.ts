@@ -107,6 +107,7 @@ export interface ToolsService {
 }
 
 export interface SystemPromptService {
+  section?: (section: PlainObject) => Disposer | void
   register?: (section: PlainObject | ((...args: unknown[]) => unknown)) => Disposer | void
   add?: (section: PlainObject) => Disposer | void
   provide?: (section: PlainObject) => Disposer | void
@@ -129,7 +130,7 @@ export interface CommandsService {
 export interface AgentLike {
   id?: string
   sessionId?: string
-  session?: { id?: string; cwd?: string; workspace?: string }
+  session?: { id?: string; cwd?: string; workspace?: string; header?: { cwd?: string } }
   cwd?: string
   workspace?: string
   ctx?: HostContext
@@ -161,7 +162,14 @@ export interface HostContext {
   ) => Disposer | void
   get?: <T = unknown>(name: string) => T | undefined
   provide?: (name: string, service: unknown) => void
-  plugin?: (plugin: unknown, config?: unknown) => { dispose?: () => void } | Disposer | void
+  plugin?: (
+    plugin: unknown,
+    config?: unknown,
+  ) =>
+    | Promise<{ dispose?: () => Promise<void> | void }>
+    | { dispose?: () => Promise<void> | void }
+    | Disposer
+    | void
   effect?: (callback: () => Disposer | void, label?: string) => Disposer | void
   on?: (event: string, listener: (...args: unknown[]) => void) => Disposer | void
   once?: (event: string, listener: (...args: unknown[]) => void) => Disposer | void

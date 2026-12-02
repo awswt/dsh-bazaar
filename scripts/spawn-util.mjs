@@ -40,7 +40,9 @@ export function createRunner(cwd) {
     }
     if (result.status !== 0) {
       const detail = (stderr.trim() || stdout.trim() || '(no output)').slice(-1200)
-      throw new Error(`${command} ${args.join(' ')} failed (exit ${result.status ?? '?'}): ${detail}`)
+      throw new Error(
+        `${command} ${args.join(' ')} failed (exit ${result.status ?? '?'}): ${detail}`,
+      )
     }
     return stdout
   }
@@ -69,7 +71,7 @@ export function npmInvocation(args) {
   const nodeDir = path.dirname(process.execPath)
   candidates.push(path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'))
   candidates.push(path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))
-  const cli = candidates.find(candidate => existsSync(candidate))
+  const cli = candidates.find((candidate) => existsSync(candidate))
   if (cli === undefined) {
     throw new Error(`could not locate npm-cli.js; looked in ${candidates.join(', ')}`)
   }
