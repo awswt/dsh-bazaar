@@ -37,7 +37,6 @@ export interface BundleExpertInput {
   plugin_version?: string | null
   updatedAt?: string | null
   promptFile?: string | null
-  [key: string]: unknown
 }
 
 export interface LocalExpertRecord {

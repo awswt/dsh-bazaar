@@ -130,7 +130,7 @@ export interface ActionAccountsLike {
   remove: (accountId?: string) => Promise<object>
 }
 
-export interface ActionMarketExpertItem extends PlainObject {
+export interface ActionMarketExpertItem {
   id?: unknown
   plugin?: unknown
 }

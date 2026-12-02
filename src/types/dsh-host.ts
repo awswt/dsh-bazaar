@@ -113,11 +113,13 @@ export interface SystemPromptService {
 }
 
 export interface SkillsService {
-  list?: () => unknown[]
+  list?: (options?: { cwd?: string; scope?: undefined }) => unknown
   register?: (skill: PlainObject) => Disposer | void
+  registerProvider?: (factory: unknown) => unknown
   restrict?: (options: PlainObject) => Disposer | void
   filter?: (predicate: (skill: PlainObject) => boolean) => Disposer | void
   addDir?: (dir: string) => Disposer | void
+  [key: string]: unknown
 }
 
 export interface CommandsService {

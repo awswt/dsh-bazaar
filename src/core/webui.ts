@@ -85,7 +85,7 @@ export interface MarketCatalogAdapter {
 
 export interface WebUiSessionLike {
   getAgent?: (sessionId: string) => { session?: { header?: { cwd?: string } } } | undefined
-  panelState: (sessionId: string) => Promise<PlainObject>
+  panelState: (sessionId: string) => Promise<object>
   selectExpert: (
     sessionId: string,
     expertId: string,
@@ -142,8 +142,8 @@ export interface WebUiConnectorsControllerLike {
 }
 
 export interface WebUiUpdateLike {
-  check?: () => Promise<PlainObject>
-  install?: () => Promise<PlainObject>
+  check?: () => Promise<object>
+  install?: () => Promise<object>
 }
 
 export interface WebUiDeps {
@@ -159,7 +159,7 @@ export interface WebUiDeps {
   marketCatalog?: MarketCatalogAdapter
   connector?: WebUiConnectorStatusLike
   connectors?: WebUiConnectorsControllerLike
-  mnemon?: () => Promise<PlainObject>
+  mnemon?: () => Promise<object>
   allowHosts?: readonly string[]
   allowInsecureLoopback?: boolean
 }
@@ -240,7 +240,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
           return typeof cwd === 'string' && cwd.trim() !== '' ? cwd.trim() : process.cwd()
         }
 
-        const mnemonState = async (): Promise<PlainObject> => {
+        const mnemonState = async (): Promise<object> => {
           if (typeof deps.mnemon !== 'function') {
             return { available: false, version: null, path: null, source: null }
           }

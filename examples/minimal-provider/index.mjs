@@ -165,8 +165,8 @@ const invokedDirectly =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
 
 if (invokedDirectly) {
-  const { createProviderRegistry } = await import('../../lib/provider/registry.js')
-  const { createDomainDispatcher } = await import('../../lib/provider/dispatch.js')
+  const { createProviderRegistry } = await import('../../dist/provider/registry.js')
+  const { createDomainDispatcher } = await import('../../dist/provider/dispatch.js')
 
   const registry = createProviderRegistry({})
   const registered = await registry.register(createMinimalProvider())

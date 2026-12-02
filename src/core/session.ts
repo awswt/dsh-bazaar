@@ -107,7 +107,7 @@ export interface SessionContext {
 }
 
 export interface ResolvedExpertItem extends BundleExpertInput {
-  id: string
+  id?: string
   plugin?: string
   agentName?: string
   version?: string | null
@@ -136,7 +136,6 @@ export interface ResolvedMarketExpert {
   expert: ResolvedExpertItem
   stale?: boolean
   marketSource?: string
-  [key: string]: unknown
 }
 
 export interface SessionMarketAdapter {
@@ -888,13 +887,14 @@ export class SessionManager {
         .filter((name): name is string => typeof name === 'string' && name !== '')
         .slice(0, this.maxSelectedSkills)
       const prompt = typeof pkg.prompt === 'string' ? pkg.prompt : ''
+      const resolvedId = item.id ?? needle
       state.experts[providerId] = {
-        id: item.id,
-        plugin: item.plugin ?? item.agentName ?? item.id,
+        id: resolvedId,
+        plugin: item.plugin ?? item.agentName ?? resolvedId,
         version: pkg.version ?? item.version,
         displayName: displayNameOf({
           displayName: pkg.displayName ?? item.displayName,
-          id: item.id,
+          id: resolvedId,
         }),
         root: pkg.root,
         source: pkg.source,
