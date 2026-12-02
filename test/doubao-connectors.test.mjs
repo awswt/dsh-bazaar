@@ -225,10 +225,10 @@ test('没有 mcp_config 的连接器判为 needs-config，并说明为什么本�
   assert.equal(item.state, 'needs-config')
   assert.equal(item.url, '')
   assert.equal(item.serverName, '')
-  assert.equal(item.providerHosted, true, 'runtime_types 含 2 要标成豆包云端托管')
+  assert.equal(item.providerHosted, true, 'type=2 要标成豆包云端托管')
   assert.equal(item.lastReason.code, 'needs-config')
-  assert.match(item.lastReason.message, /mcp_config 没有下发到本机/)
-  assert.match(item.lastReason.message, /runtime_types 含 2/)
+  assert.match(item.lastReason.message, /豆包云端托管/)
+  assert.match(item.lastReason.message, /只在豆包客户端内运行/)
 })
 
 test('端点存在但为空串时同样判 needs-config（有 config 不等于能连）', () => {
