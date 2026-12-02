@@ -7,6 +7,7 @@
 >
 > - 分支：`refactor/ts-standard-repo`；远端：`git@github.com:awswt/dsh-bazaar.git`。
 > - 落地形态与计划一致：`src/` 四层（provider 11 / core 31 / workbuddy 8 / doubao 11 / client 34 TS + 4 CSS / types 2）+ `dist/` 构建产物；`lib/` 目录已整体删除。
+> - 版本沿革：`1.2.x` 及更早为 **JavaScript 架构**（源码在 `lib/`，`lib/client.js` 为前端合成产物）；`0.0.1` 起为 **TypeScript 标准仓**（源码在 `src/`，构建产物在 `dist/`）。
 > - 验收口径调整：按用户明确要求，P7.3 验收在**本机真实桌面 profile**（`C:\Users\Administrator\.dsh\profiles\desktop`）上完成——安装 `dsh-bazaar-0.0.1.tgz`、重启真实宿主、验证设置页/会话胶囊/完整工作台/`bazaar_helper` 真模型调用；隔离 `DSH_HOME` 实例仅用于初步冒烟（`/dsh-bazaar/providers` 200、`/zzz-control` 404），不作为验收依据。
 > - 实施期发现并修复：`npm run clean` 后 `typecheck` 失败（`tsconfig.test.json` 依赖 `dist/*.d.ts`），已在 `typecheck` 前置 `build:server`；`release.mjs` 增加 `withVersion()` 以支持首版同号发布；`.tmp/` 纳入 `.gitignore`。
 > - 首次发布版本：`0.0.1`（版本序列从 `1.2.114` 重置，兼容性声明见规则 7 与 README 顶部）。

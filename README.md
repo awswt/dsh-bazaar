@@ -40,6 +40,8 @@ DeepSeek Harness（DSH）的**以会话为基本单位的多来源通用能力�
 
 ### 安装方式
 
+发布包下载地址：<https://github.com/awswt/dsh-bazaar/releases/latest>（直达当前版本的 `.tgz` 资产）。
+
 ```bash
 # 从 GitHub Release 安装包安装（推荐：包内已含编译好的 dist/ 与服务端类型声明）
 dsh plugin --profile <profile> add /absolute/path/to/dsh-bazaar-x.y.z.tgz
