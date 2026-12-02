@@ -20,20 +20,32 @@ async function internals() {
   return loaded.exports.__internals
 }
 
-test('确认框挂 body portal，且层级高于快捷弹层', () => {
+test('两个 .bz-confirm 弹窗都挂 body，且层级高于弹层与 toast', () => {
   const dialogSource = readFileSync(
     path.join(root, 'lib/client/30-primitives-and-dialogs.js'),
     'utf8',
   ).replace(/\s+/g, '')
   assert.match(
     dialogSource,
-    /createPortal\(dialog,document\.body\)/,
-    '确认框必须和弹层一样挂 body；留在面板层叠上下文里会被弹层遮住',
+    /functionmountBodyOverlay\(node\)\{[\s\S]*?createPortal\(node,document\.body\)/,
+    '遮罩挂载点必须挂 body；留在面板层叠上下文里会被弹层遮住',
+  )
+  assert.equal(
+    (dialogSource.match(/returnmountBodyOverlay\(/g) ?? []).length,
+    2,
+    '二次确认与连接器授权/结果两个 .bz-confirm 都必须走同一个挂载点',
   )
   const styles = readFileSync(path.join(root, 'lib/client/10-styles.js'), 'utf8')
-  const confirmZ = Number(/\.bz-confirm\{[^}]*?z-index:(\d+)/.exec(styles)?.[1] ?? '0')
-  const popoverZ = Number(/\.bz-popover-portal\{[^}]*?z-index:(\d+)/.exec(styles)?.[1] ?? '0')
-  assert.ok(confirmZ > popoverZ, `确认框 z-index ${confirmZ} 必须高于弹层 ${popoverZ}`)
+  const zIndexOf = (selector) =>
+    Number(new RegExp('\\.' + selector + '\\{[^}]*?z-index:(\\d+)').exec(styles)?.[1] ?? '0')
+  const confirmZ = zIndexOf('bz-confirm')
+  const toastZ = zIndexOf('bz-toast-float')
+  const popoverZ = zIndexOf('bz-popover-portal')
+  const overlayZ = zIndexOf('bz-overlay')
+  assert.ok(
+    confirmZ > toastZ && toastZ > popoverZ && popoverZ > overlayZ,
+    `层级必须为确认框 > toast > 弹层 > 完整面板，实际 ${confirmZ}/${toastZ}/${popoverZ}/${overlayZ}`,
+  )
 })
 
 test('openConfirmDialog：request 为空时由 ConfirmDialog 自己返回 null，不抛', async () => {
