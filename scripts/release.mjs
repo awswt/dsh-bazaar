@@ -38,8 +38,19 @@ const notesDir = path.join(root, 'docs', 'releases')
 /** 子进程一律"捕获后经 stdout 转发"，见 scripts/spawn-util.mjs 里的长注释。 */
 const run = createRunner(root)
 
+const out = (line = '') => forward(`${line}\n`)
+
 function parseArgs(argv) {
-  const options = { bump: 'patch', dryRun: false, push: true, artifacts: true, github: true, message: null, what: [] }
+  const options = {
+    bump: 'patch',
+    version: null,
+    dryRun: false,
+    push: true,
+    artifacts: true,
+    github: true,
+    message: null,
+    what: [],
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--dry-run') options.dryRun = true
@@ -49,7 +60,14 @@ function parseArgs(argv) {
     else if (arg === '--minor') options.bump = 'minor'
     else if (arg === '--major') options.bump = 'major'
     else if (arg === '--patch') options.bump = 'patch'
-    else if (arg === '-m' || arg === '--message') {
+    else if (arg === '--version') {
+      const value = argv[index + 1]
+      if (value === undefined || !/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(value.trim())) {
+        throw new Error('--version needs a valid semver string (e.g. 0.0.1)')
+      }
+      options.version = value.trim()
+      index += 1
+    } else if (arg === '-m' || arg === '--message') {
       options.message = argv[index + 1] ?? null
       index += 1
     } else if (arg === '-w' || arg === '--what') {
@@ -66,6 +84,18 @@ function parseArgs(argv) {
   return options
 }
 
+/**
+ * 把 package.json 顶层的 version 换成 nextVersion。
+ *
+ * 允许「目标版本与当前一致」：首版 v0.0.1 的重置与发布是同一次操作，替换后字符串不变
+ * 并不代表锚点缺失，只有压根找不到 version 字段才该报错。
+ */
+function withVersion(raw, nextVersion) {
+  const pattern = /("version"\s*:\s*")[^"]+(")/
+  if (pattern.test(raw) === false) throw new Error('could not locate "version" in package.json')
+  return raw.replace(pattern, `$1${nextVersion}$2`)
+}
+
 function bumpVersion(version, kind) {
   const match = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(String(version).trim())
   if (match === null) throw new Error(`not a semver version: ${version}`)
@@ -78,15 +108,17 @@ function bumpVersion(version, kind) {
 async function testFiles() {
   const entries = await readdir(path.join(root, 'test'))
   return entries
-    .filter(name => name.endsWith('.test.mjs'))
+    .filter((name) => name.endsWith('.test.ts'))
     .sort()
-    .map(name => path.join('test', name))
+    .map((name) => path.join('test', name))
 }
 
 /** 上一个 release tag；没有就返回 null（首次发布不该因为 `git describe` 报错而中断）。 */
 function previousTag() {
   const result = spawnSync('git', ['describe', '--tags', '--abbrev=0'], {
-    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
   if (result.status !== 0) return null
   return String(result.stdout ?? '').trim() || null
@@ -95,12 +127,18 @@ function previousTag() {
 function commitsSince(tag) {
   const args = tag === null ? ['log', '--oneline', '-20'] : ['log', '--oneline', `${tag}..HEAD`]
   const output = run('git', args, { capture: true })
-  return output.split('\n').map(line => line.trim()).filter(line => line !== '')
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
 }
 
 function changedFiles() {
   const output = run('git', ['status', '--porcelain'], { capture: true })
-  return output.split('\n').map(line => line.trim()).filter(line => line !== '')
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
 }
 
 /**
@@ -147,7 +185,32 @@ async function packTarball(version, outDir) {
   return { file, name: path.basename(file), bytes: info.size, sha256: digest }
 }
 
-function renderNotes({ version, previous, artifact, testCount, testFilesCount, commits, changes, message, what }) {
+/**
+ * 渲染 release note 正文。`what` 可省略（没传 `--what` 时不渲染「本次新增与修复」一节）。
+ *
+ * @param {{
+ *   version: string,
+ *   previous: string | null,
+ *   artifact: { name: string, bytes: number, sha256: string } | null,
+ *   testCount: number | null,
+ *   testFilesCount: number,
+ *   commits: string[],
+ *   changes: string[],
+ *   message: string | null,
+ *   what?: string[],
+ * }} input
+ */
+function renderNotes({
+  version,
+  previous,
+  artifact,
+  testCount,
+  testFilesCount,
+  commits,
+  changes,
+  message,
+  what,
+}) {
   const lines = []
   lines.push(`# v${version}`)
   lines.push('')
@@ -170,7 +233,9 @@ function renderNotes({ version, previous, artifact, testCount, testFilesCount, c
   lines.push('')
   // 变更日志的正文。提交说明是一句话，版本日志要能回答"这版多了什么、修了什么"——
   // 所以允许 --what 逐条传，每条写一行；没传就退化成从 changes 里能看出的东西。
-  const entries = Array.isArray(what) ? what.filter(line => typeof line === 'string' && line.trim() !== '') : []
+  const entries = Array.isArray(what)
+    ? what.filter((line) => typeof line === 'string' && line.trim() !== '')
+    : []
   if (entries.length > 0) {
     lines.push('## 本次新增与修复')
     lines.push('')
@@ -231,7 +296,9 @@ async function formatNotes(text, notesPath) {
   } catch (error) {
     // 用 stdout.write 而不是 console.log：这个文件的 no-console 计数是压制清单里的存量，
     // 多一条 console 会让增量门禁判「count-growth」——为了打一行诊断去动压制基线不划算。
-    process.stdout.write(`  notes  未经 prettier（${error instanceof Error ? error.message : String(error)}）\n`)
+    process.stdout.write(
+      `  notes  未经 prettier（${error instanceof Error ? error.message : String(error)}）\n`,
+    )
     return text
   }
 }
@@ -245,8 +312,8 @@ const CREDENTIAL_INPUT = 'protocol=https\nhost=github.com\n\n'
 function passwordOf(stdout) {
   const line = String(stdout ?? '')
     .split('\n')
-    .map(item => item.trim())
-    .find(item => item.startsWith('password='))
+    .map((item) => item.trim())
+    .find((item) => item.startsWith('password='))
   if (line === undefined) return null
   const token = line.slice('password='.length).trim()
   return token !== '' ? token : null
@@ -265,7 +332,11 @@ function passwordOf(stdout) {
  * `spawn` / `env` / `platform` 是测试注入点（同 `providers.<id>.fetchImpl` 的约定）：
  * 用例要能证明「git 那条路失败才轮到这条路」，不注入就只能靠本机恰好装了 GCM。
  */
-function credentialManagerToken({ spawn = spawnSync, env = process.env, platform = process.platform } = {}) {
+function credentialManagerToken({
+  spawn = spawnSync,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
   const candidates = []
   if (typeof env.GCM_PATH === 'string' && env.GCM_PATH.trim() !== '') {
     candidates.push(env.GCM_PATH.trim())
@@ -280,7 +351,10 @@ function credentialManagerToken({ spawn = spawnSync, env = process.env, platform
   }
   for (const candidate of candidates) {
     const result = spawn(candidate, ['get'], {
-      cwd: root, encoding: 'utf8', input: CREDENTIAL_INPUT, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: root,
+      encoding: 'utf8',
+      input: CREDENTIAL_INPUT,
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
     if (result?.error !== undefined || result?.status !== 0) continue
     const token = passwordOf(result.stdout)
@@ -302,7 +376,10 @@ function githubToken({ spawn = spawnSync, env = process.env, platform = process.
     if (typeof value === 'string' && value.trim() !== '') return value.trim()
   }
   const result = spawn('git', ['credential', 'fill'], {
-    cwd: root, encoding: 'utf8', input: CREDENTIAL_INPUT, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: root,
+    encoding: 'utf8',
+    input: CREDENTIAL_INPUT,
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   if (result?.status === 0) {
     const token = passwordOf(result.stdout)
@@ -335,7 +412,7 @@ async function githubRequest(url, { method = 'GET', token, headers = {}, body, r
     lastError = `GitHub ${method} ${url} failed (${response.status}): ${text.slice(0, 600)}`
     if (response.status < 500 || attempt === retries) break
     forward(`  GitHub ${response.status}, retrying (${attempt + 1}/${retries})...\n`)
-    await new Promise(resolve => setTimeout(resolve, 800 * (attempt + 1)))
+    await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)))
   }
   throw new Error(lastError)
 }
@@ -389,7 +466,7 @@ async function publishGithubRelease({ tag, notes, artifact, token }) {
 
   if (artifact !== null) {
     const assets = Array.isArray(release?.assets) ? release.assets : []
-    if (assets.some(item => item?.name === artifact.name) === false) {
+    if (assets.some((item) => item?.name === artifact.name) === false) {
       const bytes = await readFile(artifact.file)
       // upload_url 形如 .../assets{?name,label}，按花括号截断即可，免去正则里的反斜杠。
       const uploadUrl = String(release?.upload_url ?? '').split('{')[0]
@@ -407,35 +484,46 @@ async function publishGithubRelease({ tag, notes, artifact, token }) {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help === true) {
-    console.log('usage: node scripts/release.mjs [--patch|--minor|--major] [--dry-run] [--no-push] [--no-artifacts] [--no-github] [-m message] [-w "one change line" ...]')
+    out(
+      'usage: node scripts/release.mjs [--patch|--minor|--major|--version X.Y.Z] [--dry-run] [--no-push] [--no-artifacts] [--no-github] [-m message] [-w "one change line" ...]',
+    )
     return
   }
 
   const raw = await readFile(packagePath, 'utf8')
   const manifest = JSON.parse(raw)
-  const nextVersion = bumpVersion(manifest.version, options.bump)
+  const nextVersion = options.version ?? bumpVersion(manifest.version, options.bump)
   const files = await testFiles()
-  if (files.length === 0) throw new Error('no test/*.test.mjs found — refusing to release untested code')
+  if (files.length === 0)
+    throw new Error('no test/*.test.ts found — refusing to release untested code')
 
   const tag = `v${nextVersion}`
-  console.log(`release ${manifest.version} -> ${nextVersion} (${options.bump}), ${files.length} test files`)
+  const modeLabel = options.version !== null ? `explicit ${options.version}` : options.bump
+  out(`release ${manifest.version} -> ${nextVersion} (${modeLabel}), ${files.length} test files`)
   if (options.dryRun) {
-    console.log('dry run: would run tests, write package.json, build release/, commit, tag and push')
-    console.log(`dry run: artifacts would land in release/${tag}/ and docs/releases/${tag}.md`)
+    out(
+      'dry run: would run typecheck, build, tests, write package.json, build release/, commit, tag and push',
+    )
+    out(`dry run: artifacts would land in release/${tag}/ and docs/releases/${tag}.md`)
     return
   }
 
-  console.log('\n[1/7] tests')
+  out('\n[1/7] build & tests')
+  const npmBuild = npmInvocation(['run', 'build'])
+  run(npmBuild.command, npmBuild.args)
+  const npmTypecheck = npmInvocation(['run', 'typecheck'])
+  run(npmTypecheck.command, npmTypecheck.args)
   const tap = run(process.execPath, ['--test', '--test-reporter=tap', ...files], { capture: true })
   forward(tap)
   const testCount = tapPassCount(tap)
-  if (testCount === null) throw new Error('could not read the test count out of the TAP output — refusing to release blind')
+  if (testCount === null)
+    throw new Error(
+      'could not read the test count out of the TAP output — refusing to release blind',
+    )
 
-  console.log('\n[2/7] bump version')
-  // 只替换 version 这一行，保留原有缩进与字段顺序，diff 里不该出现大面积噪声。
-  const nextRaw = raw.replace(/("version"\s*:\s*")[^"]+(")/, `$1${nextVersion}$2`)
-  if (nextRaw === raw) throw new Error('could not locate "version" in package.json')
-  await writeFile(packagePath, nextRaw, 'utf8')
+  out('\n[2/7] bump version')
+  const nextRaw = withVersion(raw, nextVersion)
+  if (nextRaw !== raw) await writeFile(packagePath, nextRaw, 'utf8')
 
   const previous = previousTag()
   const commits = commitsSince(previous)
@@ -444,49 +532,53 @@ async function main() {
 
   let artifact = null
   if (options.artifacts === true) {
-    console.log('\n[3/7] build release artifacts')
+    out('\n[3/7] build release artifacts')
     artifact = await packTarball(nextVersion, path.join(releaseRoot, tag))
-    console.log(`  ${artifact.name}  ${artifact.bytes} bytes`)
-    console.log(`  sha256 ${artifact.sha256}`)
+    out(`  ${artifact.name}  ${artifact.bytes} bytes`)
+    out(`  sha256 ${artifact.sha256}`)
   } else {
-    console.log('\n[3/7] build release artifacts — skipped (--no-artifacts)')
+    out('\n[3/7] build release artifacts — skipped (--no-artifacts)')
   }
 
   const notes = renderNotes({
-    version: nextVersion, previous, artifact, testCount,
-    testFilesCount: files.length, commits, changes, message, what: options.what,
+    version: nextVersion,
+    previous,
+    artifact,
+    testCount,
+    testFilesCount: files.length,
+    commits,
+    changes,
+    message,
+    what: options.what,
   })
   await mkdir(notesDir, { recursive: true })
   const notesPath = path.join(notesDir, `${tag}.md`)
-  // 写盘前就格式化，而不是让下一轮质量门来告诉你上一版没格式化。
   const formatted = await formatNotes(notes, notesPath)
   await writeFile(notesPath, formatted, 'utf8')
-  console.log(`  notes  docs/releases/${tag}.md`)
+  out(`  notes  docs/releases/${tag}.md`)
 
-  console.log('\n[4/7] commit')
+  out('\n[4/7] commit')
   run('git', ['add', '-A'])
   const staged = run('git', ['diff', '--cached', '--name-only'], { capture: true }).trim()
   if (staged === '') {
-    console.log('nothing staged — reverting version and stopping')
+    out('nothing staged — reverting version and stopping')
     await writeFile(packagePath, raw, 'utf8')
     return
   }
   run('git', ['commit', '-m', message])
 
-  console.log('\n[5/7] tag')
-  // -a 而不是轻量 tag：注释里放 release 说明，`git show vX.Y.Z` 就能看到这次发了什么。
+  out('\n[5/7] tag')
   run('git', ['tag', '-a', tag, '-F', path.join('docs', 'releases', `${tag}.md`)])
-  console.log(`  ${tag}`)
+  out(`  ${tag}`)
 
   if (options.push !== true) {
-    console.log('\n[6/7] push — skipped (--no-push)')
+    out('\n[6/7] push — skipped (--no-push)')
     forward('\n[7/7] GitHub Release — skipped (tag not pushed)\n')
-    console.log(`\nreleased ${tag} locally (not pushed)`)
+    out(`\nreleased ${tag} locally (not pushed)`)
     return
   }
-  console.log('\n[6/7] push')
+  out('\n[6/7] push')
   run('git', ['push', 'origin', 'HEAD'])
-  // tag 单独推：HEAD 成功而 tag 冲突时，至少要让人看到是 tag 这一步失败，而不是整体静默。
   run('git', ['push', 'origin', tag])
 
   let releaseUrl = null
@@ -500,8 +592,9 @@ async function main() {
     }
     releaseUrl = await publishGithubRelease({ tag, notes, artifact, token })
     forward(`  ${releaseUrl}\n`)
-    // 发完立刻核对 latest：脚本自己先确认，不能等用户去网页上发现发错版本。
-    const latest = await githubRequest(`${GITHUB_API}/repos/${GITHUB_REPO}/releases/latest`, { token })
+    const latest = await githubRequest(`${GITHUB_API}/repos/${GITHUB_REPO}/releases/latest`, {
+      token,
+    })
     if (latest?.tag_name !== tag) {
       throw new Error(`GitHub latest is ${latest?.tag_name ?? '(none)'}, expected ${tag}`)
     }
@@ -510,30 +603,30 @@ async function main() {
     forward('\n[7/7] GitHub Release — skipped (--no-github)\n')
   }
 
-  console.log(`\nreleased ${tag}`)
-  console.log('\n--- release info ---')
-  console.log(`version   ${tag}${previous === null ? '' : `  (previous ${previous})`}`)
-  console.log(`tests     ${testCount} passed in ${files.length} files`)
+  out(`\nreleased ${tag}`)
+  out('\n--- release info ---')
+  out(`version   ${tag}${previous === null ? '' : `  (previous ${previous})`}`)
+  out(`tests     ${testCount} passed in ${files.length} files`)
   if (artifact !== null) {
-    console.log(`tarball   release/${tag}/${artifact.name}  (${artifact.bytes} bytes)`)
-    console.log(`sha256    ${artifact.sha256}`)
+    out(`tarball   release/${tag}/${artifact.name}  (${artifact.bytes} bytes)`)
+    out(`sha256    ${artifact.sha256}`)
   } else {
-    console.log('tarball   (not built: --no-artifacts)')
+    out('tarball   (not built: --no-artifacts)')
   }
-  console.log(`notes     docs/releases/${tag}.md`)
-  console.log(`tag       ${tag} (annotated)`)
-  console.log(`commit    ${message}`)
+  out(`notes     docs/releases/${tag}.md`)
+  out(`tag       ${tag} (annotated)`)
+  out(`commit    ${message}`)
   if (releaseUrl !== null) forward(`release   ${releaseUrl}\n`)
-  console.log('install   dsh plugin --profile <profile> add <path-to-tarball>')
+  out('install   dsh plugin --profile <profile> add <path-to-tarball>')
 }
 
-// 只在被直接执行时跑发布；被 import（测试）时只暴露纯函数，否则一 import 就去 push。
-const invokedDirectly = process.argv[1] !== undefined
-  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
 
 if (invokedDirectly) {
-  main().catch(error => {
-    console.error(`release failed: ${error?.message ?? error}`)
+  main().catch((error) => {
+    process.stderr.write(`release failed: ${error?.message ?? error}\n`)
     process.exitCode = 1
   })
 }
@@ -550,4 +643,5 @@ export {
   passwordOf,
   publishGithubRelease,
   pickPackedEntry,
+  withVersion,
 }

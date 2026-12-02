@@ -1,0 +1,175 @@
+/**
+ * 连接器一行「状态标签 + 动作按钮」的唯一判定。
+ *
+ * 与 provider 侧的 `defaultView()`（`stateKey` 唯一权威）对齐，
+ * 设置页与会话面板两个渲染器只负责布局，不再各自手写状态分流。
+ */
+import { reasonText, textOf } from '../core/format.ts'
+import type { ClientRecord } from '../core/http.ts'
+
+export type ConnectorTagKind = 'muted' | 'info' | 'warn' | 'ok' | 'loading'
+
+export interface ConnectorTag {
+  kind: ConnectorTagKind
+  text: string
+  title: string
+}
+
+export type ConnectorActionKey = 'connect' | 'authorize' | 'toggle' | 'disconnect' | 'remove'
+export type ConnectorActionKind = 'primary' | 'ghost' | 'danger'
+export type ConnectorActionData =
+  | 'connect-connector'
+  | 'authorize-connector'
+  | 'toggle-connector'
+  | 'disconnect-connector'
+  | 'revoke'
+
+export interface ConnectorAction {
+  key: ConnectorActionKey
+  kind: ConnectorActionKind
+  label: string
+  busyLabel: string
+  data: ConnectorActionData
+  disabled: boolean
+}
+
+export interface ConnectorActionPlan {
+  tag: ConnectorTag
+  actions: ConnectorAction[]
+  reason: string | null
+}
+
+export interface ConnectorPlanContext {
+  scope?: 'settings' | 'session' | string
+  sessionDisabled?: boolean
+  inactive?: boolean
+  busy?: boolean
+}
+
+export interface ConnectorItemLike {
+  raw?: unknown
+  state?: unknown
+  stateKey?: unknown
+  stateDetail?: unknown
+  connected?: unknown
+  authorizing?: unknown
+  mountable?: unknown
+  providerHosted?: unknown
+  catalogOnly?: unknown
+  category?: unknown
+  kind?: unknown
+}
+
+function asRecord(value: unknown): ClientRecord {
+  return value !== null && value !== undefined && typeof value === 'object'
+    ? (value as ClientRecord)
+    : {}
+}
+
+export function connectorActionPlan(
+  item: ConnectorItemLike | null | undefined,
+  context?: ConnectorPlanContext | null,
+): ConnectorActionPlan {
+  const source = asRecord(item)
+  const raw = source.raw === undefined || source.raw === null ? source : asRecord(source.raw)
+  const state = asRecord(raw.state)
+  const ctx = context === undefined || context === null ? {} : context
+  const stateKey = textOf(source.stateKey) !== '' ? textOf(source.stateKey) : textOf(raw.stateKey)
+  const connected =
+    source.connected === true ||
+    raw.connected === true ||
+    state.connected === true ||
+    stateKey === 'connected' ||
+    stateKey === 'external'
+  // provider 的 `defaultView()` 同时给两种形状：`stateKey` 为 `authorizing`（新形状）
+  // 与 `state.authorizing`（老形状），而 `state.connecting` 是更早的第三种写法。
+  const connecting =
+    source.authorizing === true ||
+    state.authorizing === true ||
+    state.connecting === true ||
+    stateKey === 'authorizing'
+  const unmountable = raw.mountable === false
+  // 豆包云端/客户端托管的连接器：上游只给元数据、不向外部 MCP 客户端下发 endpoint。
+  const providerHosted = raw.providerHosted === true || source.providerHosted === true
+  // 目录只读只认老形状（没有 stateKey 的 provider）；新形状走自己的 stateKey。
+  const catalogOnly =
+    stateKey === '' &&
+    (source.catalogOnly === true || raw.catalogOnly === true || raw.category === 'catalog') &&
+    connected !== true
+  const sessionDisabled = ctx.sessionDisabled === true || stateKey === 'session-disabled'
+  const inactive = ctx.inactive === true
+  const busy = ctx.busy === true
+  let reason = ''
+  if (raw.stateDetail !== undefined && raw.stateDetail !== null) {
+    reason = reasonText(asRecord(raw.stateDetail).reason)
+  }
+  if (reason === '' && state.reason !== undefined && state.reason !== null) {
+    reason = reasonText(state.reason)
+  }
+
+  let tag: ConnectorTag
+  const actions: ConnectorAction[] = []
+  function push(
+    key: ConnectorActionKey,
+    kind: ConnectorActionKind,
+    label: string,
+    busyLabel: string,
+    data: ConnectorActionData,
+  ): void {
+    actions.push({
+      key,
+      kind,
+      label,
+      busyLabel,
+      data,
+      disabled: inactive || busy,
+    })
+  }
+
+  if (catalogOnly === true) {
+    tag = { kind: 'muted', text: '目录条目', title: '' }
+  } else if (stateKey === 'external') {
+    tag = { kind: 'info', text: '已连接（外部管理）', title: reason }
+  } else if (stateKey === 'unsupported') {
+    tag = { kind: 'muted', text: raw.kind === 'cli' ? 'CLI 套件' : '非 MCP', title: reason }
+  } else if (stateKey === 'connectable' && connected !== true) {
+    tag = { kind: 'info', text: '可连接', title: reason }
+    push('connect', 'primary', '连接', '连接中…', 'connect-connector')
+  } else if (stateKey === 'needs-config') {
+    tag =
+      providerHosted === true
+        ? { kind: 'muted', text: '豆包云端托管', title: reason }
+        : unmountable === true
+          ? { kind: 'muted', text: '只能在豆包内使用', title: reason }
+          : { kind: 'warn', text: '需填写凭据', title: reason }
+    if (unmountable !== true) {
+      push('authorize', 'primary', '填写', '填写中…', 'authorize-connector')
+    }
+  } else if (connected === true) {
+    tag = {
+      kind: sessionDisabled ? 'muted' : 'ok',
+      text: sessionDisabled ? '本会话停用' : '已连接',
+      title: reason,
+    }
+    push(
+      'toggle',
+      'ghost',
+      sessionDisabled ? '启用' : '停用',
+      sessionDisabled ? '启用中…' : '停用中…',
+      'toggle-connector',
+    )
+    if (ctx.scope === 'session') {
+      push('disconnect', 'danger', '断开', '断开中…', 'disconnect-connector')
+    } else if (ctx.scope === 'settings') {
+      push('remove', 'danger', '清除授权', '清除中…', 'revoke')
+    }
+  } else if (connecting === true) {
+    tag = { kind: 'loading', text: '授权中', title: reason }
+    push('authorize', 'primary', '继续授权', '继续授权中…', 'authorize-connector')
+  } else {
+    tag = { kind: 'warn', text: '需授权', title: reason }
+    push('authorize', 'primary', '授权', '授权中…', 'authorize-connector')
+  }
+
+  return { tag, actions, reason: reason === '' ? null : reason }
+}

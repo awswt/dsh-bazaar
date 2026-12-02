@@ -1,17 +1,11 @@
 #!/usr/bin/env node
 /**
- * 找「同一件事被写了两遍」的候选：两两文件之间的**极大连续相同块**。
+ * 找「同一件事被写了两遍」的候选：两两文件之间的极大连续相同块。
  *
- * 为什么不是定长 N 行滑窗：`var xPair = React.useState([])` 这类三行样板在两个屏里天然
- * 相同，N=6 / N=10 的滑窗会把结果淹成几十条噪声（本仓 §6 旧版实测踩过）。这里对每一对
- * 文件求极大块——命中种子块后向两侧扩到不能再扩，再丢掉被更大块完全包含的——所以每一行
- * 输出都是「一整段真的逐字重复」，能直接据此判断该不该收，或按 §2 判成「真差异，不并」。
+ * 归一化只比有效行（去首尾空白、丢空行与注释）；阈值 12 行 + 去空白后 ≥180 字符。
+ * 排除生成物 dist/ 与 client.js 与类型声明 .d.ts。
  *
- * 归一化只比**有效行**（去首尾空白、丢空行与注释）：注释重复不是分叉。阈值 12 行 +
- * 去空白后 ≥180 字符，用来滤掉 `]` / `.join(" ")` 这种偶然同形。排除生成物 `client.js`。
- *
- * 用法：`node scripts/find-dups.mjs [目录]`（目录默认 `lib`）。退出码恒 0——这是侦查工具，
- * 不是门禁；有没有该动的分叉要人读命中块再判。
+ * 用法：`node scripts/find-dups.mjs [目录]`（目录默认 `src`）。退出码恒 0。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -20,18 +14,21 @@ import { forward } from './spawn-util.mjs'
 
 const argv = process.argv.slice(2)
 const positional = argv.filter((a) => !a.startsWith('--'))
-const root = positional[0] || 'lib'
+const root = positional[0] || 'src'
 
 const MIN = 12
-// 有效字符下限：块去掉空白后至少这么多才算「有内容的重复」，不是巧合同形。
 const MIN_SOLID = 180
 
 function walk(dir, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules') walk(full, out)
-    } else if (/\.(js|mjs)$/.test(entry.name) && !/[\\/]client\.js$/.test(full)) {
+      if (entry.name !== 'node_modules' && entry.name !== 'dist') walk(full, out)
+    } else if (
+      /\.(ts|js|mjs)$/.test(entry.name) &&
+      !entry.name.endsWith('.d.ts') &&
+      !/[\\/]client\.js$/.test(full)
+    ) {
       out.push(full)
     }
   }
@@ -39,14 +36,11 @@ function walk(dir, out) {
 }
 
 if (!statSync(root).isDirectory()) {
-  // 诊断走 process.stderr.write：no-console 对 scripts/ 生效，新文件零新增抑制条目
-  // （纪律见 scripts/quality-gate.mjs 头部注释）。
   process.stderr.write('not a directory: ' + root + '\n')
   process.exit(2)
 }
 
 const files = walk(root, []).sort()
-/** 每个文件的有效行序列（去空白、丢空行与注释——注释重复不算分叉）。 */
 const lines = new Map()
 for (const f of files) {
   lines.set(
@@ -61,7 +55,6 @@ for (const f of files) {
 
 const solidOK = (arr) => arr.join('').replace(/\s/g, '').length >= MIN_SOLID
 
-/** 一对文件之间的极大连续相同块（起点是归一化后的下标）。 */
 function commonBlocks(a, b) {
   const A = lines.get(a)
   const B = lines.get(b)
@@ -100,7 +93,6 @@ function commonBlocks(a, b) {
       })
     }
   }
-  // 丢掉被同对里更大块完全包含的。
   raw.sort((x, y) => y.len - x.len)
   const kept = []
   for (const r of raw) {

@@ -1,7 +1,7 @@
 # 连接器市场与热挂载
 
 > 目标版本：1.1.0。本文是这次连接器改造的设计与实施依据，也是 1.0.7 之前「目录只读 / 复制片段」的替代说明。
-> 相关代码：`lib/connectors.js`、`lib/mcp-patch.js`、`lib/connector-flow.js`、`lib/providers/workbuddy/{portal,connector-store,index}.js`、`lib/client.js`、`lib/webui.js`。
+> 相关代码：`src/core/connectors.ts`、`src/core/mcp-patch.ts`、`src/core/connector-flow.ts`、`src/providers/workbuddy/{portal,connector-store,index}.ts`、`dist/client.js`、`src/core/webui.ts`。
 
 ## 1. 这份文档解决什么
 
@@ -24,16 +24,16 @@
 
 ## 2. 现状（1.0.7）与问题
 
-| 能力     | 1.0.7 现状                                                                                                                            | 问题                                                                                                  |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| 目录来源 | 读 `~/.dsh/storages/mcp_connector.json` 的 `tables.catalog.remote.connectors`（`lib/connectors.js:604 readCatalog`）                  | 别人的数据文件；`mcp-connector` 不装或换版本，目录就空                                                |
-| 目录归属 | 插件核心直接读，与 provider 无关                                                                                                      | 连接器市场应归 provider 所有（WorkBuddy、豆包各有自家市场），核心不该内置一家上游                     |
-| 连接动作 | `connect()` 写 `cordis.patch.yml` 后等工具出现（`lib/connectors.js:1119`）                                                            | 写文件到工具出现之间没有通道，只能靠 HMR 或重启；`computeState` 因此恒落 `restart-required`（`:940`） |
-| 凭据     | 折叠进 patch 的 `headers`（`specFor`，`:764`）                                                                                        | 明文 token 落在 profile 配置文件里，`git diff` 就能看到                                               |
-| 授权     | `oauth2-pkce` 一律交给 `/mcp-connector/ui` 深链（`handoff()`，`:1095`）                                                               | 把用户踢到别人的管理页；别人没装就没有这条路                                                          |
-| 令牌刷新 | 无                                                                                                                                    | 过期即失效，用户需要重新走一遍外部页面                                                                |
-| 会话停用 | `disabled` 是内存 `Map`（`:957 disabledOf`）                                                                                          | 宿主重启后「本会话停用」丢失，与用户看到的列表不一致                                                  |
-| 前端     | `catalogOnly = connected !== true` → 渲染「目录只读 / 复制片段」（`lib/providers/workbuddy/index.js:134`、`lib/client.js:3439-3456`） | `connected` 依赖工具已注册，而工具注册依赖重启——死循环                                                |
+| 能力     | 1.0.7 现状                                                                                                            | 问题                                                                                                  |
+| -------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 目录来源 | 读 `~/.dsh/storages/mcp_connector.json` 的 `tables.catalog.remote.connectors`（`src/core/connectors.ts readCatalog`） | 别人的数据文件；`mcp-connector` 不装或换版本，目录就空                                                |
+| 目录归属 | 插件核心直接读，与 provider 无关                                                                                      | 连接器市场应归 provider 所有（WorkBuddy、豆包各有自家市场），核心不该内置一家上游                     |
+| 连接动作 | `connect()` 写 `cordis.patch.yml` 后等工具出现（`src/core/connectors.ts`）                                            | 写文件到工具出现之间没有通道，只能靠 HMR 或重启；`computeState` 因此恒落 `restart-required`（`:940`） |
+| 凭据     | 折叠进 patch 的 `headers`（`specFor`，`:764`）                                                                        | 明文 token 落在 profile 配置文件里，`git diff` 就能看到                                               |
+| 授权     | `oauth2-pkce` 一律交给 `/mcp-connector/ui` 深链（`handoff()`，`:1095`）                                               | 把用户踢到别人的管理页；别人没装就没有这条路                                                          |
+| 令牌刷新 | 无                                                                                                                    | 过期即失效，用户需要重新走一遍外部页面                                                                |
+| 会话停用 | `disabled` 是内存 `Map`（`:957 disabledOf`）                                                                          | 宿主重启后「本会话停用」丢失，与用户看到的列表不一致                                                  |
+| 前端     | `catalogOnly = connected !== true` → 渲染「目录只读 / 复制片段」（`src/providers/workbuddy/index`、`dist/client.js`） | `connected` 依赖工具已注册，而工具注册依赖重启——死循环                                                |
 
 一句话：**缺一条「配置 → 运行态」的即时通道**，于是所有能力都被压成了「只读」。
 
@@ -41,14 +41,14 @@
 
 ### 3.1 用户视角
 
-| 步骤           | 界面                                                                                   | 后端                                                 |
-| -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| 1. 浏览        | 屏 A「连接器」页签列出 provider 自家市场的条目（名称、厂商、说明、示例问法、授权类型） | `provider.connectorMarket.listConnectors()`          |
-| 2. 点连接      | 按授权类型分流：OAuth 弹「正在等待浏览器授权…」；token/api-key 弹字段表单              | `connectorAction('connect')`                         |
-| 3. 授权        | OAuth：自动开浏览器，回调落地后弹层转「已授权」；表单：提交后立即生效                  | `lib/oauth-flow.js` / `lib/connector-credentials.js` |
-| 4. 就绪        | 条目变「已连接」，显示工具数；本会话立即可用                                           | `ctx.loader.create()` 完成，`tools/change` 触发重放  |
-| 5. 停用        | 条目「本会话停用」，其它会话不受影响                                                   | 会话停用表落盘                                       |
-| 6. 移除 / 断开 | 两个按钮，文案写明差别                                                                 | 见 §9                                                |
+| 步骤           | 界面                                                                                   | 后端                                                           |
+| -------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 1. 浏览        | 屏 A「连接器」页签列出 provider 自家市场的条目（名称、厂商、说明、示例问法、授权类型） | `provider.connectorMarket.listConnectors()`                    |
+| 2. 点连接      | 按授权类型分流：OAuth 弹「正在等待浏览器授权…」；token/api-key 弹字段表单              | `connectorAction('connect')`                                   |
+| 3. 授权        | OAuth：自动开浏览器，回调落地后弹层转「已授权」；表单：提交后立即生效                  | `src/core/oauth-flow.ts` / `src/core/connector-credentials.ts` |
+| 4. 就绪        | 条目变「已连接」，显示工具数；本会话立即可用                                           | `ctx.loader.create()` 完成，`tools/change` 触发重放            |
+| 5. 停用        | 条目「本会话停用」，其它会话不受影响                                                   | 会话停用表落盘                                                 |
+| 6. 移除 / 断开 | 两个按钮，文案写明差别                                                                 | 见 §9                                                          |
 
 ### 3.2 不追求的东西
 
@@ -60,17 +60,17 @@
 
 ### 4.1 分工
 
-| 能力                                                                 | 归属         | 落点                                                                                              |
-| -------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------- |
-| 连接器清单、分类、说明文案、示例问法                                 | **provider** | `lib/providers/workbuddy/portal.js`（目录端点）+ `connector-plugins.js`（插件包内 `plugin.json`） |
-| 连接器到 MCP server 的映射（url / transport / serverName / timeout） | **provider** | `connector-plugins.js` 解析包内 `mcp.json`                                                        |
-| 授权状态、本会话启用状态、凭据引用名                                 | **provider** | `lib/providers/workbuddy/connector-store.js` → `<dataDir>/providers/workbuddy/connectors.json`    |
-| loader 挂载 / 卸载                                                   | bazaar 核心  | 新建 `lib/connector-provision.js`                                                                 |
-| 凭据写入 / 清除 / 描述                                               | bazaar 核心  | 新建 `lib/connector-credentials.js`（走宿主 `credentials` 服务）                                  |
-| OAuth 原子流程（发现、DCR、PKCE、换码、刷新）                        | bazaar 核心  | 新建 `lib/oauth-flow.js` + `lib/oauth-session.js`                                                 |
-| 回调路由                                                             | bazaar 核心  | `lib/webui.js` 新增 `GET /dsh-bazaar/oauth/callback`                                              |
-| profile patch 落盘（重启后仍在）                                     | bazaar 核心  | `lib/mcp-patch.js`（补并发与版本校验）                                                            |
-| 会话级 deny 判定                                                     | bazaar 核心  | `lib/connectors.js:980 connectorNamesFor()`（存量唯一判定点，不新增第二个）                       |
+| 能力                                                                 | 归属         | 落点                                                                                           |
+| -------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| 连接器清单、分类、说明文案、示例问法                                 | **provider** | `src/providers/workbuddy/portal`（目录端点）+ `connector-plugins.js`（插件包内 `plugin.json`） |
+| 连接器到 MCP server 的映射（url / transport / serverName / timeout） | **provider** | `connector-plugins.js` 解析包内 `mcp.json`                                                     |
+| 授权状态、本会话启用状态、凭据引用名                                 | **provider** | `src/providers/workbuddy/connector-store` → `<dataDir>/providers/workbuddy/connectors.json`    |
+| loader 挂载 / 卸载                                                   | bazaar 核心  | 新建 `src/core/connector-provision.ts`                                                         |
+| 凭据写入 / 清除 / 描述                                               | bazaar 核心  | 新建 `src/core/connector-credentials.ts`（走宿主 `credentials` 服务）                          |
+| OAuth 原子流程（发现、DCR、PKCE、换码、刷新）                        | bazaar 核心  | 新建 `src/core/oauth-flow.ts` + `src/core/oauth-session.ts`                                    |
+| 回调路由                                                             | bazaar 核心  | `src/core/webui.ts` 新增 `GET /dsh-bazaar/oauth/callback`                                      |
+| profile patch 落盘（重启后仍在）                                     | bazaar 核心  | `src/core/mcp-patch.ts`（补并发与版本校验）                                                    |
+| 会话级 deny 判定                                                     | bazaar 核心  | `src/core/connectors.ts connectorNamesFor()`（存量唯一判定点，不新增第二个）                   |
 
 判据：**与某一家上游有关的事实进 provider；与宿主能力（loader / credentials / webServer）有关的能力进核心。** 核心不认识任何具体连接器，provider 不碰宿主服务。
 
@@ -101,10 +101,10 @@ body: { platform: 'desktop', page_size: 20, keyword }
 
 实测约束（写进 `portal.js` 的注释，防止后人「优化」掉）：
 
-- **路由不带 `/portal` 前缀**。带前缀直接 404 `{"error_msg":"404 Route Not Found"}`。现有 `postPath(route, body)` 已经带 `{noPrefix: true}`（`lib/providers/workbuddy/portal.js:359`），保持。
+- **路由不带 `/portal` 前缀**。带前缀直接 404 `{"error_msg":"404 Route Not Found"}`。现有 `postPath(route, body)` 已经带 `{noPrefix: true}`（`src/providers/workbuddy/portal`），保持。
 - **分页靠 `start` 游标，不是 `page`**。传 `page: 2` 返回的还是第一页。翻到 `has_more === false` 或 `next_start` 为空为止。
 - **`page_size` 硬上限 20**。传 200 也回 20 条。翻满 60 页得 1200 条，去重后仍是 1200（`connector_id` 唯一）。
-- 必须走 `lib/auth.js` 的 `assertAllowedUrl(url, this.urlConfig)`（`portal.js:385` 已有），并在 provider 的 `allowHosts` 里加入 `static.workbuddy.cn`（插件包域名）。
+- 必须走 `src/core/auth.ts` 的 `assertAllowedUrl(url, this.urlConfig)`（`portal.js:385` 已有），并在 provider 的 `allowHosts` 里加入 `static.workbuddy.cn`（插件包域名）。
 
 条目字段（全量并集）：`name`、`connector_id`、`server_connector_name`、`version`、`display_name_zh/en`、`description_zh/en`、`icon`、`auth_type`、`platform`、`lifecycle_status`、`examples_zh/en`、`plugin_sha256`、`plugin_size`、`is_connected`、`connected_at`、`expire_at`、`min_workbuddy_version`。
 
@@ -182,7 +182,7 @@ https://static.workbuddy.cn/connector-agent-plugins/connector-plugins.zip
 | `update(id, { config, disabled }, parent?, position?)`       | 原地改配置 / 开关                                     | 可跨 group 移动，本场景不用                       |
 | `remove(id)`                                                 | 摘除                                                  | 幂等性由调用方保证                                |
 
-`commit()` 在根 tree 上是 no-op（"Loader's root tree is in-memory; commits are no-ops."），所以**运行态不需要写文件**。这与 `dsh-mcp-connector` 的做法一致（它的 `lib/mcp-provision.js:96 provision()` 就是这套）。
+`commit()` 在根 tree 上是 no-op（"Loader's root tree is in-memory; commits are no-ops."），所以**运行态不需要写文件**。这与 `dsh-mcp-connector` 的做法一致（它的 `src/core/mcp-provision.ts provision()` 就是这套）。
 
 entry id 规则：`bz-<providerId>-<connectorId>`（`connectorId` 中的非 `[A-Za-z0-9_-]` 换成 `-`）。前缀 `bz-` 把我们自己的条目与别人的 `mcp-*` 区分开，排查时一眼看出归属。
 
@@ -201,7 +201,7 @@ entry id 规则：`bz-<providerId>-<connectorId>`（`connectorId` 中的非 `[A-
 
 ### 6.4 并发与版本校验
 
-现有 `lib/connectors.js:739 writePatch()` 是 `tmp + rename`，**无锁、无版本比较**。两个连接器同时连会互相覆盖，`dsh-market` 之类的插件写同一个文件也会撞车。
+现有 `src/core/connectors.ts writePatch()` 是 `tmp + rename`，**无锁、无版本比较**。两个连接器同时连会互相覆盖，`dsh-market` 之类的插件写同一个文件也会撞车。
 
 补三件事（与 `dsh-armory` 同级做法）：
 
@@ -255,7 +255,7 @@ ctx.on('credentials/reference-updated', (ref) => {
 
 `ref` 必须匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`（POSIX 环境变量名）。
 
-插件入口**不硬 inject `credentials`**（1.0.7 的 `lib/index.js:55` 也没有），沿用现有做法：`const credentialsService = ctx.get('credentials')`（`:135`），取不到就降级——token 类连接器报 `BAZAAR_CREDENTIALS_UNAVAILABLE`，OAuth 路径同样禁用，界面写明原因。
+插件入口**不硬 inject `credentials`**（1.0.7 的 `src/index.ts` 也没有），沿用现有做法：`const credentialsService = ctx.get('credentials')`（`:135`），取不到就降级——token 类连接器报 `BAZAAR_CREDENTIALS_UNAVAILABLE`，OAuth 路径同样禁用，界面写明原因。
 
 ### 7.3 命名与生命周期
 
@@ -311,10 +311,10 @@ auth_type / auth.mode
    - **存在 `registration_endpoint`（DCR）**：校验 `S256` 支持 → DCR 注册公开客户端（`token_endpoint_auth_method: none`）→ 生成 `state` + PKCE 挑战，打开浏览器跳转 `/dsh-bazaar/oauth/callback` 回调完成换码。
    - **无 DCR 但存在 `device_authorization_endpoint`（如 GitHub）**：走 RFC 8628 设备码流（`requestDeviceCode` → `pollDeviceToken`），前端 `ConnectorAuthDialog` 展示 `device-code` 弹层（8 位授权码 + 一键复制按钮 + 验证链接，**无需回调 URI**）。GitHub 默认使用内置公开客户端 `client_id`（非密钥，可通过 `githubClientId` / `oauthClients` 配置项覆盖）。
    - **无 DCR 且无设备码端点，或 DCR 返回受信任域名白名单拒绝（403/400）**：若属 WorkBuddy `server-side` 托管连接器可转官方代理接口；否则抛带 `fallbackToToken: true` 的 `BAZAAR_OAUTH_DISCOVERY`，引导弹层切至「改用手动令牌连接」。
-4. 拿到令牌后：`credentials.set(ref, access_token)` → loader 挂载；`refresh_token` 与 `clientSecret` 通过 `lib/secret-seal.js`（AES-256-GCM + Windows DPAPI `.vault-key.dpapi`）写入 `vault/connectors/<sha256(id)>.json`，**不写 `_REFRESH` 明文条目进 `.credentials.yaml`**。
+4. 拿到令牌后：`credentials.set(ref, access_token)` → loader 挂载；`refresh_token` 与 `clientSecret` 通过 `src/core/secret-seal.ts`（AES-256-GCM + Windows DPAPI `.vault-key.dpapi`）写入 `vault/connectors/<sha256(id)>.json`，**不写 `_REFRESH` 明文条目进 `.credentials.yaml`**。
 5. 到期前用 `refresh_token` 刷新：读取密文保险箱解封 → 刷新令牌 → `credentials.set` 同一 ref 并回写加密保险箱，mcp-client 自动重连。
 
-`lib/oauth-flow.js` 的核心函数：
+`src/core/oauth-flow.ts` 的核心函数：
 
 ```
 discoverProtectedResource(streamUrl, options)
@@ -388,13 +388,13 @@ refreshAccessToken({ metadata, clientId, clientSecret, refreshToken, options })
 
 ### 9.2 落盘
 
-会话停用表从内存迁到 `sessions/<sha256(sessionId)>.json`，**只经 `lib/session.js` 的唯一写入口**（`saveState()`，注释 "The only writer"）。字段：`disabledConnectors: string[]`，与既有 `activeProviders` / `experts` / `skills` 平级，`schemaVersion` 从 2 升到 3。
+会话停用表从内存迁到 `sessions/<sha256(sessionId)>.json`，**只经 `src/core/session.ts` 的唯一写入口**（`saveState()`，注释 "The only writer"）。字段：`disabledConnectors: string[]`，与既有 `activeProviders` / `experts` / `skills` 平级，`schemaVersion` 从 2 升到 3。
 
 启动时读回；文件不存在即空态（沿用现有 `readJson(..., undefined)` 语义）。旧文件没有该字段时按空数组处理，不做迁移也不需要迁移。
 
 ### 9.3 门控唯一判定点
 
-仍然是 `lib/connectors.js:980 connectorNamesFor(agent)`，**不新增第二个判定点**。它读：
+仍然是 `src/core/connectors.ts connectorNamesFor(agent)`，**不新增第二个判定点**。它读：
 
 - provider 活跃集（未活跃的库整体 hidden）
 - 本会话停用表（§9.2）
@@ -402,7 +402,7 @@ refreshAccessToken({ metadata, clientId, clientSecret, refreshToken, options })
 
 然后 `applyNow(agent)` 取并集，只调一次 `scoped.restrict({ deny })`；per-agent promise 队列（`applyQueue: WeakMap`）保证并发不吞变更。这四个钩子只负责触发重放：`agent/created`、`agent/disposed`、`agent/pre-step`、`tools/change`。
 
-serverName 前缀会让 `toolNamesFor()` 的前缀匹配失效，必须同步改（`lib/connectors.js:828`）：从 `mcp__<serverName>__` 改为按条目记录的真实 `serverName` 拼，而不是按 `config.prefix` 猜。
+serverName 前缀会让 `toolNamesFor()` 的前缀匹配失效，必须同步改（`src/core/connectors.ts`）：从 `mcp__<serverName>__` 改为按条目记录的真实 `serverName` 拼，而不是按 `config.prefix` 猜。
 
 ## 10. 前端
 
@@ -416,14 +416,14 @@ serverName 前缀会让 `toolNamesFor()` 的前缀匹配失效，必须同步改
   └─► 已连接（外部管理，只读）
 ```
 
-七个状态键是**契约**（`lib/provider/contract.js` 的 `CONNECTOR_STATE_KEYS`），不是某一家库的
+七个状态键是**契约**（`src/provider/contract` 的 `CONNECTOR_STATE_KEYS`），不是某一家库的
 内部表示：`item.stateKey` 只许取 `connectable` / `needs-config` / `authorizing` / `connected` /
 `session-disabled` / `external` / `unsupported`，判定顺序即优先级（外部管理 > 已连接 > 授权中 >
 本会话停用 > 非 MCP 套件 > 需填配置 > 可连接），写死在一处（`connector-store.js` 的
 `defaultView`），渲染层不再自己排一次。
 
 `listConnectors({ status })` 的合法取值是这七个状态键加 `enabled` / `disabled` 两个与状态正交的
-开关位（`CONNECTOR_STATUS_FILTERS`）。**筛选只发生在 provider 一侧**：分组层（`lib/provider/
+开关位（`CONNECTOR_STATUS_FILTERS`）。**筛选只发生在 provider 一侧**：分组层（`src/provider/
 domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词表重筛——两层各筛一次且词表
 不同，`?status=connected` 会先被 provider 留下、再被分组层全部滤掉，HTTP 上永远返回空结果。
 
@@ -441,7 +441,7 @@ domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词
 | 本会话停用 | 启用         | 断开   | 本会话已停用                 |
 | 外部管理   | —            | —      | 该连接由外部连接器管理页持有 |
 
-「复制配置片段」这一列是 1.1.0 的遗留：它把拼 `cordis.patch.yml` 的活推回给用户，而写盘、模板转义、串行写入、热挂载全在 `lib/connector-provision.js` 里，插件自己就能做。1.2.7 起前端所有复制入口删除，`connect`/`disconnect`/`enable`/`disable` 由 provider 注入 provisioner 后真实执行；provider 没拿到 provisioner 时明确报「挂载通道不可用」，不写一份「看起来已连接」的记录。
+「复制配置片段」这一列是 1.1.0 的遗留：它把拼 `cordis.patch.yml` 的活推回给用户，而写盘、模板转义、串行写入、热挂载全在 `src/core/connector-provision.ts` 里，插件自己就能做。1.2.7 起前端所有复制入口删除，`connect`/`disconnect`/`enable`/`disable` 由 provider 注入 provisioner 后真实执行；provider 没拿到 provisioner 时明确报「挂载通道不可用」，不写一份「看起来已连接」的记录。
 
 ### 10.2 授权弹层
 
@@ -515,7 +515,7 @@ domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词
 
 ### 11.3 新增错误码
 
-全部错误码已登记于 `lib/provider/errors.js` `CODES`：
+全部错误码已登记于 `src/provider/errors` `CODES`：
 
 | 码                               | 触发                                                | 用户可见文案                                     |
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
@@ -533,14 +533,14 @@ domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词
 
 ## 12. 分阶段实施
 
-| 阶段      | 内容                                                                                                                                                                                                                                                                                                          | 产出                                                                    | 验收                                                                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| **P0** ✅ | 数据源改为 provider 自家市场：新建 `lib/providers/workbuddy/connector-plugins.js`（Range 客户端 + 中央目录索引 + 按需解 `mcp.json`/`plugin.json`，24h 缓存）；`portal.js` 补 `start` 游标与 `auth_type` 归一；`combinedConnectorViews()` 改以自家市场为源                                                     | 屏 A 列出 WorkBuddy 市场的连接器，带示例问法与授权类型                  | 已达成：540 条目录可翻、单连接器 79ms 解出 `url`/`serverName`                                      |
-| **P1** ✅ | 热挂载通道：新建 `lib/connector-provision.js`（loader create/update/remove）；新建 `lib/connector-credentials.js`（credentials set/unset/describe + 形状守卫）；`connector-store.js` 放开写动作；`mcp-patch.js` 补 `expandTemplates`                                                                          | 点连接即挂载，`computeState` 不再落 `restart-required`                  | 已达成：`connect/disconnect/enable/disable/refresh` 全部走通                                       |
-| **P2** ✅ | OAuth + 无回调设备码流 + 静态加密：`lib/oauth-flow.js` + `lib/oauth-session.js` + `lib/secret-seal.js`（AES-256-GCM + DPAPI）；GitHub 走 RFC 8628 Device Flow，`ima-mcp` 等走 WorkBuddy `/v2/as/connector/oauth/*`，DCR 被拒提供 `fallbackToToken` 手动令牌降级；`webui.js` 注册 `/dsh-bazaar/oauth/callback` | 各类 OAuth / Device Flow / server-side 连接器可一键授权且无明文密钥落盘 | 已达成：`oauth-flow` 40 条 + `secret-seal` 4 条 + `connector-provider-store` 23 条 + 实机 DSH 验证 |
-| **P3** ✅ | 会话语义：停用表落盘（`session.js`，schema 3）；「移除」vs「断开」分成两个动作；CLI/skill-only 连接器识别为 `unsupported` 且排在可连接 MCP 之后                                                                                                                                                               | 重启后本会话停用状态保留                                                | 已达成：`session-connectors` 8 条 + `connector-gate` 10 条（含「读盘失败一律放行」的反向控制）     |
-| **P4** ✅ | 前端：`ConnectorAuthDialog` 多态弹层（`device-code` / `pending` / `granted` / `needs-token` / `failed` + `fallbackToToken` / `aborted`）+ SessionPanel 与 ComposerEntry 两处接线；`rowsOf` 认七态 `stateKey`（含 `unsupported`）                                                                              | 七态可辨、无回调设备码与降级表单全可用                                  | `connector-auth-dialog` 9 条逐 phase 用例 + hook-order + 两屏回放 17 条通过                        |
-| **P5** ✅ | 收尾：全量验证、`npm run check` 7 步质量门、两屏离线回放 17 条、覆盖本机桌面 DSH 副本并真机验证                                                                                                                                                                                                               | 全绿 + 真机证据 + GitHub Release 打包                                   | 待本轮发布验证闭合                                                                                 |
+| 阶段      | 内容                                                                                                                                                                                                                                                                                                                         | 产出                                                                    | 验收                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **P0** ✅ | 数据源改为 provider 自家市场：新建 `src/providers/workbuddy/connector-plugins`（Range 客户端 + 中央目录索引 + 按需解 `mcp.json`/`plugin.json`，24h 缓存）；`portal.js` 补 `start` 游标与 `auth_type` 归一；`combinedConnectorViews()` 改以自家市场为源                                                                       | 屏 A 列出 WorkBuddy 市场的连接器，带示例问法与授权类型                  | 已达成：540 条目录可翻、单连接器 79ms 解出 `url`/`serverName`                                      |
+| **P1** ✅ | 热挂载通道：新建 `src/core/connector-provision.ts`（loader create/update/remove）；新建 `src/core/connector-credentials.ts`（credentials set/unset/describe + 形状守卫）；`connector-store.js` 放开写动作；`mcp-patch.js` 补 `expandTemplates`                                                                               | 点连接即挂载，`computeState` 不再落 `restart-required`                  | 已达成：`connect/disconnect/enable/disable/refresh` 全部走通                                       |
+| **P2** ✅ | OAuth + 无回调设备码流 + 静态加密：`src/core/oauth-flow.ts` + `src/core/oauth-session.ts` + `src/core/secret-seal.ts`（AES-256-GCM + DPAPI）；GitHub 走 RFC 8628 Device Flow，`ima-mcp` 等走 WorkBuddy `/v2/as/connector/oauth/*`，DCR 被拒提供 `fallbackToToken` 手动令牌降级；`webui.js` 注册 `/dsh-bazaar/oauth/callback` | 各类 OAuth / Device Flow / server-side 连接器可一键授权且无明文密钥落盘 | 已达成：`oauth-flow` 40 条 + `secret-seal` 4 条 + `connector-provider-store` 23 条 + 实机 DSH 验证 |
+| **P3** ✅ | 会话语义：停用表落盘（`session.js`，schema 3）；「移除」vs「断开」分成两个动作；CLI/skill-only 连接器识别为 `unsupported` 且排在可连接 MCP 之后                                                                                                                                                                              | 重启后本会话停用状态保留                                                | 已达成：`session-connectors` 8 条 + `connector-gate` 10 条（含「读盘失败一律放行」的反向控制）     |
+| **P4** ✅ | 前端：`ConnectorAuthDialog` 多态弹层（`device-code` / `pending` / `granted` / `needs-token` / `failed` + `fallbackToToken` / `aborted`）+ SessionPanel 与 ComposerEntry 两处接线；`rowsOf` 认七态 `stateKey`（含 `unsupported`）                                                                                             | 七态可辨、无回调设备码与降级表单全可用                                  | `connector-auth-dialog` 9 条逐 phase 用例 + hook-order + 两屏回放 17 条通过                        |
+| **P5** ✅ | 收尾：全量验证、`npm run check` 9 项质量门、两屏离线回放 17 条、覆盖本机桌面 DSH 副本并真机验证                                                                                                                                                                                                                              | 全绿 + 真机证据 + GitHub Release 打包                                   | 待本轮发布验证闭合                                                                                 |
 
 每阶段独立可交付：P0 只改数据源不动挂载，出问题回退面最小；P1 不引入 OAuth，能用公开 MCP 端到端验证通道。
 
@@ -555,7 +555,7 @@ domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词
 | OAuth 服务商不支持 DCR                                  | 中   | 注册失败     | 回退到手动填 `client_id`（配在 provider 常量里），仍走 PKCE                            |
 | `server-side` 那 557 条鉴权未知                         | 高   | 连接即失败   | 文案写明「未验证」，失败展示上游原始状态                                               |
 | 插件包结构变更（`mcp.json` 位置/字段）                  | 低   | 解析失败     | 索引里记录 schema 版本；解析失败只红该条，不回退整包                                   |
-| `static.workbuddy.cn` 不在白名单                        | 低   | 取包被拒     | 加入 provider `allowHosts`（`lib/providers/workbuddy/index.js:478-491`）               |
+| `static.workbuddy.cn` 不在白名单                        | 低   | 取包被拒     | 加入 provider `allowHosts`（`src/providers/workbuddy/index`）                          |
 | 令牌刷新与新授权并发写同一记录                          | 低   | 后写覆盖先写 | 一律走 `credentials.modifyRecord()`，不用读-改-写                                      |
 
 ## 14. 验证
@@ -578,7 +578,7 @@ domains.js` 的 `filterConnectors`）只做 query 兜底，不再按自己的词
   `connector-provision`（21 条，假 loader：先落盘再挂载、并发三写、版本校验、断链自愈）、
   `connector-credentials`（9 条，假 credentials：ref 命名、形状守卫、清空语义）。
   P2 还要补 `oauth-flow`（假授权服务器，含 DCR 拒绝 loopback 的分支）。
-- `npm run check`：7 步全绿；用例数下限仍是 226，实测 567（52 个 `.test.mjs`，`lib` 41 个文件 / `scripts` 6 个）。
+- `npm run check`：9 项检查全绿；用例数下限 `MIN_TESTS = 1096`，实跑 1108、声明 1107（123 个 `.test.ts`，`src` 99 个 TS 文件 / `scripts` 9 个）。
 - `node scripts/e2e.mjs --plan ui`：两屏离线回放覆盖七态。
 
 ### 14.3 真机

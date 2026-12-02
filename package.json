@@ -1,22 +1,56 @@
 {
   "name": "dsh-bazaar",
-  "version": "1.2.114",
+  "version": "0.0.1",
   "description": "Multi-provider marketplace plugin for DeepSeek Harness: provider registry, expert/skill/connector/account markets, session assistant panel.",
   "type": "module",
-  "main": "lib/index.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./lib/index.js",
-    "./provider": "./lib/provider/index.js",
-    "./providers/workbuddy": "./lib/providers/workbuddy/index.js",
-    "./providers/doubao": "./lib/providers/doubao/index.js",
-    "./client": "./lib/client.js",
-    "./auth": "./lib/auth.js",
-    "./connectors": "./lib/connectors.js",
-    "./skill-install": "./lib/skill-install.js",
-    "./session-plugin": "./lib/session-plugin.js",
-    "./bundle": "./lib/bundle.js",
-    "./mnemon": "./lib/mnemon.js",
-    "./mcp-patch": "./lib/mcp-patch.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./provider": {
+      "types": "./dist/provider/index.d.ts",
+      "import": "./dist/provider/index.js"
+    },
+    "./providers/workbuddy": {
+      "types": "./dist/providers/workbuddy/index.d.ts",
+      "import": "./dist/providers/workbuddy/index.js"
+    },
+    "./providers/doubao": {
+      "types": "./dist/providers/doubao/index.d.ts",
+      "import": "./dist/providers/doubao/index.js"
+    },
+    "./client": "./dist/client.js",
+    "./auth": {
+      "types": "./dist/core/auth.d.ts",
+      "import": "./dist/core/auth.js"
+    },
+    "./connectors": {
+      "types": "./dist/core/connectors.d.ts",
+      "import": "./dist/core/connectors.js"
+    },
+    "./skill-install": {
+      "types": "./dist/core/skill-install.d.ts",
+      "import": "./dist/core/skill-install.js"
+    },
+    "./session-plugin": {
+      "types": "./dist/core/session-plugin.d.ts",
+      "import": "./dist/core/session-plugin.js"
+    },
+    "./bundle": {
+      "types": "./dist/core/bundle.d.ts",
+      "import": "./dist/core/bundle.js"
+    },
+    "./mnemon": {
+      "types": "./dist/core/mnemon.d.ts",
+      "import": "./dist/core/mnemon.js"
+    },
+    "./mcp-patch": {
+      "types": "./dist/core/mcp-patch.d.ts",
+      "import": "./dist/core/mcp-patch.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -42,12 +76,21 @@
     "yaml": "^2.9.0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.ts",
+    "clean": "node -e \"import('node:fs').then(f => f.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.build.json",
     "build:client": "node scripts/build-client.mjs",
+    "prepack": "npm run build",
+    "prepare": "npm run build",
+    "typecheck:server": "tsc -p tsconfig.build.json --noEmit",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
+    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "npm run build:server && npm run typecheck:client && npm run typecheck:test",
     "check": "node scripts/quality-gate.mjs",
-    "lint": "eslint lib scripts test --suppressions-location ./eslint-suppressions.json",
-    "lint:live": "eslint lib scripts test",
-    "lint:baseline": "eslint lib scripts test --suppress-all --prune-suppressions --suppressions-location ./eslint-suppressions.json",
+    "lint": "eslint src scripts test --suppressions-location ./eslint-suppressions.json",
+    "lint:live": "eslint src scripts test",
+    "lint:baseline": "eslint src scripts test --suppress-all --prune-suppressions --suppressions-location ./eslint-suppressions.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "eol": "node scripts/normalize-eol.mjs",
@@ -75,8 +118,7 @@
   },
   "homepage": "https://github.com/awswt/dsh-bazaar",
   "files": [
-    "lib",
-    "scripts",
+    "dist",
     "cordis.patch.yml",
     "README.md",
     "CHANGELOG.md",
@@ -92,7 +134,12 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "esbuild": "^0.28.2",
     "eslint": "^10.15.0",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
   }
 }

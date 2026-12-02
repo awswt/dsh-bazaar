@@ -9,6 +9,7 @@ coverage/
 .workbuddy/
 package-lock.json
 dist/
+*.tsbuildinfo
 
 WorkBuddy.exe
 app-64.7z
@@ -34,3 +35,6 @@ rule.md
 # v1.2.59 的真实事故：这个文件名不在上面两条里，release.mjs 的 `git add -A` 把它
 # 连同提交信息一起提交进库了。任何以「-msg.txt」结尾的临时文件都按同一约定忽略。
 *-msg.txt
+
+# 本地施工临时目录（打包清单、验收产物副本等），不进版本库
+.tmp/

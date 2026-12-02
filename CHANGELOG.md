@@ -1,9 +1,27 @@
 # Changelog
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
-0.x 历史（`workbuddy_helper` 时期）不在本仓重述；本仓从 1.0.0 起算。
 
-逐版的安装包哈希、字节数与改动文件清单在 `docs/releases/vX.Y.Z.md`，本文件只记变动本身。
+**版本序列已重置**：旧 `1.x` JavaScript 架构（`1.0.0` – `1.2.114`）于 2026-12-02 整体退役，仓库从 `0.0.1` 重新起算（TypeScript 标准仓库）。旧版本的变动记录保留在文末「历史归档」，对应的 GitHub Release 与 Tag 已清除。
+
+逐版的安装包哈希、字节数与改动文件清单由 `npm run release` 生成在 `docs/releases/vX.Y.Z.md`，本文件只记变动本身。
+
+## 0.0.1
+
+### 升级须知（破坏性版本序列变更）
+
+- 已安装 `1.2.x` 的 DSH 实例内置更新器按语义化版本比较，会判定「本地版本更高」而**不会**提示更新。请手动安装一次 `dsh-bazaar-0.0.1.tgz`（`dsh plugin --profile <profile> add <tgz 路径>`），此后 `0.0.2+` 恢复正常自更新。
+
+### 重构
+
+- **全量迁移为严格 TypeScript 标准仓库**：源码收敛到 `src/`（`types` / `provider` / `core` / `providers` / `client` 四层单向依赖），`tsc` 编译到 `dist/`（ESM `.js` + `.d.ts`），包入口统一走 `exports` 的 `types` + `import` 条件导出。
+- **前端真模块化**：原 `lib/client/` 14 个共享 `var` 闭包切片改为 38 个独立 TS 模块 + 4 个 CSS 文件，经 esbuild（`react`/`react-dom` external）打包为符合 DSH `ModuleLoader` 契约的单产物 `dist/client.js`；三处历史 ESLint/Prettier 免检豁免全部取消。
+- **工程底座**：`tsconfig.json` / `build` / `client` / `test` 四份严格配置（`strict`、`noUncheckedIndexedAccess`、`verbatimModuleSyntax`、`erasableSyntaxOnly`），ESLint 10 + typescript-eslint 抑制基线清零，Prettier 覆盖全部 `src` / `test` / `scripts`。
+- **质量门升级**：`npm run check` 新增三份 tsconfig 类型检查与 `dist/client.js` 逐字节一致性校验，共 9 项全绿；`npm run typecheck` 会先编译服务端产物，保证 `test/` 对 `dist/` 的类型引用可解析。
+- **测试套件**：123 个 `.test.ts` / 1107 条用例全部迁移到 `test/`，对编译产物 `dist/` 运行；`layering`、`tool-def`、`client-build`、`dead-exports`、`hook-order`、`a11y-semantics`、`legacy-name-scan` 等静态守卫保留反向控制。
+- **历史清零**：删除 123 份 `docs/releases/v1.*.md`、122 个本地发布包目录，并清除远端全部旧 Release（121 个）与 Tag，从 `v0.0.1` 重新发版。
+
+## 历史归档（旧 JavaScript 架构，已退役）
 
 ## 1.2.3
 
