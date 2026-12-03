@@ -145,6 +145,20 @@ test('七态各自的标签文案：判定与 provider 侧 defaultView 的优先
   assert.equal(plain.actions[0]?.label, '授权')
 })
 
+test('豆包侧已授权但本机未挂载：显示「已授权（豆包侧）」，只留「连接本机」', async () => {
+  const plan = await loadPlan()
+  const granted = plan({
+    id: 'baidu-pan',
+    stateKey: 'connectable',
+    mountable: true,
+    providerSideAuthorized: true,
+  })
+  assert.equal(granted.tag.kind, 'ok')
+  assert.equal(granted.tag.text, '已授权（豆包侧）')
+  assert.deepEqual(dataOf(granted), ['connect-connector'])
+  assert.equal(granted.actions[0]?.label, '连接本机')
+})
+
 test('反向控制：不该有动作的态必须一个都没有，可连接态不许冒出 authorize', async () => {
   const plan = await loadPlan()
 

@@ -68,6 +68,7 @@ interface BazaarState {
   defaultProvider?: string
   initialized?: boolean
   failState?: boolean
+  installedSkillCount?: number
   connectOutcome?: 'applied' | 'pending-restart' | 'needs-token'
   disconnectOutcome?: 'removed' | 'absent' | 'pending-restart'
 }
@@ -432,6 +433,7 @@ function createBazaar(config?: Partial<BazaarState>): {
           expert: state.expert,
           skills: { globalMode: 'selected', globalNames: [], expertNames: [] },
           skillCount: 0,
+          installedSkillCount: state.installedSkillCount ?? 0,
           categories: [
             { id: 'eng', name: '工程' },
             { id: 'data', name: '数据' },
@@ -1558,6 +1560,29 @@ test('上浮面板：三个胶囊各自切换，搜索走本地筛，完整面�
     // 点同一个胶囊收起。
     await ui.click('data-kind', 'expert')
     assert.equal(ui.find('data-popover-search', 'expert'), null, '再次点击应收起面板')
+  } finally {
+    await service.close()
+  }
+})
+
+test('胶囊技能计数读会话状态：首次渲染/切会话都显示 2，不需要点开技能浮层', async () => {
+  const service = await startBazaar({ installedSkillCount: 2 })
+  try {
+    const ui = await bootScreen(service, 'composer')
+    const pill = ui.find('data-kind', 'skill')
+    assert.notEqual(pill, null, '技能胶囊必须存在')
+    const node = pill as UiNode
+    assert.equal(node.text.includes('技能'), true)
+    assert.equal(
+      node.text.includes('· 2'),
+      true,
+      '计数必须来自 /state.installedSkillCount，而不是市场域',
+    )
+    assert.equal(
+      requestsTo(service, '/skill-market').length,
+      0,
+      '没点开技能浮层就不该请求技能市场；计数不能依赖域加载',
+    )
   } finally {
     await service.close()
   }

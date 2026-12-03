@@ -29,6 +29,7 @@ import type {
 import { ok } from '../../provider/errors.js'
 import type { ProviderRegistry } from '../../provider/registry.js'
 import type { FailEnvelope, LoggerLike, OkEnvelope, PlainObject } from '../../types/common.js'
+import type { OAuthSessionStore } from '../../core/oauth-session.js'
 import { createDoubaoSession, hasAilyCredentials } from './auth.js'
 import type {
   ClearSessionResult,
@@ -99,6 +100,8 @@ export interface DoubaoProviderDeps {
   loginImpl?: (options?: DoubaoLoginOptions) => Promise<DoubaoLoginResult>
   connectorProvisioner?: DoubaoConnectorProvisioner | null
   credentials?: DoubaoCredentialsChannel | null
+  oauthSessions?: OAuthSessionStore | null
+  redirectUriFor?: (() => string | null) | null
   sessionEnabledFor?: SessionEnabledForFn
 }
 
@@ -228,6 +231,13 @@ export function createDoubaoProvider(deps: DoubaoProviderDeps = {}): DoubaoProvi
 
   // 连接器的 connect/disconnect/enable/disable 要真的改写宿主 MCP，必须拿到挂载通道
   // 与本机凭据通道；没注入时这四个动作会明确报「挂载通道不可用」，而不是假装成功。
+  // 标准 MCP OAuth 的 fetch 需要标准签名；复用 provider 注入的 DoubaoFetchLike，
+  // 把 Request/字符串归一成 URL，测试与生产走同一条出网通道。
+  const oauthFetch =
+    config.fetchImpl === undefined
+      ? undefined
+      : (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+          config.fetchImpl!(new URL(input instanceof Request ? input.url : String(input)), init)
   const connectors = createDoubaoConnectors({
     http,
     paths,
@@ -235,6 +245,9 @@ export function createDoubaoProvider(deps: DoubaoProviderDeps = {}): DoubaoProvi
     ttlMs,
     provisioner: deps.connectorProvisioner,
     credentials: deps.credentials,
+    oauthSessions: deps.oauthSessions,
+    redirectUriFor: deps.redirectUriFor,
+    fetchImpl: oauthFetch,
     sessionEnabledFor: deps.sessionEnabledFor,
   })
 

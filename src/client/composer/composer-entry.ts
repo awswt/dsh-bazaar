@@ -233,6 +233,15 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
   const activeDomain = kind === null ? null : domains[kind]
   const skillRows = rowsOf('skill', domains.skill)
   const installedSkillCount = skillRows.filter((row) => row.installed === true).length
+  // 胶囊上的「已选技能」必须读 `/state.installedSkillCount`，不能读技能市场域的
+  // `installed` 行：后者只在打开技能浮层时才加载，切会话/首次渲染时恒为 0，
+  // 于是出现「切会话后技能计数丢失、点一下技能按钮才变回 2」的假象。
+  // 注意不能用 `state.skillCount`：那是当前生效的技能名（含专家继承的 5 个），
+  // 与胶囊要表达的「已安装技能数」不是同一个口径。
+  const selectedSkillCount =
+    panelData !== null && typeof panelData.installedSkillCount === 'number'
+      ? panelData.installedSkillCount
+      : installedSkillCount
   const connectorRows = rowsOf('connector', domains.connector)
   const connectedCount = connectorRows.filter(
     (row) => row.connected === true && disabledConnectors.indexOf(row.id) === -1,
@@ -256,8 +265,8 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
     {
       id: 'skill',
       label: '技能',
-      sub: installedSkillCount > 0 ? String(installedSkillCount) : '',
-      count: installedSkillCount,
+      sub: selectedSkillCount > 0 ? String(selectedSkillCount) : '',
+      count: selectedSkillCount,
     },
     {
       id: 'connector',

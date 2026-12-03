@@ -180,6 +180,30 @@ test('B 缺 url / 缺 command 时明确抛错，不生成一条连不上的条�
   )
 })
 
+test('toolCountFor：按 serverName 的 mcp__<name>__ 前缀数工具，服务缺失返回 null', () => {
+  const dir = tempDirSync('bz-prov-tools-')
+  const patchPath = path.join(dir, 'cordis.patch.yml')
+  writeFileSync(patchPath, '# profile patch\n', 'utf8')
+  const provisioner = createConnectorProvisioner({
+    ctx: {
+      tools: {
+        definitions: () => [
+          { name: 'mcp__bz_x__a' },
+          { name: 'mcp__bz_x__b' },
+          { name: 'mcp__bz_y__c' },
+        ],
+      },
+    },
+    patchPath,
+  })
+  assert.equal(provisioner.toolCountFor('bz_x'), 2)
+  assert.equal(provisioner.toolCountFor('bz_y'), 1)
+  assert.equal(provisioner.toolCountFor('bz_z'), 0)
+  // 反向控制：tools 服务没就绪时必须回 null（未知），不能回 0 把正常挂载判成空挂载。
+  const withoutTools = createConnectorProvisioner({ ctx: {}, patchPath })
+  assert.equal(withoutTools.toolCountFor('bz_x'), null)
+})
+
 // C —— 双写：顺序与持久化
 test('C connect 先落盘再挂载，两者都成功时 applied 与 persisted 同真', async () => {
   const { provisioner, loader, patchPath } = makeProvisioner()

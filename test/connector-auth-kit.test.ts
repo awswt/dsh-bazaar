@@ -473,6 +473,36 @@ test('needsToken：服务端说 needsToken 就弹表单，否则直接 granted �
   }
 })
 
+test('connect 返回豆包侧授权链接：走 pending 授权，不落 granted 装「已连接」', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchQueue([
+    {
+      body: {
+        ok: true,
+        action: 'connect',
+        done: false,
+        needsAuth: true,
+        mode: 'manual',
+        authorizeUrl: 'https://doubao.example/oauth',
+        providerSide: true,
+        message: '需要先在豆包侧授权',
+      },
+    },
+  ])
+  try {
+    const { kit: instance, state } = makeKit(kit)
+    await instance.openConnectorNeedsToken(ROW)
+    assert.equal(state.auth?.phase, 'pending')
+    assert.equal(state.auth?.manual, true)
+    assert.equal(state.auth?.authorizeUrl, 'https://doubao.example/oauth')
+    assert.equal(state.auth?.providerSide, true)
+    assert.equal(state.refreshed, 0, '等待授权时不该刷新域数据')
+    assert.equal(state.notices.at(-1)?.text, '该连接器需要先在豆包侧完成授权，请按弹层提示继续。')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
 test('submitToken：令牌走 String(token)，ok:false 折成 failed 且清 busy', async () => {
   const kit = await loadKit()
   const fetchScript = withFetchQueue([

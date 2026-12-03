@@ -10,6 +10,12 @@
 
 import { CONNECTOR_ACTIONS, type ConnectorAction } from '../../provider/contract.js'
 import type { PlainObject } from '../../types/common.js'
+import {
+  authFieldsOf,
+  selectConnectorAdapter,
+  type ConnectorAdapterId,
+  type ConnectorAuthField,
+} from './connector-adapters.js'
 
 export const PROVIDER_ID = 'doubao'
 
@@ -45,7 +51,11 @@ export const CACHE_FILE = 'connectors.json'
 export const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000
 
 /** 上游 transport 数字 → MCP 传输方式；数字之外的字段名原样归一。 */
-export const TRANSPORT_BY_TYPE: Record<number, string> = { 1: 'streamable-http', 2: 'sse' }
+export const TRANSPORT_BY_TYPE: Record<number, string> = {
+  1: 'streamable-http',
+  2: 'sse',
+  3: 'stdio',
+}
 
 /** 上游 auth_type 数字 → 鉴权模式字符串。 */
 export const AUTH_TYPE_BY_CODE: Record<number, string> = {
@@ -110,6 +120,21 @@ export interface DoubaoConnectorItem {
   enabled: boolean
   authStatus: unknown
   connectStatus: unknown
+  /** 是否已在豆包侧完成授权（本机仍可能没有 MCP 端点/工具）。 */
+  providerSideAuthorized: boolean
+  /** 该端点的 OAuth 需要在本机重新走（目前是百度网盘 MCP）。 */
+  localOAuth: boolean
+  /** 本机授权/挂载走哪条适配器；写进状态供面板与排障使用。 */
+  adapter: ConnectorAdapterId
+  adapterLabel: string
+  /** 详情接口下发的凭据字段；空数组表示服务商明确说无需鉴权。 */
+  authFields?: ConnectorAuthField[]
+  /** 是否已经向详情接口问过 `auth_fields`。false 时按「未知」处理。 */
+  authFieldsKnown?: boolean
+  /** stdio 连接器的本机进程定义（来自 mcp_config.stdio_config）。 */
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
   pluginId: string
   source: 'doubao'
 }
@@ -155,6 +180,7 @@ export function transportOf(mcpConfig: unknown): string {
   if (typeof raw === 'string' && raw !== '') {
     const lowered = raw.toLowerCase()
     if (lowered === 'sse' || lowered === 'streamable-http' || lowered === 'http') return lowered
+    if (lowered === 'stdio') return 'stdio'
   }
   return TRANSPORT_BY_TYPE[Number(raw)] ?? 'streamable-http'
 }
@@ -188,12 +214,27 @@ export function describeConnector(
   const endpoint = hasConfig ? asString(mcpConfig.endpoint) : ''
   const rawHeaders = hasConfig ? asRecord(mcpConfig.headers) : null
   const headers = (rawHeaders !== null ? { ...rawHeaders } : {}) as Record<string, string>
+  const stdioConfig = hasConfig ? asRecord(mcpConfig.stdio_config) : null
+  const command = stdioConfig === null ? '' : asString(stdioConfig.command)
+  const args =
+    stdioConfig === null
+      ? []
+      : asArray(stdioConfig.params)
+          .map((value) => (typeof value === 'string' ? value : ''))
+          .filter((value) => value !== '')
+  const rawEnv = stdioConfig === null ? null : asRecord(stdioConfig.env)
+  const env = (rawEnv !== null ? { ...rawEnv } : {}) as Record<string, string>
+  const authFields = authFieldsOf(raw)
   const displayName = asString(raw?.display_name) || asString(raw?.name) || id
   const summary =
     asString(raw?.display_description) || asString(raw?.description) || asString(raw?.summary)
 
-  // 有明文 mcp_config 才能在本机挂起来，没有就只能是 needs-config。
-  const mountable = hasConfig === true && endpoint !== ''
+  // 有明文 mcp_config 才能在本机挂起来：远端要有 endpoint，stdio 要有 command。
+  // 目录列表可能只给 `transport_type=3`、把 command 留在详情里；这种条目仍要
+  // 可点击，连接时由详情补 command，而不是在列表里就判死。
+  const stdioDeclared = hasConfig === true && transportOf(mcpConfig) === 'stdio'
+  const mountable =
+    hasConfig === true && (endpoint !== '' || command !== '' || stdioDeclared === true)
   // 豆包把一部分连接器放在自己的云端/客户端运行时里（上游 runtime_types 含 2），
   // 这类条目只给元数据、不给 mcp_config；它不是「缺授权」，也不是「用户填错凭据」。
   // 单独标出来，界面才能给出准确解释，而不是把产品边界说成故障。
@@ -202,6 +243,18 @@ export function describeConnector(
   // 上游 `type=2` 才是豆包云端/客户端托管（CLI、云技能）；`type=1` 只是目录里暂未写
   // 端点的 MCP 连接器，详情接口通常还能补回来（实测 17 条属于这一类）。
   const providerHosted = mountable !== true && connectorType === 2
+  const adapter = selectConnectorAdapter({
+    id,
+    displayName,
+    url: endpoint,
+    authType: authTypeOf(raw),
+    mountable,
+    providerHosted,
+    transport: command === '' ? transportOf(mcpConfig) : 'stdio',
+    command,
+    authFields: authFields.fields,
+    authFieldsKnown: authFields.known,
+  })
 
   // stateKey 是视图层唯一的判定口径（`lib/client.js` 的 RowActions 全按它分流）。
   // 这里只给「上游事实」能定的两态；「本会话停用 / 已挂载」是运行期状态，由 decorate() 叠加。
@@ -233,7 +286,12 @@ export function describeConnector(
     authType: authTypeOf(raw),
     serverName: hasConfig ? asString(headers.server_name) : '',
     url: endpoint,
-    transport: transportOf(mcpConfig),
+    transport: command === '' ? transportOf(mcpConfig) : 'stdio',
+    command,
+    args,
+    env,
+    authFields: authFields.fields,
+    authFieldsKnown: authFields.known,
     timeoutMs: 0,
     pluginSha256: '',
     pluginSize: 0,
@@ -266,6 +324,11 @@ export function describeConnector(
       installed === undefined || installed === null ? null : (installed.auth_status ?? null),
     connectStatus:
       installed === undefined || installed === null ? null : (installed.connect_status ?? null),
+    providerSideAuthorized:
+      installed !== undefined && installed !== null && Number(installed.auth_status) === 2,
+    localOAuth: adapter.id === 'baidu-netdisk' || adapter.id === 'standard-oauth',
+    adapter: adapter.id,
+    adapterLabel: adapter.label,
     pluginId: asString(context.pluginId),
     source: 'doubao',
   }

@@ -82,8 +82,15 @@ export interface ConnectorLoaderLike {
   remove: (id: string) => Promise<unknown> | unknown
 }
 
+export interface ProvisionerToolsServiceLike {
+  definitions?: () => readonly unknown[]
+  schemas?: () => readonly unknown[]
+}
+
 export interface ProvisionerContextLike {
   get?: (name: string) => unknown
+  inject?: (deps: string[], callback: (scoped: { tools?: unknown }) => void) => unknown
+  tools?: unknown
 }
 
 export interface ConnectorProvisionerOptions {
@@ -126,6 +133,13 @@ export interface ConnectorProvisioner {
   persist: (spec: McpServerSpec) => Promise<PersistResult>
   unpersist: (serverName: string) => Promise<UnpersistResult>
   status: (ids: readonly string[]) => ProvisionerStatusResult
+  /**
+   * 某个 serverName 当前注册了多少个宿主工具。
+   *
+   * `null` 表示宿主 tools 服务还没就绪，不是「0 个工具」——调用方必须把两者
+   * 分开处理，否则启动瞬间会把正常连接器误判成空挂载。
+   */
+  toolCountFor: (serverName: string) => number | null
   listManaged: () => Promise<ListManagedResult>
   readonly patchPath: string
 }
@@ -274,6 +288,72 @@ export function createConnectorProvisioner(
   const logger = options.logger
   // 文件操作走这一个口：默认就是 `node:fs/promises`，留成注入点用于并发测试。
   const io: PatchWriterFs = options.fs ?? fs
+
+  // 「挂载成功」不等于「连接器可用」：MCP 端点可能接受连接但零工具（需要授权）。
+  // 这里和 `core/connectors.ts` 一样从宿主 tools 服务读注册表，按 serverName 前缀
+  // 数工具；拿不到服务时返回 null，让 provider 能把「未知」与「0 个」分开。
+  let toolsService: ProvisionerToolsServiceLike | null = (() => {
+    try {
+      const direct = ctx?.tools ?? ctx?.get?.('tools')
+      return direct !== null && typeof direct === 'object'
+        ? (direct as ProvisionerToolsServiceLike)
+        : null
+    } catch {
+      return null
+    }
+  })()
+  if (toolsService === null) {
+    try {
+      ctx?.inject?.(['tools'], (scoped) => {
+        toolsService =
+          scoped?.tools !== null && typeof scoped?.tools === 'object'
+            ? (scoped.tools as ProvisionerToolsServiceLike)
+            : null
+      })
+    } catch {
+      toolsService = null
+    }
+  }
+
+  function toolNames(): string[] {
+    const service = toolsService
+    if (service === null) return []
+    try {
+      if (typeof service.definitions === 'function') {
+        const list = service.definitions()
+        return Array.isArray(list)
+          ? list
+              .map((item) =>
+                item !== null && typeof item === 'object'
+                  ? String((item as { name?: unknown }).name ?? '')
+                  : '',
+              )
+              .filter(Boolean)
+          : []
+      }
+      if (typeof service.schemas === 'function') {
+        const list = service.schemas()
+        return Array.isArray(list)
+          ? list
+              .map((item) =>
+                item !== null && typeof item === 'object'
+                  ? String((item as { name?: unknown }).name ?? '')
+                  : '',
+              )
+              .filter(Boolean)
+          : []
+      }
+    } catch {
+      return []
+    }
+    return []
+  }
+
+  function toolCountFor(serverName: string): number | null {
+    if (toolsService === null) return null
+    const prefix = 'mcp__' + serverName + '__'
+    return toolNames().filter((name) => name.startsWith(prefix)).length
+  }
 
   /**
    * patch 路径的取值口。
@@ -567,6 +647,7 @@ export function createConnectorProvisioner(
     persist,
     unpersist,
     status,
+    toolCountFor,
     listManaged,
     /** patch 文件的绝对路径；getter 避免入口装配 TDZ。 */
     get patchPath(): string {

@@ -16,6 +16,15 @@ export interface ConnectorRowLike {
 export type ConnectorAuthPhase =
   'device-code' | 'pending' | 'granted' | 'aborted' | 'failed' | 'needs-token'
 
+export interface ConnectorAuthFieldView {
+  key: string
+  label: string
+  required?: boolean
+  type?: string
+  placeholder?: string
+  help?: string
+}
+
 export interface ConnectorAuthState {
   row: ConnectorRowLike
   phase: ConnectorAuthPhase
@@ -30,6 +39,7 @@ export interface ConnectorAuthState {
   providerSide?: boolean
   credentialLabel?: string
   credentialHelp?: string
+  fields?: ConnectorAuthFieldView[]
 }
 
 export interface ConnectorConfirmPayload {
@@ -71,6 +81,7 @@ export interface ConnectorAuthDialogProps {
   onRetry: () => void
   onFallbackToken: () => void
   onSubmitToken: (token: unknown) => void
+  onSubmitFields?: (values: Record<string, string>) => void
 }
 
 export interface ConnectorAuthKit {
@@ -83,6 +94,7 @@ export interface ConnectorAuthKit {
   cancelConnectorAuth: () => Promise<void>
   openConnectorNeedsToken: (row: ConnectorRowLike) => Promise<void>
   submitConnectorToken: (token: unknown) => Promise<void>
+  submitConnectorFields: (values: Record<string, string>) => Promise<void>
   disconnectConnector: (row: ConnectorRowLike) => Promise<void>
   requestDisconnectConnector: (row: ConnectorRowLike) => void
   authDialogProps: (
@@ -326,24 +338,72 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
         id: row.id,
         sessionId,
       })
-      if (body.needsToken === true) {
+      if (body.needsToken === true || body.needsFields === true) {
+        const fields =
+          Array.isArray(body.fields) && body.fields.length > 0
+            ? (body.fields as ConnectorAuthFieldView[])
+            : undefined
         setConnectorAuth({
           row,
           phase: 'needs-token',
           credentialLabel: textOf(body.credentialLabel),
           credentialHelp: textOf(body.credentialHelp),
+          fields,
+          authorizeUrl: textOf(body.authorizeUrl),
           message: textOf(body.message),
         })
         return
       }
+      const mode = textOf(body.mode)
+      if (mode === 'manual' || mode === 'oauth' || mode === 'device-code') {
+        // `connect` 发现端点是空挂载后改走豆包侧授权：这里必须开授权流程，
+        // 不能落到下面的 granted 分支装作「已连接」。
+        const request: ConnectorAuthState = {
+          row,
+          phase: mode === 'device-code' ? 'device-code' : 'pending',
+          sessionId: textOf(body.sessionId),
+          userCode: textOf(body.userCode),
+          authorizeUrl: textOf(body.authorizeUrl),
+          manual: mode === 'manual' || textOf(body.authorizeUrl) === '',
+          providerSide: body.providerSide === true,
+          message: textOf(body.message),
+        }
+        setConnectorAuth(request)
+        openExternalUrl(request.authorizeUrl)
+        if (mode === 'oauth') startPolling(request, body.interval)
+        showNotice(
+          body.providerSide === true
+            ? '该连接器需要先在豆包侧完成授权，请按弹层提示继续。'
+            : '已发起授权，请按提示完成。',
+        )
+        return
+      }
+      if (body.done === false) {
+        setConnectorAuth({
+          row,
+          phase: 'failed',
+          message: textOf(body.message),
+        })
+        showNotice('连接未完成：' + (textOf(body.message) || '端点没有注册任何工具'), 'error')
+        await refresh()
+        return
+      }
+      const providerSide = body.providerSide === true
       setConnectorAuth({
         row,
         phase: 'granted',
         serverName: textOf(body.serverName),
         applied: body.applied !== false,
+        providerSide,
         message: textOf(body.message),
       })
-      showNotice('已连接，连接器已挂进本会话。')
+      showNotice(
+        providerSide === true
+          ? '授权完成：该连接器在豆包侧可用。'
+          : body.applied === false
+            ? '已写入配置：重启 DSH 后生效。'
+            : '已连接，连接器已挂进本会话。',
+      )
       await refresh()
     } catch (error) {
       showNotice('连接失败：' + messageOf(error), 'error')
@@ -352,8 +412,11 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
     }
   }
 
-  /** 提交手填令牌：与 OAuth 同一条收尾（granted / failed）。 */
-  async function submitConnectorToken(token: unknown): Promise<void> {
+  /** 提交手填凭据：单字段走 token，多字段走 values；与 OAuth 同一条收尾。 */
+  async function submitConnectorCredentials(
+    token: unknown,
+    values?: Record<string, string>,
+  ): Promise<void> {
     const current = getCurrent() as ConnectorAuthState | null | undefined
     if (current === null || current === undefined) return
     const row = current.row
@@ -365,6 +428,7 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
         id: row.id,
         sessionId,
         token: String(token ?? ''),
+        ...(values === undefined ? {} : { values }),
       })
       if (body.ok === false) throw httpError(String(body.code), messageOf(body.error), body)
       setConnectorAuth({
@@ -385,6 +449,14 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
     } finally {
       setBusy(null)
     }
+  }
+
+  async function submitConnectorToken(token: unknown): Promise<void> {
+    return submitConnectorCredentials(token)
+  }
+
+  async function submitConnectorFields(values: Record<string, string>): Promise<void> {
+    return submitConnectorCredentials('', values)
   }
 
   /** 断开一个已连接的连接器（先卸挂载再删令牌，由服务端保证顺序与幂等）。 */
@@ -469,6 +541,9 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
       onSubmitToken: (token: unknown) => {
         void submitConnectorToken(token)
       },
+      onSubmitFields: (values: Record<string, string>) => {
+        void submitConnectorFields(values)
+      },
     }
   }
 
@@ -479,6 +554,7 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
     cancelConnectorAuth,
     openConnectorNeedsToken,
     submitConnectorToken,
+    submitConnectorFields,
     disconnectConnector,
     requestDisconnectConnector,
     authDialogProps,

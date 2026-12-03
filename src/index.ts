@@ -489,6 +489,8 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
   void registerDoubaoProvider(registry, {
     connectorProvisioner,
     credentials: connectorCredentials,
+    oauthSessions,
+    redirectUriFor,
     sessionEnabledFor: (sessionId, connectorId) =>
       sessionId === undefined ? true : connectors.disabledOf(sessionId).has(connectorId) === false,
     config: {

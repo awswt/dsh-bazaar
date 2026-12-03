@@ -56,6 +56,9 @@ export interface ConnectorItemLike {
   mountable?: unknown
   providerHosted?: unknown
   catalogOnly?: unknown
+  authStatus?: unknown
+  providerSideAuthorized?: unknown
+  localOAuth?: unknown
   category?: unknown
   kind?: unknown
 }
@@ -91,6 +94,16 @@ export function connectorActionPlan(
   const unmountable = raw.mountable === false
   // 豆包云端/客户端托管的连接器：上游只给元数据、不向外部 MCP 客户端下发 endpoint。
   const providerHosted = raw.providerHosted === true || source.providerHosted === true
+  // 豆包侧授权成功但本机没有 MCP 工具（令牌不落到本机）：界面必须显示
+  // 「已授权（豆包侧）」，不能因为 `connected=false` 又退回「可连接/连接」。
+  const providerSideAuthorized =
+    raw.providerSideAuthorized === true ||
+    source.providerSideAuthorized === true ||
+    Number(raw.authStatus ?? source.authStatus) === 2
+  // 百度网盘这类端点必须在本机重新走 OAuth 才能拿到 token；豆包侧
+  // `auth_status=2` 不能直接当作「本机可用」，否则用户会看到一个永远不会
+  // 出现工具的「已授权（豆包侧）」。
+  const localOAuth = raw.localOAuth === true || source.localOAuth === true
   // 目录只读只认老形状（没有 stateKey 的 provider）；新形状走自己的 stateKey。
   const catalogOnly =
     stateKey === '' &&
@@ -132,6 +145,28 @@ export function connectorActionPlan(
     tag = { kind: 'info', text: '已连接（外部管理）', title: reason }
   } else if (stateKey === 'unsupported') {
     tag = { kind: 'muted', text: raw.kind === 'cli' ? 'CLI 套件' : '非 MCP', title: reason }
+  } else if (localOAuth === true && connected !== true) {
+    tag = {
+      kind: stateKey === 'connectable' ? 'warn' : 'muted',
+      text: stateKey === 'connectable' ? '需本机授权' : '本机不可挂载',
+      title:
+        stateKey === 'connectable'
+          ? '该连接器的令牌必须在本机完成 OAuth 后才能挂载 MCP server。'
+          : reason,
+    }
+    if (stateKey === 'connectable' && unmountable !== true) {
+      push('connect', 'primary', '授权并连接', '授权中…', 'connect-connector')
+    }
+  } else if (providerSideAuthorized === true && connected !== true) {
+    tag = {
+      kind: 'ok',
+      text: '已授权（豆包侧）',
+      title: reason || '已在豆包侧完成授权；本机没有挂载 MCP server，当前会话看不到它的工具。',
+    }
+    // 仍允许再尝试本机挂载：有些 oauth 端点其实公开，授权只是豆包侧记录。
+    if (stateKey === 'connectable' && unmountable !== true) {
+      push('connect', 'ghost', '连接本机', '连接中…', 'connect-connector')
+    }
   } else if (stateKey === 'connectable' && connected !== true) {
     tag = { kind: 'info', text: '可连接', title: reason }
     push('connect', 'primary', '连接', '连接中…', 'connect-connector')

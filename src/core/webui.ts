@@ -27,7 +27,7 @@ import {
   sessionIdOf,
 } from './http.js'
 import { type OAuthSessionStore, handleCallbackRequest } from './oauth-session.js'
-import { listInstalledSkills, uninstallSkill } from './skill-install.js'
+import { listInstalledSkills, uninstallSkill, type InstalledSkillEntry } from './skill-install.js'
 import { clampPage, clampPageSize, messageOf } from './util.js'
 import {
   type ExpertGroupLike,
@@ -330,6 +330,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             connectorsView,
             mnemon,
             providers,
+            installedSkills,
           ] = await Promise.all([
             categories(),
             typeof deps.marketCatalog?.marketSize === 'function'
@@ -344,9 +345,19 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             connectorSummary(sessionId),
             mnemonState(),
             providerSummary(sessionId),
+            // 胶囊上的「已安装技能数」过去要等用户点开技能浮层、加载市场域后才知道；
+            // 这里在 /state 里顺带把本地已装技能数算出来，首屏与切会话都能直接显示。
+            listInstalledSkills(workspaceOf(sessionId)).catch((): InstalledSkillEntry[] => []),
           ])
+          const activeProviderIds = new Set(
+            (state as { activeProviders?: readonly string[] }).activeProviders ?? [],
+          )
+          const installedSkillCount = installedSkills.filter(
+            (skill) => skill.providerId !== null && activeProviderIds.has(skill.providerId),
+          ).length
           return {
             ...state,
+            installedSkillCount,
             providers,
             categories: items,
             market: {

@@ -14,17 +14,20 @@
  *    直接 `.slice()` 会 `TypeError`。没有 `mcp_config` 的一律落 `needs-config`，并在
  *    `lastReason` 里说清「该连接器走豆包侧 OAuth，本机拿不到端点」——静默当成能连是最坏的选择。
  *
- * 3. **授权走豆包自己的 OAuth，但凭据不回本机。** `connector/oauth/authorize_url` 会给出真实
- *    授权链接，可 `redirect_uri` 指向 `api.doubao-dev.com/.../callback/personal/...`——授权码由
- *    豆包侧收走，token 永远不落到本机。所以 `authorize`/`poll`/`cancel` 的语义是「帮用户在豆包
- *    侧完成授权」，成功时一律 `applied:false`（本机没挂载任何东西）。假装 `applied:true` 会让
- *    用户以为会话里多出了工具，实际什么也没有。
+ * 3. **豆包侧 OAuth 的凭据默认不回本机。** `connector/oauth/authorize_url` 给出的链接，其
+ *    `redirect_uri` 指向 `api.doubao-dev.com/.../callback/personal/...`，授权码由豆包侧收走，
+ *    token 不落到本机。这类连接器 `authorize`/`poll` 的语义只能是「帮用户在豆包侧完成授权」，
+ *    成功也 `applied:false`；假装 `applied:true` 会让用户以为会话里多出了工具。
  *
- * 4. **`copy-config` 才是能落到本机的那条路。** 挂载 MCP server 要写 `cordis.patch.yml` 并让
- *    loader 热挂，那是编排层 `src/core/connector-provision.ts` 的职责，provider 按依赖方向不能碰。
- *    所以只有自带明文 `mcp_config.headers` 的连接器（实测 327 条里 27 条）能给出一段可直接粘贴
- *    的配置；其余 `connect`/`disconnect`/`enable`/`disable` 仍显式报
- *    `CONNECTOR_ACTION_UNSUPPORTED`，而不是假装连上。
+ * 4. **百度网盘是例外，必须在本机重走 OAuth。** 百度网盘 MCP 的 SSE 端点接受
+ *    `Authorization: Bearer <token>`，百度官方又给个人体验提供了公开 OAuth 应用；所以
+ *    `baidu-oauth.ts` 给官方 OOB 链接，用户从结果页复制 token，存宿主 credentials，再交给
+ *    `connector-provision` 以凭据模板挂载。只有工具数 > 0 才回「已连接」；空挂载一律撤回，
+ *    不留在宿主里冒充可用。其余没有本机令牌路径的 OAuth 连接器，仍然只完成豆包侧授权。
+ *
+ * 5. **落盘与热挂载都归编排层。** provider 只产出 `{url, transport, headers}`，写
+ *    `cordis.patch.yml` 与 `ctx.loader` 热挂载由 `src/core/connector-provision.ts` 做，
+ *    provider 按依赖方向不能自己写 profile。
  */
 
 import fsp from 'node:fs/promises'
@@ -35,13 +38,26 @@ import { entryIdFor } from '../../core/connector-provision.js'
 import type {
   BuildEntryParams,
   ConnectResult,
+  ConnectorTarget,
   DisconnectResult,
   ProvisionedMcpSpec,
   SetDisabledResult,
 } from '../../core/connector-provision.js'
 import { removeFileQuietly } from '../../core/util.js'
 import { CODES, fail, ok } from '../../provider/errors.js'
+import type { OAuthSessionStore } from '../../core/oauth-session.js'
 import type { FailEnvelope, LoggerLike, OkEnvelope, PlainObject } from '../../types/common.js'
+import {
+  buildBaiduAuthorizeUrl,
+  isBaiduNetdiskEndpoint,
+  parseBaiduAccessToken,
+} from './baidu-oauth.js'
+import { beginStandardOAuth, pollStandardOAuth } from './standard-oauth.js'
+import {
+  connectorAuthPlan,
+  credentialRefForField,
+  type ConnectorAuthField,
+} from './connector-adapters.js'
 import type { DoubaoPostExtra } from './http.js'
 // 顶层纯段只读切分（v1.2.74）：常量与纯视图/格式化函数全在 connectors-shared.ts。
 import {
@@ -53,7 +69,6 @@ import {
   OAUTH_AUTHORIZE_URL,
   OAUTH_RETURN_URL,
   OAUTH_STATUS,
-  PASSLESS_AUTH,
   PLUGIN_LIST,
   PROVIDER_ID,
   SKILL_TYPE,
@@ -68,6 +83,9 @@ import {
   indexInstalled,
 } from './connectors-shared.js'
 import type { DoubaoConnectorItem, FlattenedPluginConnector } from './connectors-shared.js'
+
+/** 缓存版本：适配器派生字段变化时递增，让旧快照失效而不是继续显示旧语义。 */
+const CACHE_SCHEMA = 2
 
 // 对外契约面不变：测试与文档仍从本文件取这几个导出，由这里转发。
 export { PROVIDER_ID, describeConnector, buildPatchSnippet } from './connectors-shared.js'
@@ -102,6 +120,8 @@ export interface DoubaoConnectorProvisioner {
   status?: (
     ids: readonly string[],
   ) => Promise<DoubaoProvisionerStatusResult> | DoubaoProvisionerStatusResult
+  /** 宿主 tools 服务里该 serverName 已注册的工具数；null 表示服务未就绪。 */
+  toolCountFor?: (serverName: string) => number | null
 }
 
 export interface DoubaoCredentialsChannel {
@@ -125,7 +145,15 @@ export interface DoubaoConnectorsOptions {
   ttlMs?: number
   provisioner?: DoubaoConnectorProvisioner | null
   credentials?: DoubaoCredentialsChannel | null
+  /** 标准 MCP OAuth 的授权会话表；缺省时退回 provider 侧授权/手填令牌。 */
+  oauthSessions?: OAuthSessionStore | null
+  /** 宿主 web 回调地址解析器；与 oauthSessions 同时可用才走标准 OAuth。 */
+  redirectUriFor?: (() => string | null) | null
+  /** 标准 OAuth 的 fetch 注入点；生产不传，测试用来离线驱动发现与注册。 */
+  fetchImpl?: typeof globalThis.fetch
   sessionEnabledFor?: SessionEnabledForFn
+  /** 挂载后等待工具注册的预算（毫秒）；默认 5000，测试可传 0。 */
+  toolWaitMs?: number
 }
 
 export type LoadConnectorsResult =
@@ -175,6 +203,7 @@ export interface ConnectorActionParams {
   providerId?: string
   sessionId?: string
   token?: string
+  values?: Record<string, string>
   authorizeSessionId?: string
   refresh?: boolean
   query?: string
@@ -211,12 +240,29 @@ function errorMessageOf(error: unknown): string {
 export function createDoubaoConnectors(
   options: DoubaoConnectorsOptions = {},
 ): DoubaoConnectorsDomain {
-  const { http, paths, logger, ttlMs, provisioner, credentials, sessionEnabledFor } = options
+  const {
+    http,
+    paths,
+    logger,
+    ttlMs,
+    provisioner,
+    credentials,
+    oauthSessions,
+    redirectUriFor,
+    fetchImpl,
+    sessionEnabledFor,
+    toolWaitMs,
+  } = options
   if (http === undefined || typeof http.post !== 'function') {
     throw new Error('createDoubaoConnectors 需要 http（createDoubaoHttp 的返回值）')
   }
   const client: DoubaoConnectorsHttp = http
   const activeProvisioner = provisioner !== undefined && provisioner !== null ? provisioner : null
+  // 豆包侧授权成功的 id：上游 `auth_status` 可能滞后一两次刷新，这里先记住本进程
+  // 内的事实，列表刷新才能立刻显示「已授权（豆包侧）」。
+  const providerAuthorized = new Set<string>()
+  // 标准 MCP OAuth 的 state → 条目；授权会话本身在宿主 oauthSessions 里。
+  const standardAuthItems = new Map<string, DoubaoConnectorItem>()
 
   /**
    * loader 条目 id。provisioner 不可用时退化成同一个算法——`entryIdFor` 是纯函数，
@@ -249,6 +295,9 @@ export function createDoubaoConnectors(
       const parsed: unknown = JSON.parse(text)
       const record = asRecord(parsed)
       if (record === null || Array.isArray(record.items) !== true) return null
+      // 缓存里保存的是 describeConnector 的派生字段；适配器/stdio/authFields 变更后
+      // 旧快照不能继续冒充新语义（否则面板会把百度网盘显示成「可连接」）。
+      if (Number(record.schema) !== CACHE_SCHEMA) return null
       return {
         items: record.items as DoubaoConnectorItem[],
         savedAt: Number(record.savedAt) || 0,
@@ -263,10 +312,14 @@ export function createDoubaoConnectors(
     const file = path.join(cacheDir, CACHE_FILE)
     try {
       await fsp.mkdir(path.dirname(file), { recursive: true })
-      await fsp.writeFile(file, JSON.stringify({ savedAt: Date.now(), items }, null, 0), {
-        encoding: 'utf8',
-        mode: 0o600,
-      })
+      await fsp.writeFile(
+        file,
+        JSON.stringify({ schema: CACHE_SCHEMA, savedAt: Date.now(), items }, null, 0),
+        {
+          encoding: 'utf8',
+          mode: 0o600,
+        },
+      )
     } catch (error) {
       logger?.warn?.('豆包连接器缓存写盘失败：' + errorMessageOf(error))
     }
@@ -473,11 +526,22 @@ export function createDoubaoConnectors(
     if (items.length === 0) return items.slice()
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
     const mounted = new Set<string>()
+    const toolCounts = new Map<string, number | null>()
     if (activeProvisioner !== null && typeof activeProvisioner.status === 'function') {
       const ids = items.map((item) => entryIdOf(item.id))
       const outcome = await activeProvisioner.status(ids)
-      if (outcome?.ok === true && Array.isArray(outcome.mounted)) {
+      // `ProvisionerStatusResult` 只有 mounted/missing 两个数组；早期这里多判了
+      // `outcome.ok === true`，真实宿主永远不带 ok，于是一旦挂载成功列表仍显示
+      // 「可连接」——点「连接」永远连不上第二条，正是「连了却不显示已连接」的根因。
+      if (outcome !== null && outcome !== undefined && Array.isArray(outcome.mounted)) {
         for (const id of outcome.mounted) mounted.add(id)
+      }
+      if (typeof activeProvisioner.toolCountFor === 'function') {
+        for (const item of items) {
+          if (mounted.has(entryIdOf(item.id)) !== true) continue
+          const serverName = activeProvisioner.serverNameFor(PROVIDER_ID, item.id, item.serverName)
+          toolCounts.set(item.id, activeProvisioner.toolCountFor(serverName))
+        }
       }
     }
     return items.map((item) => {
@@ -487,19 +551,47 @@ export function createDoubaoConnectors(
           ? sessionEnabledFor(sessionId, item.id) === false
           : false
       const isMounted = activeProvisioner !== null && mounted.has(entryIdOf(item.id))
-      if (isMounted !== true && sessionDisabled !== true) return item
+      const toolCount = toolCounts.has(item.id)
+        ? (toolCounts.get(item.id) ?? null)
+        : isMounted === true
+          ? null
+          : 0
+      const providerSideAuthorized =
+        item.providerSideAuthorized === true || providerAuthorized.has(item.id)
+      const base: DoubaoConnectorItem = providerSideAuthorized
+        ? { ...item, providerSideAuthorized: true }
+        : item
+      if (isMounted !== true && sessionDisabled !== true) {
+        return base
+      }
       // 停用优先于已连接：一个被本会话停用的连接，用户看到的应该是「已停用」而不是「已连接」。
-      const stateKey = sessionDisabled === true ? 'session-disabled' : 'connected'
+      // 挂载成功但工具数为 0（工具服务已就绪）不算「已连接」：端点可能接受连接但
+      // 要求授权，界面必须暴露这个事实，不能在下一轮又给一个「已连接」的假象。
+      const emptyMount = toolCount === 0
+      const stateKey =
+        sessionDisabled === true
+          ? 'session-disabled'
+          : isMounted === true && emptyMount !== true
+            ? 'connected'
+            : base.stateKey
       return {
-        ...item,
+        ...base,
         state: stateKey,
         stateKey,
-        connected: isMounted === true,
+        connected: isMounted === true && emptyMount !== true,
+        toolCount: typeof toolCount === 'number' ? toolCount : base.toolCount,
         stateDetail: {
-          ...item.stateDetail,
-          connected: isMounted === true,
+          ...base.stateDetail,
+          connected: isMounted === true && emptyMount !== true,
           sessionDisabled,
           enabled: isMounted === true,
+          reason:
+            emptyMount === true && isMounted === true
+              ? {
+                  code: 'empty-mount',
+                  message: '已挂进宿主但该端点没有注册任何工具（通常需要先在豆包侧完成授权）。',
+                }
+              : base.stateDetail.reason,
         },
       }
     })
@@ -585,7 +677,15 @@ export function createDoubaoConnectors(
    * 详情失败或仍无端点时保持原条目，不把网络故障伪装成「已连接」。
    */
   async function endpointFallback(item: DoubaoConnectorItem): Promise<DoubaoConnectorItem> {
-    if (item === null || typeof item !== 'object' || item.mountable === true) return item
+    if (item === null || typeof item !== 'object') return item
+    // 目录缓存里的 token/api-key 条目可能已经带 endpoint，但 `auth_fields` 只在详情里
+    // 稳定下发。这里必须补一次详情，否则会把「要填哪个 header」猜错。
+    const needsAuthFields =
+      item.authFieldsKnown !== true &&
+      (item.authType === 'token' || item.authType === 'api-key' || item.authType === 'bearer')
+    const needsStdioConfig = item.transport === 'stdio' && (item.command ?? '') === ''
+    if (item.mountable === true && needsAuthFields !== true && needsStdioConfig !== true)
+      return item
     const connectorId = asString(item.id)
     if (connectorId === '') return item
     const outcome = await detailOf(connectorId)
@@ -598,25 +698,173 @@ export function createDoubaoConnectors(
       pluginName: item.category,
       vendor: item.vendor,
     })
-    if (upgraded.mountable !== true) return item
+    if (upgraded.mountable !== true && item.mountable !== true) return item
     return {
       ...item,
-      mountable: true,
-      providerHosted: false,
-      state: 'connectable',
-      stateKey: 'connectable',
+      mountable: item.mountable === true || upgraded.mountable === true,
+      providerHosted: upgraded.mountable === true ? false : item.providerHosted,
+      state: upgraded.mountable === true ? 'connectable' : item.state,
+      stateKey: upgraded.mountable === true ? 'connectable' : item.stateKey,
       authType: upgraded.authType === '' ? item.authType : upgraded.authType,
-      serverName: upgraded.serverName,
-      url: upgraded.url,
-      transport: upgraded.transport,
-      headers: upgraded.headers,
+      serverName: upgraded.serverName === '' ? item.serverName : upgraded.serverName,
+      url: upgraded.url === '' ? item.url : upgraded.url,
+      transport: upgraded.transport === '' ? item.transport : upgraded.transport,
+      command: upgraded.command === '' ? item.command : upgraded.command,
+      args: upgraded.args !== undefined && upgraded.args.length > 0 ? upgraded.args : item.args,
+      env: upgraded.env !== undefined ? { ...item.env, ...upgraded.env } : item.env,
+      authFields: upgraded.authFieldsKnown === true ? upgraded.authFields : item.authFields,
+      authFieldsKnown: upgraded.authFieldsKnown === true ? true : item.authFieldsKnown,
+      headers: { ...item.headers, ...upgraded.headers },
       stateDetail: {
         ...item.stateDetail,
-        reason: null,
-        code: null,
+        reason: upgraded.mountable === true ? null : item.stateDetail.reason,
+        code: upgraded.mountable === true ? null : item.stateDetail.code,
       },
-      lastReason: null,
+      lastReason: upgraded.mountable === true ? null : item.lastReason,
     }
+  }
+
+  /**
+   * 标准 MCP OAuth：发现 PRM/DCR、生成 PKCE、把授权链接交给前端。
+   * 发现失败时返回结构化失败，调用方再决定退回 provider 侧授权还是手填令牌。
+   */
+  async function beginStandardAuth(
+    item: DoubaoConnectorItem,
+  ): Promise<OkEnvelope<PlainObject> | { ok: false; code: string; message: string }> {
+    const started = await beginStandardOAuth(item, {
+      providerId: PROVIDER_ID,
+      oauthSessions: oauthSessions ?? null,
+      redirectUri:
+        redirectUriFor === undefined || redirectUriFor === null ? null : redirectUriFor(),
+      logger,
+      fetchImpl,
+    })
+    if (started.ok !== true) {
+      return { ok: false, code: started.code, message: started.message }
+    }
+    standardAuthItems.set(started.sessionId, item)
+    return ok({
+      connectorId: item.id,
+      mode: 'oauth',
+      sessionId: started.sessionId,
+      authorizeUrl: started.authorizeUrl,
+      interval: started.interval,
+      applied: false,
+      providerSide: false,
+      adapter: 'standard-oauth',
+      message: started.message,
+    })
+  }
+
+  /**
+   * 轮询标准 OAuth；拿到 token 后落凭据、挂 MCP、验收工具数。
+   * 只有工具数 > 0 才把会话 complete，避免「令牌存了但服务没挂上」被记成成功。
+   */
+  async function pollStandardAuth(
+    connectorId: string,
+    attemptId: string,
+  ): Promise<OkEnvelope<PlainObject> | FailEnvelope> {
+    const item = standardAuthItems.get(attemptId)
+    if (item === undefined) {
+      return ok({
+        connectorId,
+        done: true,
+        success: false,
+        expired: true,
+        state: 'aborted',
+        message: '授权会话不存在或已中断，请重新发起',
+      })
+    }
+    const result = await pollStandardOAuth(attemptId, {
+      providerId: PROVIDER_ID,
+      oauthSessions: oauthSessions ?? null,
+      redirectUri:
+        redirectUriFor === undefined || redirectUriFor === null ? null : redirectUriFor(),
+      logger,
+      fetchImpl,
+    })
+    if (result.done !== true) {
+      return ok({ connectorId, done: false, state: result.state, message: result.message ?? '' })
+    }
+    standardAuthItems.delete(attemptId)
+    if (result.success !== true) {
+      oauthSessions?.cancel(attemptId)
+      return ok({
+        connectorId,
+        done: true,
+        success: false,
+        expired: result.expired,
+        state: result.state,
+        applied: false,
+        providerSide: false,
+        message: result.message,
+      })
+    }
+    const accessToken = result.tokens.accessToken
+    if (accessToken === '') {
+      oauthSessions?.cancel(attemptId)
+      return fail(CODES.OAUTH_DENIED, 'OAuth 返回了空 access_token', {
+        providerId: PROVIDER_ID,
+        connectorId,
+      })
+    }
+    if (credentials === undefined || credentials === null) {
+      oauthSessions?.cancel(attemptId)
+      return fail(CODES.CREDENTIALS_MISSING, '凭据通道不可用，无法保存 OAuth 令牌', {
+        providerId: PROVIDER_ID,
+        connectorId,
+      })
+    }
+    const credentialRef = connectorCredentialRef(PROVIDER_ID, connectorId)
+    let written: OkEnvelope<PlainObject> | FailEnvelope
+    try {
+      written = await credentials.write(credentialRef, accessToken)
+    } catch (error) {
+      oauthSessions?.cancel(attemptId)
+      return fail(CODES.CREDENTIALS_MISSING, '保存 OAuth 令牌失败：' + errorMessageOf(error), {
+        providerId: PROVIDER_ID,
+        connectorId,
+      })
+    }
+    if (written.ok === false) {
+      oauthSessions?.cancel(attemptId)
+      return written
+    }
+    const connected = await connectConnector(item, {})
+    if (connected.ok === false) {
+      oauthSessions?.cancel(attemptId)
+      return connected
+    }
+    if (connected.done !== true) {
+      oauthSessions?.cancel(attemptId)
+      return ok({
+        connectorId,
+        done: true,
+        success: false,
+        applied: false,
+        providerSide: false,
+        toolCount: 0,
+        message:
+          'OAuth 令牌已保存，但 MCP 端点没有返回工具；该服务可能还要求额外权限，或令牌不适用于这个端点。',
+      })
+    }
+    oauthSessions?.complete(attemptId, result.tokens)
+    oauthSessions?.cancel(attemptId)
+    return ok({
+      ...(connected as unknown as PlainObject),
+      action: 'poll',
+      connectorId,
+      done: true,
+      success: true,
+      applied: true,
+      providerSide: false,
+      message:
+        'OAuth 授权成功，MCP server 已挂进本会话' +
+        (typeof connected.toolCount === 'number'
+          ? '（' + String(connected.toolCount) + ' 个工具）'
+          : '') +
+        '。',
+    })
   }
 
   /**
@@ -666,13 +914,28 @@ export function createDoubaoConnectors(
   /**
    * 授权：把真实链接交给前端打开，或交出 attempt_id 让前端轮询。
    *
-   * 一律 `applied:false`——豆包的 `redirect_uri` 指向 `api.doubao-dev.com`，授权码由豆包侧收走，
-   * token 不落到本机，本机因此挂不出 MCP server。这里如实说「在豆包侧可用」，不说「已连接」。
+   * 豆包侧 OAuth 的 `redirect_uri` 指向 `api.doubao-dev.com`，授权码由豆包侧收走，
+   * token 不落到本机，本机因此挂不出 MCP server；这类一律 `applied:false`，如实说
+   * 「在豆包侧可用」，不说「已连接」。
+   *
+   * 百度网盘例外：官方个人应用只支持 OOB，token 由用户在结果页复制后填回；
+   * 这条入口只给链接，真正拿 token 仍走 connect 的 fields 表单。
    */
   async function authorizeConnector(
     connectorId: string,
     item: DoubaoConnectorItem,
   ): Promise<OkEnvelope<PlainObject> | FailEnvelope> {
+    if (isBaiduNetdiskEndpoint(item.url)) {
+      return ok({
+        connectorId,
+        mode: 'manual',
+        authorizeUrl: buildBaiduAuthorizeUrl(),
+        applied: false,
+        providerSide: false,
+        message:
+          '百度网盘使用官方 OOB 授权：打开链接完成授权后，从结果页复制 access_token，再在连接器面板粘贴并连接。',
+      })
+    }
     if (item.state !== 'connectable') {
       return fail(
         CODES.CONNECTOR_ACTION_UNSUPPORTED,
@@ -726,8 +989,18 @@ export function createDoubaoConnectors(
     connectorId: string,
     attemptId: string,
   ): Promise<OkEnvelope<PlainObject> | FailEnvelope> {
+    if (
+      standardAuthItems.has(attemptId) ||
+      (oauthSessions !== null &&
+        oauthSessions !== undefined &&
+        oauthSessions.get(attemptId) !== undefined)
+    ) {
+      return pollStandardAuth(connectorId, attemptId)
+    }
     if (attemptId === '') {
       // 链接型：豆包侧没有会话可查，用户点「我已完成」就是唯一信号。
+      providerAuthorized.add(connectorId)
+      invalidate()
       return ok({
         connectorId,
         done: true,
@@ -762,6 +1035,31 @@ export function createDoubaoConnectors(
   }
 
   /**
+   * 等宿主 tools 服务把新挂载的 MCP server 工具注册出来。
+   *
+   * `loader.create` 只代表条目建好，不代表 MCP 握手与 tools/list 已完成；立刻读
+   * 工具数会稳定拿到 0，于是把刚挂好的正常连接误判成「空挂载」。这里按 250ms
+   * 轮询，最多等 5 秒；tools 服务本身没就绪（null）则直接返回 null，交给调用方
+   * 按「未知」处理。
+   */
+  async function waitForToolCount(serverName: string, timeoutMs = 5000): Promise<number | null> {
+    if (activeProvisioner === null || typeof activeProvisioner.toolCountFor !== 'function') {
+      return null
+    }
+    const read = (): number | null => activeProvisioner.toolCountFor?.(serverName) ?? null
+    let last = read()
+    if (last !== null && last > 0) return last
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      last = read()
+      if (last === null) return null
+      if (last > 0) return last
+    }
+    return last
+  }
+
+  /**
    * 把一个连接器真正挂进宿主 MCP。
    *
    * 这里和 `authorize` 的分工：`authorize` 走豆包侧 OAuth，令牌落在豆包，本机永远拿不到；
@@ -769,6 +1067,9 @@ export function createDoubaoConnectors(
    * （华夏基金 28 个工具、易方达 18 个工具零凭据就连上了），所以 oauth 类也照样零凭据挂。
    * 只有 authType 明确要令牌（token/api-key/bearer）时才让用户填，填完写进本机凭据通道，
    * 再以 `${credential:ref}` 模板注入 header——令牌不进 patch 文件。
+   *
+   * 挂载后必须验工具：端点接受连接但工具数为 0 时（百度网盘 OAuth 就是这种），
+   * 「已连接」是假象。此时撤回挂载；oauth 类改走豆包侧授权，把真实授权链接交给前端。
    */
   async function connectConnector(
     item: DoubaoConnectorItem,
@@ -799,72 +1100,399 @@ export function createDoubaoConnectors(
         { providerId: PROVIDER_ID, connectorId, state: usable.state },
       )
     }
+    const plan = connectorAuthPlan(usable)
+    const adapter = plan.adapter
+    if (adapter.id === 'stdio-env' && (usable.command ?? '') === '') {
+      return fail(
+        CODES.CONNECTOR_ACTION_UNSUPPORTED,
+        '连接器 "' +
+          usable.displayName +
+          '" 声明为本机 stdio，但详情没有给出 command；无法启动进程。',
+        { providerId: PROVIDER_ID, connectorId },
+      )
+    }
     const authMode = usable.authType === '' ? 'none' : usable.authType
-    const needsToken = PASSLESS_AUTH.has(authMode) === false
-    const credentialRef =
-      needsToken === true ? connectorCredentialRef(PROVIDER_ID, connectorId) : null
-    const provided = typeof params.token === 'string' ? params.token.trim() : ''
+    // 百度网盘 MCP 的 OAuth 令牌由百度签发；豆包侧 `auth_status` 只能说明豆包云端
+    // 授权过，不能给本机用。这里把它当作「本机必须持令牌」的连接器：先走本机
+    // OOB 授权，令牌写入 credentials 后再以 Bearer 头挂载。
+    const localBaiduAuth = plan.kind === 'baidu'
+    // 只有注入了 oauthSessions + redirectUri 才能走标准 MCP OAuth；缺任一项时保持
+    // 旧行为（先空挂载，0 工具再退回 provider 侧），避免在 CLI/测试里凭空改语义。
+    const canLocalOAuth =
+      plan.kind === 'oauth' &&
+      oauthSessions !== null &&
+      oauthSessions !== undefined &&
+      redirectUriFor !== undefined &&
+      redirectUriFor !== null
+    const credentialRef = connectorCredentialRef(PROVIDER_ID, connectorId)
+    const multi = plan.fields.length > 1
+    const fieldRefs = new Map<string, string>()
+    for (const field of plan.fields) {
+      fieldRefs.set(field.key, credentialRefForField(credentialRef, field, multi))
+    }
+    const rawValues = asRecord(params)?.values
+    const values: Record<string, string> = {}
+    if (rawValues !== undefined && rawValues !== null && typeof rawValues === 'object') {
+      for (const [key, value] of Object.entries(rawValues)) {
+        if (typeof value === 'string') values[key] = value.trim()
+      }
+    }
+    const legacyToken = typeof params.token === 'string' ? params.token.trim() : ''
+    if (legacyToken !== '') {
+      const first = plan.fields[0]
+      if (first !== undefined && values[first.key] === undefined) values[first.key] = legacyToken
+      // OAuth/百度适配器没有字段定义（令牌由 OAuth 流程产生），手动令牌退路仍要
+      // 落到同一个 token 槽，否则用户填了也不会写进 credentials。
+      if ((plan.kind === 'oauth' || plan.kind === 'baidu') && values.token === undefined) {
+        values.token = legacyToken
+      }
+    }
 
-    if (needsToken === true && credentialRef !== null && provided === '') {
-      const described =
-        credentials === undefined || credentials === null
-          ? { configured: false }
-          : await credentials.describe(credentialRef)
-      if (described?.configured !== true) {
-        // 结构化返回而不是抛错：面板靠 needsToken 这个分支弹表单（`lib/client.js:4924`）。
+    // OAuth：本机已经有 access token 就直接复用；没有就发起标准 MCP OAuth 或百度 OAuth。
+    if ((plan.kind === 'oauth' && canLocalOAuth) || plan.kind === 'baidu') {
+      const submitted = values.token ?? ''
+      if (submitted !== '') {
+        // 手动令牌退路：百度 OOB 结果 / 标准 OAuth 无 DCR 时用户粘贴 token。
+        let token = submitted
+        if (localBaiduAuth) {
+          const parsed = parseBaiduAccessToken(token)
+          if (parsed === null) {
+            return fail(CODES.PARAM_INVALID, '没有从粘贴内容中读到有效的百度 access_token', {
+              field: 'token',
+            })
+          }
+          token = parsed
+        }
+        const problem = tokenProblem(token)
+        if (problem !== null && problem !== '') {
+          return fail(CODES.PARAM_INVALID, problem, { field: 'token' })
+        }
+        if (credentials === undefined || credentials === null) {
+          return fail(
+            CODES.CONNECTOR_HOT_APPLY,
+            '凭据通道不可用（未注入 credentials），无法保存访问令牌',
+            { providerId: PROVIDER_ID, connectorId },
+          )
+        }
+        const written = await credentials.write(credentialRef, token)
+        if (written?.ok === false) return written
+        values.token = token
+      } else {
+        const described =
+          credentials === undefined || credentials === null
+            ? { configured: false }
+            : await credentials.describe(credentialRef)
+        if (described?.configured !== true) {
+          if (localBaiduAuth) {
+            // 百度只有 OOB（`redirect_uri=oob`）这一条官方路径：本机收不到回调。
+            // 直接给出官方链接 + 单字段令牌表单，用户从百度结果页复制 token 填回。
+            return ok({
+              action: 'connect',
+              connectorId,
+              done: false,
+              needsFields: true,
+              needsToken: true,
+              fields: [
+                {
+                  key: 'token',
+                  label: '百度网盘 Access Token',
+                  required: true,
+                  type: 'secret',
+                  placeholder: '粘贴百度授权结果中的 access_token',
+                  help: '打开上方百度官方授权页，完成后从结果页地址栏复制 access_token（或整条回调 URL）填回。',
+                },
+              ],
+              credentialRef,
+              credentialLabel: '百度网盘 Access Token',
+              credentialHelp:
+                '百度官方个人体验应用只支持 OOB 授权。打开授权页完成授权后，复制结果页 URL 里的 access_token（整条 URL 也可以）粘贴到这里。',
+              authorizeUrl: buildBaiduAuthorizeUrl(),
+              adapter: adapter.id,
+              providerSide: false,
+              applied: false,
+              message: '百度网盘需要完成官方 OOB 授权，再把 access_token 填回本机。',
+            })
+          }
+          if (canLocalOAuth) {
+            const standard = await beginStandardAuth(usable)
+            if (standard.ok === true) {
+              return ok({
+                ...(standard as unknown as PlainObject),
+                action: 'connect',
+                adapter: adapter.id,
+              })
+            }
+            // 端点没有公开 DCR/PRM，改回豆包侧授权；这条路能给出真实链接或 attempt_id。
+            const authorized = await authorizeConnector(connectorId, usable)
+            if (authorized.ok === true) {
+              const serverName = activeProvisioner.serverNameFor(
+                PROVIDER_ID,
+                connectorId,
+                usable.serverName,
+              )
+              return ok({
+                ...(authorized as unknown as PlainObject),
+                action: 'connect',
+                connectorId,
+                done: false,
+                needsAuth: true,
+                applied: false,
+                toolCount: 0,
+                serverName,
+                entryId: entryIdOf(connectorId),
+                adapter: adapter.id,
+                message: standard.message + ' 已改用豆包侧授权。',
+              })
+            }
+            return ok({
+              action: 'connect',
+              connectorId,
+              done: false,
+              needsToken: true,
+              fields: plan.fields,
+              credentialRef,
+              credentialLabel: '访问令牌',
+              credentialHelp:
+                '标准 OAuth 与豆包侧授权都不可用。若您从服务商拿到了访问令牌，可填在这里；令牌只存在本机凭据库。',
+              adapter: adapter.id,
+              message: standard.message + ' 可以改用手动令牌连接。',
+            })
+          }
+          if (authMode === 'oauth') {
+            // 没有注入 oauthSessions/redirectUri 时只能走豆包侧授权。
+            return authorizeConnector(connectorId, usable)
+          }
+        }
+      }
+    }
+
+    // 手填字段：所有必填字段都要有值或在凭据库里有值；否则回 needsFields，让面板弹表单。
+    if (plan.kind === 'fields') {
+      const missing: Array<{ field: ConnectorAuthField; ref: string; configured: boolean }> = []
+      for (const field of plan.fields) {
+        const ref = fieldRefs.get(field.key) ?? credentialRef
+        const provided = values[field.key] ?? ''
+        const described =
+          credentials === undefined || credentials === null
+            ? { configured: false }
+            : provided === ''
+              ? await credentials.describe(ref)
+              : { configured: true }
+        if (field.required === true && provided === '' && described?.configured !== true) {
+          missing.push({ field, ref, configured: false })
+        }
+      }
+      if (missing.length > 0) {
+        const single = plan.fields.length === 1
         return ok({
           action: 'connect',
           connectorId,
           done: false,
-          needsToken: true,
+          needsFields: true,
+          // 单字段继续带 `needsToken`，兼容旧面板与旧测试；多字段走 `fields`。
+          needsToken: single,
+          fields: plan.fields.map((field) => ({
+            key: field.key,
+            label: field.label,
+            required: field.required,
+            type: field.type,
+            placeholder: field.placeholder,
+            help: field.help,
+          })),
           credentialRef,
-          credentialLabel: '访问令牌',
+          credentialLabel: single
+            ? (plan.fields[0]?.label ?? '访问令牌')
+            : '连接器凭据（' + String(plan.fields.length) + ' 项）',
           credentialHelp:
-            '该连接器的 MCP 端点要求访问令牌。令牌只存在本机凭据库，不写进 profile 配置。',
-          message: '该连接器需要访问令牌，请填写后重试',
+            plan.fields.find((field) => field.help !== '')?.help ??
+            '该连接器的 MCP 端点要求凭据。凭据只存在本机凭据库，不写进 profile 配置。',
+          adapter: adapter.id,
+          message: '该连接器需要填写凭据，请补全后重试',
         })
       }
-    }
-    if (needsToken === true && credentialRef !== null && provided !== '') {
-      // tokenProblem 合格时返 null（不是空串）：拿 null 去和 '' 比会把合法令牌判成错误。
-      const problem = tokenProblem(provided)
-      if (problem !== null && problem !== '') {
-        return fail(CODES.PARAM_INVALID, problem, { field: 'token' })
+      const providedFields = plan.fields.filter((field) => (values[field.key] ?? '') !== '')
+      if (providedFields.length > 0) {
+        if (credentials === undefined || credentials === null) {
+          return fail(
+            CODES.CONNECTOR_HOT_APPLY,
+            '凭据通道不可用（未注入 credentials），无法保存访问令牌',
+            { providerId: PROVIDER_ID, connectorId },
+          )
+        }
+        for (const field of providedFields) {
+          let value = values[field.key] ?? ''
+          if (localBaiduAuth && field.key === 'token') {
+            const parsed = parseBaiduAccessToken(value)
+            if (parsed === null) {
+              return fail(CODES.PARAM_INVALID, '没有从粘贴内容中读到有效的百度 access_token', {
+                field: field.key,
+              })
+            }
+            value = parsed
+            values[field.key] = parsed
+          }
+          // tokenProblem 合格时返 null（不是空串）：拿 null 去和 '' 比会把合法令牌判成错误。
+          const problem = tokenProblem(value)
+          if (problem !== null && problem !== '') {
+            return fail(CODES.PARAM_INVALID, problem, { field: field.key })
+          }
+          const ref = fieldRefs.get(field.key) ?? credentialRef
+          const written = await credentials.write(ref, value)
+          if (written?.ok === false) return written
+        }
       }
-      if (credentials === undefined || credentials === null) {
-        return fail(
-          CODES.CONNECTOR_HOT_APPLY,
-          '凭据通道不可用（未注入 credentials），无法保存访问令牌',
-          { providerId: PROVIDER_ID, connectorId },
-        )
-      }
-      const written = await credentials.write(credentialRef, provided)
-      if (written?.ok === false) return written
     }
 
     const serverName = activeProvisioner.serverNameFor(PROVIDER_ID, connectorId, usable.serverName)
+    const target: ConnectorTarget = {
+      transport: plan.adapter.id === 'stdio-env' ? 'stdio' : usable.transport,
+      headers: { ...usable.headers },
+      env: { ...usable.env },
+      command: usable.command,
+      args: usable.args,
+    }
+    const url = usable.url
+    const mappings: Array<{ field: string; header?: string; prefix?: string; env?: string }> =
+      plan.kind === 'fields'
+        ? plan.mappings
+        : (plan.kind === 'oauth' && canLocalOAuth) || plan.kind === 'baidu'
+          ? [{ field: 'token', header: 'Authorization', prefix: 'Bearer ' }]
+          : []
+    for (const mapping of mappings) {
+      const ref = mapping.field === 'token' ? credentialRef : fieldRefs.get(mapping.field)
+      if (ref === undefined) continue
+      const template = '${credential:' + ref + '}'
+      if (mapping.env !== undefined && mapping.env !== '') {
+        target.env = { ...(target.env ?? {}), [mapping.env]: template }
+      } else if (mapping.header !== undefined && mapping.header !== '') {
+        target.headers = {
+          ...(target.headers ?? {}),
+          [mapping.header]: (mapping.prefix ?? '') + template,
+        }
+      }
+    }
+    if (url !== '') target.url = url
     const spec = activeProvisioner.buildEntry({
       serverName,
-      target: { url: usable.url, transport: usable.transport, headers: usable.headers },
-      credentialRef,
+      target: target as Parameters<typeof activeProvisioner.buildEntry>[0]['target'],
+      credentialRef: null,
       authMode,
     })
     const entryId = entryIdOf(connectorId)
     const mounted = await activeProvisioner.connect({ id: entryId, spec })
     if (mounted.ok === false) return mounted
+    if (mounted.applied === true) {
+      const toolCount = await waitForToolCount(
+        serverName,
+        typeof toolWaitMs === 'number' && Number.isFinite(toolWaitMs) && toolWaitMs >= 0
+          ? toolWaitMs
+          : 5000,
+      )
+      if (toolCount === 0) {
+        // 空挂载：端点接受 SSE/HTTP 连接但 tools/list 返回空。百度网盘 OAuth 就是
+        // 这种情况——留在宿主里只会让界面以为「已连接」，实际一个工具也用不了。
+        const unmounted = await activeProvisioner.disconnect({ id: entryId, serverName })
+        if (unmounted.ok === false) {
+          return fail(
+            CODES.CONNECTOR_HOT_APPLY,
+            '连接器端点没有注册任何工具，且撤回挂载失败：' + unmounted.message,
+            { providerId: PROVIDER_ID, connectorId, serverName },
+          )
+        }
+        if (plan.kind === 'fields' || plan.adapter.id === 'stdio-env') {
+          return ok({
+            action: 'connect',
+            connectorId,
+            done: false,
+            success: false,
+            needsAuth: false,
+            applied: false,
+            toolCount: 0,
+            serverName,
+            entryId,
+            adapter: adapter.id,
+            message:
+              plan.adapter.id === 'stdio-env'
+                ? '本机 stdio 进程已启动，但没有注册任何工具；请检查命令、依赖与凭据，已撤回挂载。'
+                : '凭据已写入，但 MCP 端点仍返回 0 个工具；通常是凭据无效或该账号没有权限，已撤回挂载。',
+          })
+        }
+        if (authMode === 'oauth') {
+          if (localBaiduAuth) {
+            // 令牌已经写入但端点仍零工具：通常是令牌过期或百度侧撤权。
+            // 不自动再发一条授权链接（会把前端轮询打断），让用户重新点「连接」。
+            return ok({
+              action: 'connect',
+              connectorId,
+              done: false,
+              success: false,
+              needsAuth: true,
+              applied: false,
+              toolCount: 0,
+              serverName,
+              entryId,
+              providerSide: false,
+              message:
+                '百度授权令牌已写入，但 MCP 端点仍返回 0 个工具；令牌可能已过期，请重新点「连接」授权。',
+            })
+          }
+          const authorized = await authorizeConnector(connectorId, usable)
+          if (authorized.ok === false) return authorized
+          return ok({
+            // `ok()` 是把 payload 平铺到顶层的；授权结果本身没有 `data` 子对象，
+            // 这里必须平铺整个信封，否则 mode/authorizeUrl 会丢，前端只能看到 done:false。
+            ...(authorized as unknown as PlainObject),
+            action: 'connect',
+            connectorId,
+            done: false,
+            needsAuth: true,
+            applied: false,
+            toolCount: 0,
+            serverName,
+            entryId,
+            message: '该连接器需要先在豆包侧完成授权：本机端点没有注册任何工具，已撤回挂载。',
+          })
+        }
+        return ok({
+          action: 'connect',
+          connectorId,
+          done: false,
+          needsAuth: false,
+          applied: false,
+          toolCount: 0,
+          serverName,
+          entryId,
+          message:
+            '连接器端点没有注册任何工具，已撤回挂载，避免显示成「已连接」。请检查端点或改用豆包侧授权。',
+        })
+      }
+      return ok({
+        action: 'connect',
+        connectorId,
+        done: true,
+        applied: true,
+        persisted: mounted.persisted === true,
+        created: mounted.created === true,
+        toolCount,
+        serverName,
+        entryId,
+        providerSide: false,
+        message:
+          toolCount === null
+            ? '已连接，连接器已挂进本会话（工具注册状态待确认）。'
+            : '已连接，连接器已挂进本会话（' + String(toolCount) + ' 个工具）。',
+      })
+    }
     return ok({
       action: 'connect',
       connectorId,
       done: true,
-      applied: mounted.applied === true,
+      applied: false,
       persisted: mounted.persisted === true,
       created: mounted.created === true,
       serverName,
       entryId,
-      message:
-        mounted.applied === true
-          ? '已连接，连接器已挂进本会话。'
-          : '已连接：配置已写入 profile，重启 DSH 后生效。',
+      message: '配置已写入 profile，重启 DSH 后生效。',
     })
   }
 

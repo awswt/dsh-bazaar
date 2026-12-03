@@ -171,9 +171,15 @@ export interface ActionBundlesLike {
 export interface ActionConnectorStateItem {
   configId: string
   source: string
+  bound?: boolean
+  enabled?: boolean
   connected?: boolean
+  connecting?: boolean
   toolCount: number
   tools: string[]
+  authMode?: string
+  credentialReady?: boolean
+  reason?: { code?: string; message?: string } | null
 }
 
 export interface ActionConnectorsLike {
@@ -284,16 +290,57 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
         return { ok: true, data: await activeProviders.describeProviders(agent.id) }
       case 'status': {
         const view = sessions.view(agent.id)
-        const [connectorStatus, accountView] = await Promise.all([
+        const [connectorAccountStatus, accountView, connectorStates] = await Promise.all([
           connector.status(),
           accounts.list().catch(() => undefined),
+          typeof connectors.states === 'function'
+            ? connectors.states(agent.id).catch(() => undefined)
+            : Promise.resolve(undefined),
         ])
+        const disabledConnectors =
+          typeof connectors.disabledOf === 'function'
+            ? Array.from(connectors.disabledOf(agent.id))
+            : []
+        const connectorEntries =
+          connectorStates === undefined
+            ? []
+            : Object.entries(connectorStates).flatMap(([configId, state]) => {
+                if (state === undefined) return []
+                return [
+                  {
+                    configId,
+                    source: state.source,
+                    bound: state.bound === true,
+                    connected: state.connected === true,
+                    enabled: state.enabled === true,
+                    toolCount: state.toolCount,
+                    authMode: state.authMode,
+                    sessionDisabled: disabledConnectors.includes(configId),
+                    reason:
+                      state.reason === null || state.reason === undefined
+                        ? null
+                        : { code: state.reason.code, message: state.reason.message },
+                  },
+                ]
+              })
+        const connectedConnectors = connectorEntries.filter((entry) => entry.connected)
         const authStatus = await describeAuth()
         return {
           ok: true,
           data: {
             ...view,
-            connector: connectorStatus,
+            // 这里才是「连接器」：宿主 MCP 的实际挂载/工具状态。`connector.status()`
+            // 是 WorkBuddy 账号鉴权快照（accountCount/usableAccountCount），旧版误挂
+            // 在 connector 名下，导致状态 JSON 看起来「有账号没有连接器」。
+            connector: {
+              available: connectorStates !== undefined,
+              configuredCount: connectorEntries.filter((entry) => entry.bound).length,
+              totalCount: connectorEntries.length,
+              connectedCount: connectedConnectors.length,
+              disabled: disabledConnectors,
+              entries: connectorEntries,
+            },
+            accountConnector: connectorAccountStatus,
             // 1.0.0 没有兼容层：账号只在本 provider 的分目录库里。
             // 严禁把 dir / uid / uin / nickname / 明文票据暴露给模型工具。
             accounts:

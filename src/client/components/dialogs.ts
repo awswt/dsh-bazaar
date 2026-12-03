@@ -49,6 +49,15 @@ export interface ConnectorAuthRow {
   displayName?: string | null
 }
 
+export interface ConnectorAuthFieldView {
+  key?: string | null
+  label?: string | null
+  required?: boolean
+  type?: string | null
+  placeholder?: string | null
+  help?: string | null
+}
+
 export interface ConnectorAuthRequest {
   phase?: string | null
   row?: ConnectorAuthRow | null
@@ -65,6 +74,7 @@ export interface ConnectorAuthRequest {
   credentialLabel?: string | null
   credentialHelp?: string | null
   fallbackToToken?: boolean
+  fields?: ConnectorAuthFieldView[] | null
 }
 
 export interface ConnectorAuthDialogProps {
@@ -75,6 +85,7 @@ export interface ConnectorAuthDialogProps {
   onRetry?: () => void
   onFallbackToken?: () => void
   onSubmitToken?: (token: string) => void
+  onSubmitFields?: (values: Record<string, string>) => void
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
@@ -255,6 +266,7 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
   // hook 必须在函数顶层：先调用全部 React.use*，再根据 request 决定是否提前 return null，
   // 否则 useRef/useState 会落在条件 return 后面（hook-order 用例守着这条）。
   const tokenInputRef = React.useRef<HTMLInputElement | null>(null)
+  const fieldInputs = React.useRef<Record<string, HTMLInputElement | null>>({})
   const copiedPair = React.useState<boolean>(false)
   const copied = copiedPair[0]
   const setCopied = copiedPair[1]
@@ -272,6 +284,7 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
   const message = textOf(request.message)
   const credentialLabel = textOf(request.credentialLabel)
   const credentialHelp = textOf(request.credentialHelp)
+  const applied = request.applied !== false
   const close = (): void => {
     if (typeof props.onClose === 'function') props.onClose()
   }
@@ -282,6 +295,17 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
     if (typeof props.onRetry === 'function') props.onRetry()
   }
   const submitToken = (): void => {
+    const fields = Array.isArray(request?.fields) ? request.fields : []
+    if (fields.length > 0 && typeof props.onSubmitFields === 'function') {
+      const values: Record<string, string> = {}
+      for (const field of fields) {
+        const key = textOf(field.key)
+        if (key === '') continue
+        values[key] = fieldInputs.current[key]?.value ?? ''
+      }
+      props.onSubmitFields(values)
+      return
+    }
     if (typeof props.onSubmitToken !== 'function') return
     const input = tokenInputRef.current
     props.onSubmitToken(input === null || input === undefined ? '' : input.value)
@@ -402,7 +426,6 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
       ),
     ]
   } else if (phase === 'granted') {
-    const applied = request.applied !== false
     const closeAttrs: DomElementAttrs = {
       type: 'button',
       className: 'bz-btn bz-btn--primary bz-btn--sm',
@@ -410,7 +433,17 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
       onClick: close,
     }
     body = [
-      h('p', { className: 'bz-note' }, message === '' ? '已连接。' : message),
+      h(
+        'p',
+        { className: 'bz-note' },
+        message === ''
+          ? request.providerSide === true
+            ? '已在豆包侧完成授权。'
+            : applied === true
+              ? '已连接。'
+              : '配置已写入 profile。'
+          : message,
+      ),
       textOf(request.serverName) === ''
         ? null
         : h('p', { className: 'bz-note' }, 'MCP 服务名：' + textOf(request.serverName) + '。'),
@@ -442,40 +475,89 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
       'data-connector-cancel': rowId,
       onClick: cancel,
     }
+    const fields = Array.isArray(request.fields) ? request.fields : []
+    const fieldNodes =
+      fields.length > 0
+        ? fields.map((field) => {
+            const key = textOf(field.key)
+            const label = textOf(field.label) || key
+            const inputType = textOf(field.type) === 'text' ? 'text' : 'password'
+            const inputId = 'bz-connector-field-' + key
+            return h(
+              'div',
+              { className: 'bz-field', key },
+              h(
+                'label',
+                { htmlFor: inputId },
+                label,
+                field.required === true
+                  ? h('span', { className: 'bz-field__required' }, '必填')
+                  : null,
+              ),
+              h('input', {
+                id: inputId,
+                ref: (element: HTMLInputElement | null) => {
+                  fieldInputs.current[key] = element
+                },
+                type: inputType,
+                className: 'bz-input bz-confirm__input',
+                placeholder: textOf(field.placeholder) || '粘贴' + label,
+                autoComplete: 'off',
+                required: field.required === true,
+                'aria-required': field.required === true ? 'true' : 'false',
+                'aria-describedby': inputId + '-help',
+              }),
+              h(
+                'p',
+                { id: inputId + '-help', className: 'bz-note' },
+                textOf(field.help) || '凭据只保存在本机凭据库。',
+              ),
+            )
+          })
+        : [
+            h(
+              'p',
+              null,
+              h(
+                'label',
+                { htmlFor: 'bz-connector-token-input' },
+                credentialLabel === '' ? '访问令牌' : credentialLabel,
+              ),
+              // 必填不是「颜色深一点」而是可判定的语义：读屏要念出 required，
+              // 视觉侧用同一行文字，两者不靠颜色互相替代（DESIGN.md 的凭据输入框行）。
+              h('span', { className: 'bz-field__required' }, '必填'),
+            ),
+            h('input', {
+              id: 'bz-connector-token-input',
+              ref: tokenInputRef,
+              type: 'password',
+              className: 'bz-input bz-confirm__input',
+              placeholder: credentialHelp === '' ? '粘贴连接器要求的访问令牌' : credentialHelp,
+              autoComplete: 'off',
+              required: true,
+              'aria-required': 'true',
+              'aria-describedby': 'bz-connector-token-help',
+            }),
+            // 说明文案必须带 id 并被 aria-describedby 指向，否则「为什么需要它」只对
+            // 看得见的人存在。没有说明时也保留节点：空描述比悬空引用安全。
+            h(
+              'p',
+              { id: 'bz-connector-token-help', className: 'bz-note' },
+              credentialHelp === ''
+                ? '该连接器需要你手动粘贴访问令牌，令牌只保存在本机凭据库。'
+                : credentialHelp,
+            ),
+          ]
     body = [
       message === '' ? null : h('p', { className: 'bz-note' }, message),
-      h(
-        'p',
-        null,
-        h(
-          'label',
-          { htmlFor: 'bz-connector-token-input' },
-          credentialLabel === '' ? '访问令牌' : credentialLabel,
-        ),
-        // 必填不是「颜色深一点」而是可判定的语义：读屏要念出 required，
-        // 视觉侧用同一行文字，两者不靠颜色互相替代（DESIGN.md 的凭据输入框行）。
-        h('span', { className: 'bz-field__required' }, '必填'),
-      ),
-      h('input', {
-        id: 'bz-connector-token-input',
-        ref: tokenInputRef,
-        type: 'password',
-        className: 'bz-input bz-confirm__input',
-        placeholder: credentialHelp === '' ? '粘贴连接器要求的访问令牌' : credentialHelp,
-        autoComplete: 'off',
-        required: true,
-        'aria-required': 'true',
-        'aria-describedby': 'bz-connector-token-help',
-      }),
-      // 说明文案必须带 id 并被 aria-describedby 指向，否则「为什么需要它」只对
-      // 看得见的人存在。没有说明时也保留节点：空描述比悬空引用安全。
-      h(
-        'p',
-        { id: 'bz-connector-token-help', className: 'bz-note' },
-        credentialHelp === ''
-          ? '该连接器需要你手动粘贴访问令牌，令牌只保存在本机凭据库。'
-          : credentialHelp,
-      ),
+      url === ''
+        ? null
+        : h(
+            'p',
+            { className: 'bz-confirm__link' },
+            h('a', { href: url, target: '_blank', rel: 'noreferrer noopener' }, url),
+          ),
+      ...fieldNodes,
       h(
         'div',
         { className: 'bz-row' },
@@ -519,7 +601,13 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
   }
   const title =
     phase === 'granted'
-      ? name + ' · 已连接'
+      ? name +
+        ' · ' +
+        (request.providerSide === true
+          ? '已授权'
+          : applied === true
+            ? '已连接'
+            : '已写入配置（待重启）')
       : phase === 'needs-token'
         ? name + ' · 填写凭据'
         : phase === 'failed' || phase === 'aborted'

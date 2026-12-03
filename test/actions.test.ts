@@ -64,7 +64,36 @@ function fakeDeps(overrides: Partial<ActionRunnerDependencies> = {}): FakeDepsRe
     market: { marketSize: async () => 0, categories: async () => [] },
     portal: { available: async () => false },
     bundles: { listLocal: async () => ({ items: [] }) },
-    connectors: {},
+    connectors: {
+      states: async () => ({
+        'bz_doubao-1': {
+          configId: 'bz_doubao-1',
+          source: 'catalog',
+          bound: true,
+          enabled: true,
+          connected: true,
+          connecting: false,
+          pending: false,
+          reason: null,
+          toolCount: 3,
+          tools: ['a', 'b', 'c'],
+          authMode: 'none',
+          credentialReady: true,
+          updatedAt: 0,
+          uiOpen: null,
+        },
+      }),
+      disabledOf: () => new Set<string>(),
+      connectorViews: async () => ({ items: [], total: 0 }),
+      catalog: async () => ({ total: 0, categories: [] }),
+      shared: async () => ({
+        available: false,
+        connections: { size: 0 },
+        byConnector: { keys: () => [] },
+      }),
+      pendingOperations: () => [],
+      stateOf: async () => undefined,
+    },
     settings: { marketMode: 'auto' },
     mnemonState: async () => ({ available: false }),
     getViews: () => ({}),
@@ -96,12 +125,26 @@ test('action=status 只暴露账号的白名单计数，不透出目录与票据
   assert.equal(result.ok, true)
   const data = result.data as {
     accounts: unknown
-    connector: { source: string }
+    connector: {
+      available: boolean
+      configuredCount: number
+      totalCount: number
+      connectedCount: number
+      entries: unknown[]
+    }
+    accountConnector: { source: string }
     market: { mode: string }
     mnemon: unknown
   }
   assert.deepEqual(data.accounts, { count: 2, ownCount: 1, usableCount: 1, pending: 1 })
-  assert.equal(data.connector.source, 'dsh-mcp-connector')
+  // `connector` 必须是宿主连接器实况，而不是 WorkBuddy 账号快照。
+  assert.equal(data.connector.available, true)
+  assert.equal(data.connector.configuredCount, 1)
+  assert.equal(data.connector.totalCount, 1)
+  assert.equal(data.connector.connectedCount, 1)
+  assert.equal(data.connector.entries.length, 1)
+  // 账号快照改名到 accountConnector，语义不再混用。
+  assert.equal(data.accountConnector.source, 'dsh-mcp-connector')
   assert.equal(data.market.mode, 'auto')
   assert.deepEqual(data.mnemon, { available: false })
   const text = JSON.stringify(data)

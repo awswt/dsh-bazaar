@@ -24,6 +24,7 @@ interface DialogRequest {
   serverName?: string
   message?: string
   applied?: boolean
+  providerSide?: boolean
   fallbackToToken?: boolean
   credentialLabel?: string
   credentialHelp?: string
@@ -177,6 +178,21 @@ test('D granted：显示服务名、可关闭，applied=false 时提示重启', 
   assert.equal(tree.hasText('连接器已挂进当前会话'), false)
 })
 
+test('D2 granted + providerSide：标题是「已授权」，明确本机没挂 MCP server', async () => {
+  const ui = await bootDialog()
+  ui.setRequest({
+    phase: 'granted',
+    row: ui.row,
+    applied: false,
+    providerSide: true,
+    message: '已在豆包侧完成授权。',
+  })
+  const tree = ui.render()
+  assert.equal(tree.hasText('QQ邮箱 · 已授权'), true)
+  assert.equal(tree.hasText('QQ邮箱 · 已连接'), false)
+  assert.equal(tree.hasText('该连接器在豆包侧生效，本机没有挂载 MCP server'), true)
+})
+
 test('E failed：给原因与重试入口', async () => {
   const ui = await bootDialog()
   ui.setRequest({
@@ -227,10 +243,16 @@ test('G needs-token：凭据标签与提交入口', async () => {
     row: ui.row,
     credentialLabel: '访问令牌',
     credentialHelp: '粘贴 TDX 开放平台颁发的令牌',
+    authorizeUrl: 'https://openapi.baidu.com/oauth/2.0/authorize?redirect_uri=oob',
   })
   const tree = ui.render()
   assert.equal(tree.hasText('QQ邮箱 · 填写凭据'), true)
   assert.equal(tree.hasText('访问令牌'), true, '凭据标签由服务端下发')
+  assert.equal(
+    tree.hasText('https://openapi.baidu.com/oauth/2.0/authorize?redirect_uri=oob'),
+    true,
+    '百度 OOB 必须把授权链接放在表单上方，用户才能先授权再粘贴 token',
+  )
   const submit = tree.byAttr('data-connector-token-submit', 'qq-mail')
   assert.notEqual(submit, null, '应有「保存并连接」提交按钮')
   assert.notEqual(tree.byAttr('data-connector-cancel', 'qq-mail'), null)

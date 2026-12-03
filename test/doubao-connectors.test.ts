@@ -37,6 +37,7 @@ import {
   serverNameFor,
   type ProvisionedMcpSpec,
 } from '../dist/core/connector-provision.js'
+import { createOAuthSessions } from '../dist/core/oauth-session.js'
 import type { FailEnvelope, PlainObject } from '../dist/types/common.js'
 import { tempDir } from './temp.ts'
 
@@ -78,6 +79,8 @@ interface FakeHttpClient extends DoubaoConnectorsHttp {
 interface FakeProvisionerOptions {
   mounted?: string[]
   applied?: boolean
+  /** 每个 serverName 的工具数；默认 1，模拟正常挂载。 */
+  toolCount?: number | null
 }
 
 type FakeProvisionerCall =
@@ -98,7 +101,11 @@ interface FakeCredentialsHandle extends DoubaoCredentialsChannel {
 interface DomainOfOptions extends FakeHttpOptions {
   provisioner?: DoubaoConnectorProvisioner | null
   credentials?: DoubaoCredentialsChannel | null
+  oauthSessions?: import('../dist/core/oauth-session.js').OAuthSessionStore | null
+  redirectUriFor?: (() => string | null) | null
+  fetchImpl?: typeof globalThis.fetch
   sessionEnabledFor?: SessionEnabledForFn
+  toolWaitMs?: number
 }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -256,24 +263,28 @@ function fakeProvisioner(options: FakeProvisionerOptions = {}): FakeProvisionerH
     },
     async status(ids) {
       return {
-        ok: true,
         mounted: ids.filter((id) => mounted.has(id)),
         missing: ids.filter((id) => mounted.has(id) === false),
       }
     },
+    toolCountFor() {
+      return options.toolCount === undefined ? 1 : options.toolCount
+    },
   }
 }
 
-/** 假凭据通道：只记写入，`configured` 由调用方指定。 */
+/** 假凭据通道：只记写入，`configured` 由调用方指定；写入后要变 true，否则回连会再次发起授权。 */
 function fakeCredentials(options: { configured?: boolean } = {}): FakeCredentialsHandle {
   const writes: Array<{ ref: string; value: unknown }> = []
+  let configured = options.configured === true
   return {
     writes,
     describe() {
-      return { configured: options.configured === true, source: 'memory', writable: true }
+      return { configured, source: 'memory', writable: true }
     },
     write(ref, value) {
       writes.push({ ref, value })
+      configured = true
       return { ok: true }
     },
     read() {
@@ -287,7 +298,11 @@ function domainOf(options: DomainOfOptions = {}) {
     http: fakeHttp(options),
     provisioner: options.provisioner,
     credentials: options.credentials,
+    oauthSessions: options.oauthSessions,
+    redirectUriFor: options.redirectUriFor,
+    fetchImpl: options.fetchImpl,
     sessionEnabledFor: options.sessionEnabledFor,
+    toolWaitMs: options.toolWaitMs,
   })
 }
 
@@ -348,6 +363,7 @@ test('已装条目按 connector_id join 进来，只影响 enabled/authStatus �
   assert.equal(item.enabled, true)
   assert.equal(item.authStatus, 2)
   assert.equal(item.connectStatus, 1)
+  assert.equal(item.providerSideAuthorized, true, 'auth_status=2 是豆包侧已授权的唯一事实')
 })
 
 test('插件上下文透传成 vendor 与 category，缺 vendor_name 时回落 doubao', () => {
@@ -453,7 +469,7 @@ test('旧缓存里残留的云端托管条目也会在读取时被过滤', async
   const cached = [describeConnector(fixtureOf(NOTION), {}), describeConnector(fixtureOf(WECOM), {})]
   writeFileSync(
     path.join(dir, 'connectors.json'),
-    JSON.stringify({ items: cached, savedAt: Date.now() }),
+    JSON.stringify({ items: cached, savedAt: Date.now(), schema: 2 }),
     'utf8',
   )
   const domain = createDoubaoConnectors({
@@ -586,6 +602,191 @@ test('connect 把连接器真的挂进宿主：server name 走 provisioner 派�
   assert.equal('Authorization' in (call.spec.headers ?? {}), false)
 })
 
+test('百度网盘走官方 OOB 授权，粘贴回调 URL 后按 Bearer 挂载并验收工具数', async () => {
+  const provisioner = fakeProvisioner({ toolCount: 4 })
+  const credentials = fakeCredentials()
+  const domain = domainOf({ provisioner, credentials, toolWaitMs: 0 })
+  const asked = asRecord(
+    await domain.connectorAction({ action: 'connect', connectorId: BAIDU_PAN }),
+  )
+  assert.equal(asked.ok, true, String(asked.message))
+  assert.equal(asked.needsFields, true)
+  assert.equal(asked.needsToken, true)
+  assert.equal(asked.providerSide, false)
+  assert.equal(asked.applied, false)
+  assert.equal(provisioner.calls.length, 0, '拿到 token 前不能空挂载 MCP')
+  const authorize = new URL(String(asked.authorizeUrl))
+  assert.equal(authorize.origin, 'https://openapi.baidu.com')
+  assert.equal(authorize.searchParams.get('redirect_uri'), 'oob')
+  assert.equal(authorize.searchParams.get('response_type'), 'token')
+
+  // 用户从百度 OOB 结果页复制整条 URL；适配层要从中提取 access_token，而不是
+  // 把整条 URL 当令牌写进凭据库。
+  const filled = asRecord(
+    await domain.connectorAction({
+      action: 'connect',
+      connectorId: BAIDU_PAN,
+      token:
+        'https://openapi.baidu.com/oauth/2.0/login_success#access_token=baidu-access-token-123&expires_in=3600',
+    }),
+  )
+  assert.equal(filled.ok, true, String(filled.message))
+  assert.equal(filled.done, true)
+  assert.equal(filled.applied, true)
+  assert.equal(filled.toolCount, 4)
+  assert.equal(filled.providerSide, false)
+  assert.equal(credentials.writes.length, 1)
+  assert.equal(credentials.writes[0]?.value, 'baidu-access-token-123')
+
+  const call = provisioner.calls.find(
+    (row): row is Extract<FakeProvisionerCall, { op: 'connect' }> => row.op === 'connect',
+  )
+  assert.ok(call !== undefined, '拿到 token 后必须真正挂载')
+  assert.equal(call.spec.url, 'https://mcp-pan.baidu.com/sse')
+  assert.equal(
+    call.spec.headers?.Authorization,
+    'Bearer ${credential:' + credentials.writes[0]?.ref + '}',
+  )
+})
+
+test('标准 MCP OAuth 适配器：connect 发起本机授权，poll 换令牌后挂载并验收工具', async () => {
+  const provisioner = fakeProvisioner({ toolCount: 3 })
+  const credentials = fakeCredentials()
+  const sessions = createOAuthSessions()
+  const notionUrl = 'https://mcp.notion.com/mcp'
+  const prm = 'https://mcp.notion.com/.well-known/oauth-protected-resource'
+  const issuer = 'https://auth.notion.example'
+  const metadataUrl = issuer + '/.well-known/oauth-authorization-server'
+  const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url === notionUrl) {
+      return new Response('', {
+        status: 401,
+        headers: { 'www-authenticate': `Bearer resource_metadata="${prm}"` },
+      })
+    }
+    if (url === prm) {
+      return new Response(
+        JSON.stringify({
+          resource: notionUrl,
+          authorization_servers: [issuer],
+          scopes_supported: ['read'],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url === metadataUrl) {
+      return new Response(
+        JSON.stringify({
+          issuer,
+          authorization_endpoint: issuer + '/authorize',
+          token_endpoint: issuer + '/token',
+          registration_endpoint: issuer + '/register',
+          code_challenge_methods_supported: ['S256'],
+          token_endpoint_auth_methods_supported: ['none'],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url === issuer + '/register') {
+      return new Response(JSON.stringify({ client_id: 'client-notion' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url === issuer + '/token') {
+      return new Response(
+        JSON.stringify({
+          access_token: 'notion-token',
+          refresh_token: 'notion-refresh',
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+  }
+  const domain = domainOf({
+    provisioner,
+    credentials,
+    oauthSessions: sessions,
+    redirectUriFor: () => 'https://host.example/dsh-bazaar/oauth/callback',
+    fetchImpl,
+    toolWaitMs: 0,
+  })
+  const started = asRecord(await domain.connectorAction({ action: 'connect', connectorId: NOTION }))
+  assert.equal(started.ok, true, String(started.message))
+  assert.equal(started.mode, 'oauth')
+  assert.equal(started.providerSide, false)
+  assert.equal(started.applied, false)
+  assert.match(String(started.authorizeUrl), /auth\.notion\.example\/authorize/)
+  assert.equal(provisioner.calls.length, 0, '标准 OAuth 授权前不空挂载')
+
+  const state = String(started.sessionId)
+  const settled = sessions.settle({ state, code: 'notion-code' })
+  assert.equal(settled.ok, true)
+  const polled = asRecord(
+    await domain.connectorAction({
+      action: 'poll',
+      connectorId: NOTION,
+      authorizeSessionId: state,
+    }),
+  )
+  assert.equal(polled.ok, true, String(polled.message))
+  assert.equal(polled.done, true)
+  assert.equal(polled.success, true)
+  assert.equal(polled.toolCount, 3)
+  assert.equal(credentials.writes.length, 1)
+  assert.equal(credentials.writes[0]?.value, 'notion-token')
+  const call = provisioner.calls.find(
+    (row): row is Extract<FakeProvisionerCall, { op: 'connect' }> => row.op === 'connect',
+  )
+  assert.ok(call !== undefined)
+  assert.equal(
+    call.spec.headers?.Authorization,
+    'Bearer ${credential:' + credentials.writes[0]?.ref + '}',
+  )
+})
+
+test('空挂载（端点接受连接但 0 工具）撤回挂载，oauth 改走豆包侧授权，不谎报已连接', async () => {
+  const provisioner = fakeProvisioner({ toolCount: 0 })
+  const domain = domainOf({
+    provisioner,
+    toolWaitMs: 0,
+    authUrl: 'https://doubao.example/oauth/authorize',
+  })
+  const outcome = asRecord(await domain.connectorAction({ action: 'connect', connectorId: NOTION }))
+  assert.equal(outcome.ok, true, '连接流程本身要成功发起授权：' + String(outcome.message))
+  assert.equal(outcome.action, 'connect')
+  assert.equal(outcome.done, false)
+  assert.equal(outcome.needsAuth, true)
+  assert.equal(outcome.applied, false)
+  assert.equal(outcome.toolCount, 0)
+  assert.equal(outcome.mode, 'manual')
+  assert.equal(outcome.authorizeUrl, 'https://doubao.example/oauth/authorize')
+  assert.equal(outcome.providerSide, true)
+  const disconnect = provisioner.calls.find(
+    (row): row is Extract<FakeProvisionerCall, { op: 'disconnect' }> => row.op === 'disconnect',
+  )
+  assert.notEqual(disconnect, undefined, '空挂载必须撤回，不能留在宿主里')
+  assert.equal(disconnect?.id, entryIdFor('doubao', NOTION))
+})
+
+test('有工具时不撤回挂载：已连接 + 工具数如实返回', async () => {
+  const provisioner = fakeProvisioner({ toolCount: 3 })
+  const domain = domainOf({ provisioner, toolWaitMs: 0 })
+  const outcome = asRecord(await domain.connectorAction({ action: 'connect', connectorId: NOTION }))
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.done, true)
+  assert.equal(outcome.applied, true)
+  assert.equal(outcome.toolCount, 3)
+  assert.equal(outcome.message, '已连接，连接器已挂进本会话（3 个工具）。')
+  assert.equal(
+    provisioner.calls.some((row) => row.op === 'disconnect'),
+    false,
+    '正常挂载不能被撤回',
+  )
+})
 test('云端托管条目被查询层过滤后，直接 action 也找不到它', async () => {
   const provisioner = fakeProvisioner()
   const domain = domainOf({ provisioner })
@@ -664,6 +865,20 @@ test('需要令牌的连接器先返 needsToken 让面板弹表单，填完才�
           },
         ],
       ],
+      detail: {
+        connector: {
+          ...apiKeyConnector,
+          auth_fields: [
+            {
+              key: 'api_key',
+              label: 'API Key',
+              required: true,
+              type: 'secret',
+              placeholder: '输入 API Key',
+            },
+          ],
+        },
+      },
     }),
     provisioner,
     credentials,
@@ -674,7 +889,7 @@ test('需要令牌的连接器先返 needsToken 让面板弹表单，填完才�
   assert.equal(ask.ok, true)
   assert.equal(ask.needsToken, true)
   assert.equal(ask.done, false)
-  assert.equal(ask.credentialLabel, '访问令牌')
+  assert.equal(ask.credentialLabel, 'API Key')
   assert.equal(credentials.writes.length, 0, '没填令牌就不该写凭据')
 
   const filled = asRecord(
@@ -694,9 +909,81 @@ test('需要令牌的连接器先返 needsToken 让面板弹表单，填完才�
     (row): row is Extract<FakeProvisionerCall, { op: 'connect' }> => row.op === 'connect',
   )
   assert.ok(call !== undefined)
-  // 令牌必须走凭据模板，不能明文进 patch。
-  assert.equal(call.spec.headers?.Authorization, 'Bearer ${credential:' + firstWrite.ref + '}')
+  // 令牌必须走凭据模板，不能明文进 patch。字段名是 `api_key` 时按同名 header 发送。
+  assert.equal(call.spec.headers?.api_key, '${credential:' + firstWrite.ref + '}')
+  assert.equal(call.spec.headers?.Authorization, undefined)
   assert.equal(call.spec.expandTemplates, true)
+})
+
+test('本机 stdio 连接器：多字段写独立凭据并以 env 模板挂载', async () => {
+  const provisioner = fakeProvisioner({ toolCount: 2 })
+  const credentials = fakeCredentials()
+  const stdioConnector: RawConnectorFixture = {
+    connector_id: 'stdio-mail',
+    display_name: '本机邮箱',
+    type: 1,
+    auth_type: 1,
+    auth_fields: [
+      { key: 'EMAIL_USER', label: '邮箱地址', required: true, type: 'text' },
+      { key: 'EMAIL_PASSWORD', label: '邮箱授权码', required: true, type: 'secret' },
+    ],
+    mcp_config: {
+      transport_type: 3,
+      stdio_config: {
+        command: 'npx',
+        params: ['-y', 'email-mcp-pro'],
+        env: { REGION: 'cn' },
+      },
+    },
+  }
+  const scoped = createDoubaoConnectors({
+    http: fakeHttp({
+      pages: [
+        [
+          {
+            plugin_id: 'p1',
+            display_name: '办公',
+            vendor_name: 'doubao',
+            connectors: [stdioConnector],
+          },
+        ],
+      ],
+    }),
+    provisioner,
+    credentials,
+    toolWaitMs: 0,
+  })
+  const ask = asRecord(
+    await scoped.connectorAction({ action: 'connect', connectorId: 'stdio-mail' }),
+  )
+  assert.equal(ask.ok, true)
+  assert.equal(ask.needsFields, true)
+  assert.equal(ask.needsToken, false)
+  assert.equal(Array.isArray(ask.fields), true)
+  assert.equal((ask.fields as unknown[]).length, 2)
+  assert.equal(credentials.writes.length, 0)
+
+  const filled = asRecord(
+    await scoped.connectorAction({
+      action: 'connect',
+      connectorId: 'stdio-mail',
+      values: { EMAIL_USER: 'me@example.com', EMAIL_PASSWORD: 'auth-code' },
+    }),
+  )
+  assert.equal(filled.ok, true, String(filled.message))
+  assert.equal(filled.done, true)
+  assert.equal(credentials.writes.length, 2)
+  const call = provisioner.calls.find(
+    (row): row is Extract<FakeProvisionerCall, { op: 'connect' }> => row.op === 'connect',
+  )
+  assert.ok(call !== undefined)
+  assert.equal(call.spec.transport, 'stdio')
+  assert.equal(call.spec.command, 'npx')
+  assert.deepEqual(call.spec.args, ['-y', 'email-mcp-pro'])
+  assert.equal(call.spec.env?.REGION, 'cn')
+  assert.match(String(call.spec.env?.EMAIL_USER), /^\$\{credential:.*_EMAIL_USER\}$/)
+  assert.match(String(call.spec.env?.EMAIL_PASSWORD), /^\$\{credential:.*_EMAIL_PASSWORD\}$/)
+  assert.equal(call.spec.headers?.Authorization, undefined)
 })
 
 test('disconnect 把连接器从宿主摘掉，enable/disable 只在已挂载时生效', async () => {
