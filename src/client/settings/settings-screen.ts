@@ -23,6 +23,7 @@ import {
   type SettingsPaneState,
   type SettingsProvider,
 } from './provider-blocks.ts'
+import { ThirdPartyMarketsBlock } from './third-party-markets-block.ts'
 
 export interface VersionUpdateBlockProps {
   onNotice?: (text: string, kind?: string) => void
@@ -543,10 +544,10 @@ export function SettingsScreen(props: SettingsScreenProps): React.ReactElement {
             const providerId = currentProvider.id
             setConfirm({
               title: '清除连接器授权',
-              body: '将移除该连接器的授权记录，其工具随即不可用；需要时须重新授权。',
-              confirmLabel: '移除授权',
+              body: '将断开该连接器并从本机清除令牌；其它会话也会立即失去这组工具，需要时须重新授权。',
+              confirmLabel: '清除授权',
               action: 'revoke',
-              run: () => actions.runConnectorAction(providerId, item, 'remove'),
+              run: () => actions.runConnectorAction(providerId, item, 'disconnect'),
             })
           },
           onRetry: () => {
@@ -562,6 +563,7 @@ export function SettingsScreen(props: SettingsScreenProps): React.ReactElement {
             void reloadConnectors(currentProvider.id)
           },
         }),
+    h(ThirdPartyMarketsBlock, { onNotice: showNotice }),
     h(Notice, { notice }),
     h(ConnectorAuthDialog, {
       request:

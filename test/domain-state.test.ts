@@ -32,6 +32,7 @@ interface DomainStateSnapshot {
 interface DomainStateInternals {
   domainState: (phase: string, patch?: Record<string, unknown>) => DomainStateSnapshot
   mergeDomainGroups: (previous: unknown, incoming: unknown) => DomainGroupLike[]
+  rowsOf: (kind: string, domain: unknown) => Array<{ id: string; description: string }>
 }
 
 async function boot(): Promise<DomainStateInternals> {
@@ -127,4 +128,25 @@ test('mergeDomainGroups 按 providerId 定位、按 slug||id 去重条目', asyn
 
   // 非数组输入退化成空数组而不是抛错：调用点拿的是网络回来的字段。
   assert.deepEqual(mergeDomainGroups(undefined, undefined), [])
+})
+
+test('连接器行没有 description 时退回 summary，不再把有简介的条目显示成无描述', async () => {
+  const { rowsOf } = await boot()
+  const rows = rowsOf('connector', {
+    groups: [
+      {
+        providerId: 'doubao',
+        displayName: '豆包',
+        status: 'ok',
+        items: [
+          { id: 'baidu', name: '百度网盘', summary: '百度网盘 MCP 的简介' },
+          { id: 'empty', name: '没有简介', description: '   ' },
+        ],
+      },
+    ],
+  })
+  assert.equal(rows[0]?.description, '百度网盘 MCP 的简介')
+  // 反向控制：真正没有描述的条目仍然是空串，交给上层过滤，不能被 summary
+  // 的回退逻辑误填成名称。
+  assert.equal(rows[1]?.description, '')
 })

@@ -4,6 +4,8 @@
  * 与具体上游实现零耦合：分类、市场概览、连接器远端目录与本地专家包全部经通用
  * `deps.marketCatalog` 契约获取，不再持有任何特定上游的私有服务引用。
  */
+import path from 'node:path'
+
 import type { Disposer, PlainObject } from '../types/common.js'
 import type {
   HostContext,
@@ -27,7 +29,12 @@ import {
   sessionIdOf,
 } from './http.js'
 import { type OAuthSessionStore, handleCallbackRequest } from './oauth-session.js'
-import { listInstalledSkills, uninstallSkill, type InstalledSkillEntry } from './skill-install.js'
+import { uninstallSkill } from './skill-install.js'
+import {
+  THIRD_PARTY_PROVIDER_ID,
+  type ThirdPartyMarketKind,
+  type ThirdPartyMarketService,
+} from './third-party-markets.js'
 import { clampPage, clampPageSize, messageOf } from './util.js'
 import {
   type ExpertGroupLike,
@@ -69,6 +76,7 @@ export const ROUTES = {
   update: `${PREFIX}/update`,
   updateAction: `${PREFIX}/update/action`,
   oauthCallback: `${PREFIX}/oauth/callback`,
+  thirdPartyMarkets: `${PREFIX}/third-party-markets`,
 } as const
 
 export interface MarketCatalogAdapter {
@@ -81,11 +89,41 @@ export interface MarketCatalogAdapter {
     pageSize?: number
   }) => Promise<{ items: PlainObject[]; total: number; hasMore?: boolean; source?: string }>
   listLocalExperts?: () => Promise<LocalExpertItem[]>
+  thirdParty?: ThirdPartyMarketService
 }
 
 export interface WebUiSessionLike {
   getAgent?: (sessionId: string) => { session?: { header?: { cwd?: string } } } | undefined
   panelState: (sessionId: string) => Promise<object>
+  skillsCacheDir?: (providerId: string) => string | undefined
+  listMarketSkills?: (sessionId: string) => Promise<
+    Array<{
+      slug: string
+      providerId: string
+      skillId?: string
+      name: string
+      displayName: string
+      description: string
+      path: string
+    }>
+  >
+  enableMarketSkill?: (
+    sessionId: string,
+    providerId: string,
+    input: {
+      slug: string
+      skillId?: string
+      name?: string
+      displayName?: string
+      description?: string
+      path: string
+    },
+  ) => Promise<unknown>
+  disableMarketSkill?: (
+    sessionId: string,
+    providerId: string | undefined,
+    slug: string,
+  ) => Promise<{ removed: boolean; slug: string; providerId: string | null }>
   selectExpert: (
     sessionId: string,
     expertId: string,
@@ -124,7 +162,14 @@ export interface WebUiConnectorsControllerLike {
   stateOf: (id: string, sessionId?: string) => Promise<PlainObject | undefined>
   disabledOf: (sessionId?: string) => Iterable<string>
   disabledOfPersisted?: (sessionId?: string) => Promise<string[]>
+  enabledOfPersisted?: (sessionId?: string) => Promise<string[]>
   setSession: (sessionId: string, ids: unknown) => string[]
+  setSessionConnectorEnabled?: (
+    sessionId: string,
+    connectorId: string,
+    enabled: boolean,
+    serverName?: string,
+  ) => Promise<{ enabled: string[]; disabled: string[] }>
   pendingOperations: () => string[]
   recordUiOpen?: (
     id: string,
@@ -268,26 +313,49 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
           }
         }
 
-        const catalogSummary = async (): Promise<{ count: number; source: string }> => {
+        // 面板壳每次都问一次远端目录总数；WorkBuddy 门户单次要 0.5~0.9s，
+        // 而总数只在安装/卸载连接器插件时变化。缓存 30s，避免每次 /state 都等门户。
+        let catalogSummaryCache: { at: number; count: number; source: string } | undefined
+
+        const catalogSummary = async (
+          fresh = false,
+        ): Promise<{ count: number; source: string }> => {
+          if (
+            fresh !== true &&
+            catalogSummaryCache !== undefined &&
+            Date.now() - catalogSummaryCache.at < 30 * 1000
+          ) {
+            return {
+              count: catalogSummaryCache.count,
+              source: catalogSummaryCache.source,
+            }
+          }
+          let answered: { count: number; source: string }
           try {
             if (typeof deps.marketCatalog?.listConnectors === 'function') {
               const catalog = await deps.marketCatalog.listConnectors({ page: 1, pageSize: 1 })
-              return { count: catalog.total, source: catalog.source ?? 'workbuddy' }
+              answered = { count: catalog.total, source: catalog.source ?? 'workbuddy' }
+            } else {
+              throw new Error('no remote catalog')
             }
-            throw new Error('no remote catalog')
           } catch {
             try {
               const controller = deps.connectors
-              if (controller === undefined) return { count: 0, source: 'none' }
-              const local = await controller.catalog()
-              return { count: local.total, source: 'local' }
+              if (controller === undefined) {
+                answered = { count: 0, source: 'none' }
+              } else {
+                const local = await controller.catalog()
+                answered = { count: local.total, source: 'local' }
+              }
             } catch {
-              return { count: 0, source: 'none' }
+              answered = { count: 0, source: 'none' }
             }
           }
+          catalogSummaryCache = { at: Date.now(), ...answered }
+          return answered
         }
 
-        const connectorSummary = async (sessionId: string): Promise<PlainObject> => {
+        const connectorSummary = async (sessionId: string, fresh = false): Promise<PlainObject> => {
           const controller = deps.connectors
           if (controller === undefined) {
             return {
@@ -303,15 +371,21 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             Promise.resolve()
               .then(() => controller.connectorViews())
               .catch(() => ({ items: [] as PlainObject[], total: 0 })),
-            catalogSummary(),
+            catalogSummary(fresh),
             Promise.resolve()
               .then(() => controller.states?.(sessionId))
               .catch(() => ({}) as Record<string, PlainObject>),
           ])
           const states = Object.values(stateMap ?? {})
+          const [disabledIds, enabledIds] = await Promise.all([
+            controller.disabledOfPersisted?.(sessionId) ??
+              Promise.resolve([...controller.disabledOf(sessionId)]),
+            controller.enabledOfPersisted?.(sessionId) ?? Promise.resolve([]),
+          ])
           return {
-            disabled: await (controller.disabledOfPersisted?.(sessionId) ??
-              Promise.resolve([...controller.disabledOf(sessionId)])),
+            disabled: disabledIds,
+            enabled: enabledIds,
+            enabledCount: enabledIds.length,
             pluginCount: plugins.total ?? plugins.items.length,
             catalogCount: catalogInfo.count,
             catalogSource: catalogInfo.source,
@@ -320,7 +394,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
           }
         }
 
-        const panelState = async (sessionId: string): Promise<PlainObject> => {
+        const panelState = async (sessionId: string, fresh = false): Promise<PlainObject> => {
           const state = await deps.sessions.panelState(sessionId)
           const [
             items,
@@ -342,18 +416,20 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             deps.connector !== undefined
               ? deps.connector.status().catch(() => undefined)
               : Promise.resolve(undefined),
-            connectorSummary(sessionId),
+            connectorSummary(sessionId, fresh),
             mnemonState(),
             providerSummary(sessionId),
-            // 胶囊上的「已安装技能数」过去要等用户点开技能浮层、加载市场域后才知道；
-            // 这里在 /state 里顺带把本地已装技能数算出来，首屏与切会话都能直接显示。
-            listInstalledSkills(workspaceOf(sessionId)).catch((): InstalledSkillEntry[] => []),
+            // 胶囊上的「已启用技能数」严格来自当前会话自己的市场技能清单，
+            // 绝不扫描全局工作区 `.dsh/skills/`，保证新会话初始为 0、跨会话零串扰。
+            typeof deps.sessions.listMarketSkills === 'function'
+              ? deps.sessions.listMarketSkills(sessionId).catch(() => [])
+              : Promise.resolve([]),
           ])
           const activeProviderIds = new Set(
             (state as { activeProviders?: readonly string[] }).activeProviders ?? [],
           )
           const installedSkillCount = installedSkills.filter(
-            (skill) => skill.providerId !== null && activeProviderIds.has(skill.providerId),
+            (skill) => activeProviderIds.size === 0 || activeProviderIds.has(skill.providerId),
           ).length
           return {
             ...state,
@@ -386,8 +462,12 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
           }
         }
 
-        const sendPanelState = async (response: HttpResponse, sessionId: string): Promise<void> => {
-          send(response, 200, { ok: true, state: await panelState(sessionId) })
+        const sendPanelState = async (
+          response: HttpResponse,
+          sessionId: string,
+          fresh = false,
+        ): Promise<void> => {
+          send(response, 200, { ok: true, state: await panelState(sessionId, fresh) })
         }
 
         const readPostedBody = async (
@@ -424,7 +504,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             const url = new URL(request.url ?? '/', 'http://localhost')
             const sessionId = requireSessionId(response, url.searchParams.get('sessionId'))
             if (sessionId === undefined) return
-            await sendPanelState(response, sessionId)
+            await sendPanelState(response, sessionId, url.searchParams.get('fresh') === '1')
           }),
         })
 
@@ -538,11 +618,87 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             }
             const sessionId = requireSessionId(response, body.sessionId)
             if (sessionId === undefined) return
+            const connectorId = text(body.connectorId ?? body.id).trim()
+            if (
+              connectorId !== '' &&
+              typeof body.enabled === 'boolean' &&
+              typeof controller.setSessionConnectorEnabled === 'function'
+            ) {
+              const source = text(body.source).trim()
+              const providerId = text(body.providerId ?? body.provider).trim()
+              let serverName = text(body.serverName).trim() || undefined
+              if (source === 'plugin') {
+                const current = new Set(
+                  await (controller.disabledOfPersisted?.(sessionId) ??
+                    Promise.resolve([...controller.disabledOf(sessionId)])),
+                )
+                if (body.enabled) current.delete(connectorId)
+                else current.add(connectorId)
+                const appliedIds = controller.setSession(sessionId, [...current])
+                send(response, 200, {
+                  ok: true,
+                  disabled: appliedIds,
+                  enabled: await (controller.enabledOfPersisted?.(sessionId) ??
+                    Promise.resolve([])),
+                  state: await panelState(sessionId, true),
+                })
+                return
+              }
+              // 已有凭据但当前尚未挂载的市场连接器：启用时静默复用已有凭据热挂载，无需重新授权。
+              if (body.enabled === true && body.autoConnect === true && providerId !== '') {
+                const views = viewsOf()
+                if (views !== undefined) {
+                  const connected = await views.connectorAction({
+                    providerId,
+                    action: 'connect',
+                    id: connectorId,
+                    sessionId,
+                  })
+                  if (connected.ok === false) {
+                    sendFailure(response, connected)
+                    return
+                  }
+                  if (
+                    connected.done === false ||
+                    connected.applied === false ||
+                    connected.failed === true ||
+                    connected.needsToken === true ||
+                    connected.needsFields === true ||
+                    connected.needsAuth === true
+                  ) {
+                    send(response, 409, {
+                      ...connected,
+                      ok: false,
+                      error:
+                        text(connected.message) ||
+                        '连接器尚未完成挂载，请先重新授权或补全凭据后再启用',
+                    })
+                    return
+                  }
+                  if (typeof connected.serverName === 'string' && connected.serverName !== '') {
+                    serverName = connected.serverName
+                  }
+                }
+              }
+              const updated = await controller.setSessionConnectorEnabled(
+                sessionId,
+                connectorId,
+                body.enabled,
+                serverName,
+              )
+              send(response, 200, {
+                ok: true,
+                disabled: updated.disabled,
+                enabled: updated.enabled,
+                state: await panelState(sessionId, true),
+              })
+              return
+            }
             const appliedIds = controller.setSession(sessionId, body.disabled)
             send(response, 200, {
               ok: true,
               disabled: appliedIds,
-              state: await panelState(sessionId),
+              state: await panelState(sessionId, true),
             })
           }),
         })
@@ -745,6 +901,90 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
 
         register({
           kind: 'exact',
+          path: ROUTES.thirdPartyMarkets,
+          handler: handle(async (request, response) => {
+            const thirdParty = deps.marketCatalog?.thirdParty
+            if (thirdParty === undefined) {
+              send(response, 503, { ok: false, error: '第三方市场配置服务不可用' })
+              return
+            }
+            const method = (request.method ?? 'GET').toUpperCase()
+            if (method === 'GET') {
+              const url = new URL(request.url ?? '/', 'http://localhost')
+              const rawKind = text(url.searchParams.get('kind')).trim()
+              const kind =
+                rawKind === 'skill' || rawKind === 'expert' || rawKind === 'connector'
+                  ? (rawKind as ThirdPartyMarketKind)
+                  : undefined
+              const refresh = url.searchParams.get('refresh') === '1'
+              const markets = await thirdParty.listSources({ kind, refresh })
+              send(response, 200, { ok: true, markets })
+              return
+            }
+            const body = await readPostedBody(request, response)
+            if (body === undefined) return
+            const action = text(body.action).trim()
+            const rawKind = text(body.kind).trim()
+            const kind =
+              rawKind === 'skill' || rawKind === 'expert' || rawKind === 'connector'
+                ? (rawKind as ThirdPartyMarketKind)
+                : undefined
+            if (action === 'refresh') {
+              const markets = await thirdParty.listSources({ kind, refresh: true })
+              send(response, 200, { ok: true, markets })
+              return
+            }
+            if (kind === undefined) {
+              send(response, 400, { ok: false, error: 'kind must be skill | expert | connector' })
+              return
+            }
+            if (action === 'add') {
+              const outcome = await thirdParty.addSource({
+                kind,
+                url: text(body.url).trim(),
+                name: text(body.name).trim() || undefined,
+              })
+              if (outcome.ok === false) {
+                send(response, 400, { ok: false, error: outcome.error })
+                return
+              }
+              const markets = await thirdParty.listSources({ kind, refresh: kind === 'skill' })
+              send(response, 200, { ok: true, source: outcome.source, markets })
+              return
+            }
+            if (action === 'toggle') {
+              const outcome = await thirdParty.toggleSource({
+                kind,
+                id: text(body.id).trim(),
+                enabled: body.enabled !== false,
+              })
+              if (outcome.ok === false) {
+                send(response, 400, { ok: false, error: outcome.error })
+                return
+              }
+              const markets = await thirdParty.listSources({ kind })
+              send(response, 200, { ok: true, source: outcome.source, markets })
+              return
+            }
+            if (action === 'remove') {
+              const outcome = await thirdParty.removeSource({
+                kind,
+                id: text(body.id).trim(),
+              })
+              if (outcome.ok === false) {
+                send(response, 400, { ok: false, error: outcome.error })
+                return
+              }
+              const markets = await thirdParty.listSources({ kind })
+              send(response, 200, { ok: true, removed: outcome.removed, markets })
+              return
+            }
+            send(response, 400, { ok: false, error: `unknown action: ${action}` })
+          }),
+        })
+
+        register({
+          kind: 'exact',
           path: ROUTES.skillMarket,
           handler: handle(async (request, response) => {
             if (!requireMethod(request, response, 'GET')) return
@@ -756,38 +996,80 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               send(response, 503, { ok: false, error: 'skill market views are unavailable' })
               return
             }
-            const grouped = await views.listSkills({
-              sessionId,
-              providers: providerParam === '' ? undefined : [providerParam],
-              query: text(url.searchParams.get('query')).trim(),
-              page: intParam(url, 'page'),
-              pageSize: intParam(url, 'pageSize'),
-            })
-            if (grouped.ok !== true) {
+            const query = text(url.searchParams.get('query')).trim()
+            const categoryId = text(url.searchParams.get('categoryId')).trim()
+            const refresh = url.searchParams.get('refresh') === '1'
+            const thirdParty = deps.marketCatalog?.thirdParty
+            const [grouped, thirdPartyResult] = await Promise.all([
+              views.listSkills({
+                sessionId,
+                providers: providerParam === '' ? undefined : [providerParam],
+                query,
+                page: intParam(url, 'page'),
+                pageSize: intParam(url, 'pageSize'),
+              }),
+              categoryId === 'skillMarket' && providerParam === '' && thirdParty !== undefined
+                ? thirdParty.querySkills({ query, refresh }).catch((error: unknown) => {
+                    ctx.logger?.warn?.(
+                      'bazaar: third-party skill market query failed: %s',
+                      String(error),
+                    )
+                    return null
+                  })
+                : Promise.resolve(null),
+            ])
+            if (grouped.ok !== true && thirdPartyResult === null) {
               sendFailure(response, grouped)
               return
             }
             const workspace = workspaceOf(sessionId)
-            let installed: Array<{ slug: string; providerId?: string | null }> = []
-            try {
-              installed = await listInstalledSkills(workspace)
-            } catch (error) {
-              ctx.logger?.warn?.('bazaar: cannot list installed skills: %s', String(error))
+            let sessionSkills: Array<{ slug: string; providerId: string }> = []
+            if (sessionId !== undefined && typeof deps.sessions.listMarketSkills === 'function') {
+              try {
+                sessionSkills = await deps.sessions.listMarketSkills(sessionId)
+              } catch (error) {
+                ctx.logger?.warn?.('bazaar: cannot list session market skills: %s', String(error))
+              }
             }
-            const installedBy = new Map(
-              installed.map((skill) => [skill.slug, skill.providerId ?? null]),
+            const installedPairs = new Set(
+              sessionSkills.map((skill) => `${skill.providerId}\u0000${skill.slug}`),
             )
-            const rawGroups = Array.isArray(grouped.groups)
-              ? (grouped.groups as ExpertGroupLike[])
-              : []
+            const installedBySlug = new Map<string, string>()
+            for (const skill of sessionSkills) {
+              if (!installedBySlug.has(skill.slug))
+                installedBySlug.set(skill.slug, skill.providerId)
+            }
+            const providerGroups =
+              grouped.ok === true && Array.isArray(grouped.groups)
+                ? (grouped.groups as ExpertGroupLike[])
+                : []
+            const thirdPartyGroups: ExpertGroupLike[] =
+              thirdPartyResult !== null
+                ? thirdPartyResult.groups.map((group) => ({
+                    providerId: group.providerId,
+                    displayName: group.displayName,
+                    status: group.status,
+                    message: group.message,
+                    total: group.total,
+                    matchedTotal: group.matchedTotal,
+                    hasMore: group.hasMore,
+                    items: group.items,
+                  }))
+                : []
+            const rawGroups = [...thirdPartyGroups, ...providerGroups]
             const groups = rawGroups.map((group) => ({
               ...group,
-              items: group.items.map((item) => ({
-                ...item,
-                installed: typeof item.slug === 'string' ? installedBy.has(item.slug) : false,
-                installedBy:
-                  typeof item.slug === 'string' ? (installedBy.get(item.slug) ?? null) : null,
-              })),
+              items: group.items.map((item) => {
+                const slug = typeof item.slug === 'string' ? item.slug : ''
+                const owner = slug === '' ? null : (installedBySlug.get(slug) ?? null)
+                const matchedSelf =
+                  slug !== '' && installedPairs.has(`${group.providerId}\u0000${slug}`)
+                return {
+                  ...item,
+                  installed: matchedSelf,
+                  installedBy: matchedSelf ? group.providerId : owner,
+                }
+              }),
             }))
             const items = groups.flatMap((group) => group.items)
             send(response, 200, {
@@ -795,12 +1077,12 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               groups,
               items,
               total: items.length,
-              activeProviders: grouped.activeProviders,
-              page: grouped.page,
-              pageSize: grouped.pageSize,
+              activeProviders: grouped.ok === true ? grouped.activeProviders : [],
+              page: grouped.ok === true ? grouped.page : 1,
+              pageSize: grouped.ok === true ? grouped.pageSize : items.length,
               hasMore: groups.some((group) => group.hasMore === true),
               workspace,
-              installed: installed.map((skill) => skill.slug),
+              installed: sessionSkills.map((skill) => skill.slug),
             })
           }),
         })
@@ -824,6 +1106,42 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               return
             }
             const explicit = text(body.providerId ?? body.provider).trim()
+            if (explicit === THIRD_PARTY_PROVIDER_ID || skillId.startsWith('tp:')) {
+              const thirdParty = deps.marketCatalog?.thirdParty
+              if (thirdParty === undefined) {
+                send(response, 503, { ok: false, error: '第三方技能市场服务不可用' })
+                return
+              }
+              const targetRoot =
+                (typeof deps.sessions.skillsCacheDir === 'function'
+                  ? deps.sessions.skillsCacheDir(THIRD_PARTY_PROVIDER_ID)
+                  : undefined) ?? path.join(workspace, '.dsh', 'skills')
+              const installed = await thirdParty.installSkill({ skillId, targetRoot })
+              if (installed.ok === false) {
+                send(response, 400, { ok: false, error: installed.error, message: installed.error })
+                return
+              }
+              if (
+                sessionId !== undefined &&
+                typeof deps.sessions.enableMarketSkill === 'function'
+              ) {
+                await deps.sessions.enableMarketSkill(sessionId, THIRD_PARTY_PROVIDER_ID, {
+                  slug: installed.slug,
+                  skillId,
+                  name: installed.name,
+                  displayName: installed.displayName,
+                  description: installed.description,
+                  path: installed.installedPath,
+                })
+              }
+              send(response, 200, {
+                ...installed,
+                providerId: THIRD_PARTY_PROVIDER_ID,
+                ok: true,
+                sessionScoped: sessionId !== undefined,
+              })
+              return
+            }
             let providerId = explicit === '' ? undefined : explicit
             if (providerId === undefined) {
               const active = activeOf()
@@ -840,10 +1158,15 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               }
               providerId = resolved.providerId
             }
+            const skillsRootDir =
+              typeof deps.sessions.skillsCacheDir === 'function'
+                ? deps.sessions.skillsCacheDir(providerId)
+                : undefined
             const result = await views.installSkill({
               providerId,
               skillId,
               workspace,
+              ...(skillsRootDir !== undefined ? { skillsRootDir } : {}),
               force: body.force === true,
             })
             if (result.ok !== true) {
@@ -857,13 +1180,42 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               sendFailure(response, result)
               return
             }
+            const installedObj =
+              result.installed !== null &&
+              typeof result.installed === 'object' &&
+              !Array.isArray(result.installed)
+                ? (result.installed as PlainObject)
+                : undefined
+            const installedSlug = text(result.slug ?? installedObj?.slug).trim()
+            const installedPath = text(result.installedPath ?? installedObj?.path).trim()
+            if (
+              sessionId !== undefined &&
+              installedSlug !== '' &&
+              installedPath !== '' &&
+              typeof deps.sessions.enableMarketSkill === 'function'
+            ) {
+              await deps.sessions.enableMarketSkill(sessionId, providerId, {
+                slug: installedSlug,
+                skillId,
+                name: text(installedObj?.name ?? body.name ?? installedSlug),
+                displayName: text(
+                  installedObj?.displayName ?? body.displayName ?? body.name ?? installedSlug,
+                ),
+                description: text(installedObj?.description ?? body.description),
+                path: installedPath,
+              })
+            }
             ctx.logger?.info?.(
-              'bazaar: installed skill %s -> %s (%d files)',
-              result.slug,
-              result.installedPath,
-              Array.isArray(result.files) ? result.files.length : 0,
+              'bazaar: enabled session skill %s -> %s (session=%s)',
+              installedSlug,
+              installedPath,
+              sessionId ?? 'global',
             )
-            send(response, 200, { ...result, ok: true })
+            send(response, 200, {
+              ...result,
+              ok: true,
+              sessionScoped: sessionId !== undefined,
+            })
           }),
         })
 
@@ -896,6 +1248,23 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
                 return
               }
               providerId = resolved.providerId
+            }
+            if (sessionId !== undefined && typeof deps.sessions.disableMarketSkill === 'function') {
+              const disabled = await deps.sessions.disableMarketSkill(sessionId, providerId, slug)
+              ctx.logger?.info?.(
+                'bazaar: disabled session skill %s (session=%s removed=%s)',
+                disabled.slug,
+                sessionId,
+                String(disabled.removed),
+              )
+              send(response, 200, {
+                ok: true,
+                removed: disabled.removed,
+                slug: disabled.slug,
+                providerId: disabled.providerId,
+                sessionScoped: true,
+              })
+              return
             }
             let result: PlainObject
             try {
@@ -1039,7 +1408,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               }
               throw error
             }
-            await sendPanelState(response, sessionId)
+            await sendPanelState(response, sessionId, true)
           }),
         })
 
@@ -1086,7 +1455,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
               }
               throw error
             }
-            await sendPanelState(response, sessionId)
+            await sendPanelState(response, sessionId, true)
           }),
         })
 
@@ -1099,7 +1468,7 @@ export function registerWebUi(ctx: HostContext | null | undefined, deps: WebUiDe
             const sessionId = requireSessionId(response, body.sessionId)
             if (sessionId === undefined) return
             await deps.sessions.clear(sessionId, { keepActive: true })
-            await sendPanelState(response, sessionId)
+            await sendPanelState(response, sessionId, true)
           }),
         })
 

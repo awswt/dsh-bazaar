@@ -39,7 +39,8 @@ import {
   type SessionPluginExpertEntry,
   type SessionPluginReadyHandle,
 } from './session-plugin.js'
-import type { ExpertSkillItem, GlobalSkillsRegistry } from './skill-providers.js'
+import type { ExpertSkillItem, GlobalSkillsRegistry, MarketSkillRef } from './skill-providers.js'
+import { THIRD_PARTY_PROVIDER_ID } from './third-party-markets.js'
 import { ensureDir, messageOf, nowIso, readJson, sha256, writeJsonAtomic } from './util.js'
 
 const SCHEMA_VERSION = 3 as const
@@ -57,6 +58,17 @@ export interface SessionSkillPartition {
   expertNames: string[]
 }
 
+export interface SessionMarketSkillRef {
+  slug: string
+  providerId: string
+  skillId?: string
+  name: string
+  displayName: string
+  description: string
+  path: string
+  installedAt: string
+}
+
 export interface SessionState {
   schemaVersion: typeof SCHEMA_VERSION
   sessionId: string
@@ -64,6 +76,9 @@ export interface SessionState {
   activeProviders: string[]
   experts: Record<string, SessionExpertRef>
   skills: Record<string, SessionSkillPartition>
+  marketSkills: Record<string, SessionMarketSkillRef[]>
+  enabledConnectors: string[]
+  enabledConnectorServers: Record<string, string>
   disabledConnectors: string[]
   updatedAt: string
 }
@@ -210,6 +225,7 @@ export interface SessionView {
   expert: SessionExpertView | null
   skills: SessionSkillPartition
   skillsByProvider: SessionSkillsByProviderView[]
+  marketSkills: SessionMarketSkillRef[]
   skillCount: number
   warning: string | null
   warnings: SessionWarning[]
@@ -324,6 +340,72 @@ function normalizeExpertsMap(value: unknown): Record<string, SessionExpertRef> {
   return experts
 }
 
+function normalizeMarketSkillsMap(value: unknown): Record<string, SessionMarketSkillRef[]> {
+  const source: PlainObject = isPlainRecord(value) ? value : {}
+  const map: Record<string, SessionMarketSkillRef[]> = {}
+  for (const [providerId, rawList] of Object.entries(source)) {
+    if (!isProviderId(providerId) || !Array.isArray(rawList)) continue
+    const dedup = new Map<string, SessionMarketSkillRef>()
+    for (const entry of rawList) {
+      if (!isPlainRecord(entry)) continue
+      const slug = typeof entry.slug === 'string' ? entry.slug.trim() : ''
+      const skillPath = typeof entry.path === 'string' ? entry.path.trim() : ''
+      if (slug === '' || skillPath === '') continue
+      const name =
+        typeof entry.name === 'string' && entry.name.trim() !== '' ? entry.name.trim() : slug
+      const displayName =
+        typeof entry.displayName === 'string' && entry.displayName.trim() !== ''
+          ? entry.displayName.trim()
+          : name
+      dedup.set(slug, {
+        slug,
+        providerId,
+        ...(typeof entry.skillId === 'string' && entry.skillId.trim() !== ''
+          ? { skillId: entry.skillId.trim() }
+          : {}),
+        name,
+        displayName,
+        description: typeof entry.description === 'string' ? entry.description : '',
+        path: skillPath,
+        installedAt: typeof entry.installedAt === 'string' ? entry.installedAt : nowIso(),
+      })
+    }
+    if (dedup.size > 0) map[providerId] = [...dedup.values()]
+  }
+  return map
+}
+
+function flattenMarketSkills(
+  map: Record<string, SessionMarketSkillRef[]> | null | undefined,
+): SessionMarketSkillRef[] {
+  const result: SessionMarketSkillRef[] = []
+  for (const items of Object.values(map ?? {})) {
+    for (const item of items) result.push({ ...item })
+  }
+  return result
+}
+
+function toMarketSkillRefs(
+  map: Record<string, SessionMarketSkillRef[]> | null | undefined,
+): MarketSkillRef[] {
+  return flattenMarketSkills(map).map((item) => ({
+    slug: item.slug,
+    providerId: item.providerId,
+    name: item.name,
+    displayName: item.displayName,
+    description: item.description,
+    root: item.path,
+  }))
+}
+
+function countMarketSkills(
+  map: Record<string, SessionMarketSkillRef[]> | null | undefined,
+): number {
+  let total = 0
+  for (const items of Object.values(map ?? {})) total += items.length
+  return total
+}
+
 function mergedSkills(
   skills: Record<string, SessionSkillPartition> | null | undefined,
 ): SessionSkillPartition {
@@ -373,6 +455,14 @@ function cloneState(state: SessionState): SessionState {
         },
       ]),
     ),
+    marketSkills: Object.fromEntries(
+      Object.entries(state.marketSkills).map(([key, items]) => [
+        key,
+        items.map((item) => ({ ...item })),
+      ]),
+    ),
+    enabledConnectors: state.enabledConnectors.slice(),
+    enabledConnectorServers: { ...state.enabledConnectorServers },
     disabledConnectors: state.disabledConnectors.slice(),
     updatedAt: state.updatedAt,
   }
@@ -381,6 +471,10 @@ function cloneState(state: SessionState): SessionState {
 function restoreState(target: SessionState, snapshot: SessionState): void {
   for (const key of Object.keys(target.experts)) delete target.experts[key]
   for (const key of Object.keys(target.skills)) delete target.skills[key]
+  for (const key of Object.keys(target.marketSkills)) delete target.marketSkills[key]
+  for (const key of Object.keys(target.enabledConnectorServers)) {
+    delete target.enabledConnectorServers[key]
+  }
   target.revision = snapshot.revision
   target.activeProviders = snapshot.activeProviders.slice()
   for (const [key, ref] of Object.entries(snapshot.experts)) target.experts[key] = { ...ref }
@@ -390,6 +484,13 @@ function restoreState(target: SessionState, snapshot: SessionState): void {
       globalNames: partition.globalNames.slice(),
       expertNames: partition.expertNames.slice(),
     }
+  }
+  for (const [key, items] of Object.entries(snapshot.marketSkills)) {
+    target.marketSkills[key] = items.map((item) => ({ ...item }))
+  }
+  target.enabledConnectors = snapshot.enabledConnectors.slice()
+  for (const [key, serverName] of Object.entries(snapshot.enabledConnectorServers)) {
+    target.enabledConnectorServers[key] = serverName
   }
   target.disabledConnectors = snapshot.disabledConnectors.slice()
   target.updatedAt = snapshot.updatedAt
@@ -478,6 +579,9 @@ export class SessionManager {
       activeProviders: [],
       experts: {},
       skills: {},
+      marketSkills: {},
+      enabledConnectors: [],
+      enabledConnectorServers: {},
       // 会话级停用的连接器 id（1.1.0）。放在这里而不是连接器自己的库里：
       // 「这次对话不用这个连接器」是会话的属性，换台机器、换个连接器目录都该跟着走。
       disabledConnectors: [],
@@ -509,9 +613,12 @@ export class SessionManager {
       revision: Number.isFinite(Number(record.revision)) ? Number(record.revision) : 0,
       activeProviders: uniqueStrings(
         Array.isArray(record.activeProviders) ? record.activeProviders : [],
-      ).filter(isProviderId),
+      ).filter((id) => isProviderId(id) && id !== THIRD_PARTY_PROVIDER_ID),
       experts: normalizeExpertsMap(record.experts),
       skills: normalizeSkillsMap(record.skills),
+      marketSkills: normalizeMarketSkillsMap(record.marketSkills),
+      enabledConnectors: connectorIdList(record.enabledConnectors),
+      enabledConnectorServers: normalizeConnectorServerMap(record.enabledConnectorServers),
       disabledConnectors: connectorIdList(record.disabledConnectors),
       updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : nowIso(),
     }
@@ -584,11 +691,11 @@ export class SessionManager {
         if (cached.revision === 0 && existsSync(this.stateFile(sessionId)) === false) {
           return undefined
         }
-        return cached.activeProviders.slice()
+        return cached.activeProviders.filter((id) => id !== THIRD_PARTY_PROVIDER_ID)
       }
       if (existsSync(this.stateFile(sessionId)) === false) return undefined
       const state = await this.loadState(sessionId)
-      return state.activeProviders.slice()
+      return state.activeProviders.filter((id) => id !== THIRD_PARTY_PROVIDER_ID)
     } catch {
       return []
     }
@@ -601,7 +708,9 @@ export class SessionManager {
   ): Promise<OkEnvelope<{ sessionId: string; activeProviders: string[] }>> {
     return this.queue(sessionId, async () => {
       const state = await this.loadState(sessionId)
-      state.activeProviders = uniqueStrings(Array.isArray(providerIds) ? providerIds : [])
+      state.activeProviders = uniqueStrings(Array.isArray(providerIds) ? providerIds : []).filter(
+        (id) => id !== THIRD_PARTY_PROVIDER_ID,
+      )
       await this.saveState(state)
       return ok({ sessionId, activeProviders: state.activeProviders.slice() })
     })
@@ -647,6 +756,181 @@ export class SessionManager {
     })
   }
 
+  async readEnabledConnectors(
+    sessionId: unknown,
+  ): Promise<{ ids: string[]; servers: Record<string, string> }> {
+    if (typeof sessionId !== 'string' || sessionId === '') return { ids: [], servers: {} }
+    try {
+      const state = await this.loadState(sessionId)
+      return {
+        ids: state.enabledConnectors.slice(),
+        servers: { ...state.enabledConnectorServers },
+      }
+    } catch {
+      return { ids: [], servers: {} }
+    }
+  }
+
+  writeEnabledConnectors(
+    sessionId: unknown,
+    connectorIds: unknown,
+    servers?: unknown,
+  ): Promise<
+    | OkEnvelope<{
+        sessionId: string
+        enabledConnectors: string[]
+        enabledConnectorServers: Record<string, string>
+      }>
+    | FailEnvelope
+  > {
+    const queueKey = typeof sessionId === 'string' ? sessionId : ''
+    return this.queue(queueKey, async () => {
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        return fail(CODES.PARAM_INVALID, 'sessionId 不能为空', { field: 'sessionId' })
+      }
+      const state = await this.loadState(sessionId)
+      const ids = connectorIdList(connectorIds)
+      const idSet = new Set(ids)
+      const normalizedServers = normalizeConnectorServerMap(servers)
+      const keptServers: Record<string, string> = {}
+      for (const [id, serverName] of Object.entries(normalizedServers)) {
+        if (idSet.has(id)) keptServers[id] = serverName
+      }
+      state.enabledConnectors = ids
+      state.enabledConnectorServers = keptServers
+      await this.saveState(state)
+      return ok({
+        sessionId,
+        enabledConnectors: state.enabledConnectors.slice(),
+        enabledConnectorServers: { ...state.enabledConnectorServers },
+      })
+    })
+  }
+
+  skillsCacheDir(providerId: string): string | undefined {
+    const base = typeof this.config.dataDir === 'string' ? this.config.dataDir.trim() : ''
+    if (base === '' || !isProviderId(providerId)) return undefined
+    return path.join(base, 'skills', providerId)
+  }
+
+  needsMount(state: SessionState): boolean {
+    return (
+      Object.keys(state.experts).length > 0 ||
+      countMarketSkills(state.marketSkills) > 0 ||
+      mergedSkills(state.skills).globalMode === 'selected'
+    )
+  }
+
+  async listMarketSkills(sessionId: unknown): Promise<SessionMarketSkillRef[]> {
+    if (typeof sessionId !== 'string' || sessionId === '') return []
+    const state = await this.loadState(sessionId)
+    return flattenMarketSkills(state.marketSkills)
+  }
+
+  enableMarketSkill(
+    sessionId: string,
+    providerId: string,
+    input: {
+      slug: string
+      skillId?: string
+      name?: string
+      displayName?: string
+      description?: string
+      path: string
+    },
+  ): Promise<SessionView> {
+    return this.queue(sessionId, async () => {
+      if (!isProviderId(providerId)) {
+        throw codedError(CODES.PARAM_INVALID, 'providerId 非法：' + JSON.stringify(providerId), {
+          field: 'providerId',
+        })
+      }
+      const slug = input.slug.trim()
+      const skillPath = input.path.trim()
+      if (slug === '' || skillPath === '') {
+        throw codedError(CODES.PARAM_INVALID, 'enableMarketSkill 需要有效的 slug 与 path')
+      }
+      const state = await this.loadState(sessionId)
+      const list = state.marketSkills[providerId] ?? []
+      const next: SessionMarketSkillRef = {
+        slug,
+        providerId,
+        ...(typeof input.skillId === 'string' && input.skillId.trim() !== ''
+          ? { skillId: input.skillId.trim() }
+          : {}),
+        name: typeof input.name === 'string' && input.name.trim() !== '' ? input.name.trim() : slug,
+        displayName:
+          typeof input.displayName === 'string' && input.displayName.trim() !== ''
+            ? input.displayName.trim()
+            : typeof input.name === 'string' && input.name.trim() !== ''
+              ? input.name.trim()
+              : slug,
+        description: typeof input.description === 'string' ? input.description : '',
+        path: skillPath,
+        installedAt: nowIso(),
+      }
+      const existingIndex = list.findIndex((item) => item.slug === slug)
+      if (existingIndex >= 0) list[existingIndex] = next
+      else list.push(next)
+      state.marketSkills[providerId] = list
+      if (providerId !== THIRD_PARTY_PROVIDER_ID && !state.activeProviders.includes(providerId)) {
+        state.activeProviders.push(providerId)
+      }
+      await this.saveState(state)
+      const live = this.live.get(sessionId)
+      if (live !== undefined) {
+        live.refresh?.()
+      } else {
+        const agent = this.getAgent(sessionId)
+        if (agent !== undefined) {
+          await this.mount(agent, state).catch((error: unknown) => {
+            this.ctx.logger?.warn?.('bazaar: mount market skill failed: %s', String(error))
+          })
+        }
+      }
+      return this.view(sessionId)
+    })
+  }
+
+  disableMarketSkill(
+    sessionId: string,
+    providerId: string | undefined,
+    slug: string,
+  ): Promise<{ removed: boolean; slug: string; providerId: string | null }> {
+    return this.queue(sessionId, async () => {
+      const targetSlug = slug.trim()
+      if (targetSlug === '')
+        return { removed: false, slug: targetSlug, providerId: providerId ?? null }
+      const state = await this.loadState(sessionId)
+      let removed = false
+      let matchedProvider: string | null = providerId ?? null
+      const keys =
+        providerId !== undefined && providerId !== ''
+          ? [providerId]
+          : Object.keys(state.marketSkills)
+      for (const key of keys) {
+        const current = state.marketSkills[key]
+        if (current === undefined) continue
+        const filtered = current.filter((item) => item.slug !== targetSlug)
+        if (filtered.length !== current.length) {
+          removed = true
+          matchedProvider = key
+          if (filtered.length === 0) delete state.marketSkills[key]
+          else state.marketSkills[key] = filtered
+        }
+      }
+      if (removed) {
+        await this.saveState(state)
+        const live = this.live.get(sessionId)
+        if (live !== undefined) {
+          if (this.needsMount(state)) live.refresh?.()
+          else await this.disposeLive(sessionId)
+        }
+      }
+      return { removed, slug: targetSlug, providerId: matchedProvider }
+    })
+  }
+
   /** Registry hook: drop every trace of one library, keep the others intact. */
   async clearProvider(
     providerId: unknown,
@@ -663,10 +947,12 @@ export class SessionManager {
         const state = await this.loadState(sessionId)
         const hadExpert = Object.hasOwn(state.experts, providerId)
         const hadSkills = Object.hasOwn(state.skills, providerId)
+        const hadMarketSkills = Object.hasOwn(state.marketSkills, providerId)
         const hadActive = state.activeProviders.includes(providerId)
-        if (!hadExpert && !hadSkills && !hadActive) return false
+        if (!hadExpert && !hadSkills && !hadMarketSkills && !hadActive) return false
         delete state.experts[providerId]
         delete state.skills[providerId]
+        delete state.marketSkills[providerId]
         state.activeProviders = state.activeProviders.filter((id) => id !== providerId)
         this.packages.delete(this.packageKey(sessionId, providerId))
         this.clearWarning(sessionId, providerId)
@@ -679,7 +965,7 @@ export class SessionManager {
       const state = await this.loadState(sessionId)
       await this.disposeLive(sessionId).catch(() => undefined)
       const agent = this.getAgent(sessionId)
-      if (agent !== undefined && Object.keys(state.experts).length > 0) {
+      if (agent !== undefined && this.needsMount(state)) {
         await this.mount(agent, state).catch((error: unknown) => {
           this.ctx.logger?.warn?.('bazaar: remount after unregister failed: %s', String(error))
         })
@@ -929,7 +1215,10 @@ export class SessionManager {
     return this.queue(sessionId, async () => {
       const state = await this.loadState(sessionId)
       await this.disposeLive(sessionId)
-      if (options?.keepActive !== true) state.activeProviders = []
+      if (options?.keepActive !== true) {
+        state.activeProviders = []
+        state.marketSkills = {}
+      }
       state.experts = {}
       state.skills = {}
       for (const key of [...this.packages.keys()]) {
@@ -937,6 +1226,17 @@ export class SessionManager {
       }
       await this.saveState(state)
       this.clearWarning(sessionId)
+      if (this.needsMount(state)) {
+        const agent = this.getAgent(sessionId)
+        if (agent !== undefined) {
+          await this.mount(agent, state).catch((error: unknown) => {
+            this.ctx.logger?.warn?.(
+              'bazaar: remount market skills after clear failed: %s',
+              String(error),
+            )
+          })
+        }
+      }
       return this.view(sessionId)
     })
   }
@@ -1051,6 +1351,7 @@ export class SessionManager {
     const mounted = await pluginFn.call(agent.ctx, SessionExpertPlugin, {
       state,
       experts: entries,
+      marketSkills: () => toMarketSkillRefs(state.marketSkills),
       // A thunk, not a snapshot: the merged scope changes on every panel edit
       // while the plugin keeps running, and the provider must see the new one.
       selection: () => mergedSkills(state.skills),
@@ -1113,6 +1414,7 @@ export class SessionManager {
       expert: experts.length === 1 ? (experts[0] ?? null) : null,
       skills: mergedSkills(state.skills),
       skillsByProvider,
+      marketSkills: flattenMarketSkills(state.marketSkills),
       skillCount: countSkills(state.skills),
       warning: warnings.length === 0 ? null : warnings.map((item) => item.message).join('; '),
       warnings,
@@ -1231,7 +1533,7 @@ export class SessionManager {
   async onAgentCreated(agent: SessionAgent): Promise<void> {
     return this.queue(agent.id, async () => {
       const state = await this.loadState(agent.id)
-      if (Object.keys(state.experts).length === 0) return
+      if (!this.needsMount(state)) return
       await this.mount(agent, state)
     })
   }
@@ -1296,4 +1598,19 @@ function connectorIdList(value: unknown): string[] {
     0,
     500,
   )
+}
+
+function normalizeConnectorServerMap(value: unknown): Record<string, string> {
+  if (!isPlainRecord(value)) return {}
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [key, raw] of Object.entries(value)) {
+    const id = key.trim()
+    const serverName = typeof raw === 'string' ? raw.trim() : ''
+    if (id === '' || serverName === '') continue
+    out[id] = serverName
+    count += 1
+    if (count >= 500) break
+  }
+  return out
 }

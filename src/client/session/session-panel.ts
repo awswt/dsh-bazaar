@@ -22,7 +22,11 @@ import {
   rowsOf,
   supportsRemoteSearch,
 } from '../domain/market-state.ts'
-import { activeProviderIds } from '../domain/provider-selection.ts'
+import {
+  activeProviderIds,
+  consumePendingEnabledProviders,
+  onProvidersChanged,
+} from '../domain/provider-selection.ts'
 import type { CurrentExpertLike, RecentKindId } from '../domain/recent.ts'
 import { useMarketActions } from '../hooks/market-actions.ts'
 import {
@@ -130,8 +134,9 @@ export function SessionPanel(props: SessionPanelProps): ReactElement {
     refreshInlineAuth: () => {
       setTick((previous) => previous + 1)
     },
-    refreshExpert: async () => {
-      await loadPanel()
+    refreshExpert: () => {
+      // tick 同时驱动 /state 与当前域重取；这里不再额外 await 一次 loadPanel，
+      // 否则一次专家动作会连发两遍 /state。
       setTick((previous) => previous + 1)
     },
     refreshSkill: () => {
@@ -179,12 +184,42 @@ export function SessionPanel(props: SessionPanelProps): ReactElement {
     [noticeScope, searchDebounce],
   )
 
+  const prevSessionRef = React.useRef<string | null | undefined>(props.sessionId)
+
+  React.useEffect(() => {
+    if (prevSessionRef.current === props.sessionId) return
+    prevSessionRef.current = props.sessionId
+    setDisabledConnectors([])
+    setDomain(domainState('loading'))
+    setPanel({ phase: 'loading', data: null, message: null })
+  }, [props.sessionId, setDisabledConnectors, setDomain, setPanel])
+
   React.useEffect(() => {
     void loadProviders()
   }, [loadProviders])
 
   React.useEffect(() => {
-    void loadPanel()
+    return onProvidersChanged(() => {
+      void loadProviders()
+      void loadPanel({ fresh: true })
+    })
+  }, [loadPanel, loadProviders])
+
+  React.useEffect(() => {
+    if (providers.phase !== 'ready') return
+    const enabledIds = (providers.items as unknown as PanelProviderItem[])
+      .filter((item) => item.enabled !== false)
+      .map((item) => String(item.id ?? ''))
+      .filter((id) => id !== '')
+    const currentActive = activeProviderIds(providers)
+    const toAdd = consumePendingEnabledProviders(enabledIds, currentActive)
+    if (toAdd.length === 0) return
+    void applyActive(currentActive.concat(toAdd), { silent: true })
+  }, [applyActive, providers])
+
+  React.useEffect(() => {
+    // 与胶囊同一口径：首次可吃 /state 汇总缓存；动作后的 tick 必须拿新数。
+    void loadPanel({ fresh: tick > 0 })
   }, [loadPanel, tick])
 
   React.useEffect(() => {
@@ -341,28 +376,30 @@ export function SessionPanel(props: SessionPanelProps): ReactElement {
       'div',
       { className: 'bz-modal__toolbar' },
       h('label', { className: 'bz-search-box' }, searchIcon(13), h('input', searchInputAttrs)),
-      h(
-        'div',
-        { className: 'bz-domain-tabs', role: 'group', 'aria-label': '在当前工作台内分类筛选' },
-        categoriesFor(tab, panel.data).map((item) => {
-          const on = category === item.id
-          const categoryAttrs: DomElementAttrs = {
-            key: item.id === '' ? 'all' : item.id,
-            type: 'button',
-            className: 'bz-domain-tab',
-            'data-on': on === true ? 'true' : 'false',
-            'aria-pressed': on === true ? 'true' : 'false',
-            'data-category-tab': item.id,
-            onClick: () => {
-              setCategory(item.id)
-              if (reloadOnCategory(tab, item.id, domainRef.current) === true) {
-                void runRemoteSearch(query, item.id)
+      categoriesFor(tab, panel.data).length > 0
+        ? h(
+            'div',
+            { className: 'bz-domain-tabs', role: 'group', 'aria-label': '在当前工作台内分类筛选' },
+            categoriesFor(tab, panel.data).map((item) => {
+              const on = category === item.id
+              const categoryAttrs: DomElementAttrs = {
+                key: item.id === '' ? 'all' : item.id,
+                type: 'button',
+                className: 'bz-domain-tab',
+                'data-on': on === true ? 'true' : 'false',
+                'aria-pressed': on === true ? 'true' : 'false',
+                'data-category-tab': item.id,
+                onClick: () => {
+                  setCategory(item.id)
+                  if (reloadOnCategory(tab, item.id, domainRef.current) === true) {
+                    void runRemoteSearch(query, item.id)
+                  }
+                },
               }
-            },
-          }
-          return h('button', categoryAttrs, item.label)
-        }),
-      ),
+              return h('button', categoryAttrs, item.label)
+            }),
+          )
+        : null,
       h(Tag, { kind: 'muted' }, '会话隔离 · 关闭面板保留当前选择'),
     ),
     h(

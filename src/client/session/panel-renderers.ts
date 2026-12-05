@@ -251,7 +251,9 @@ export function createPanelRenderers(deps: PanelRenderersDeps): PanelRenderers {
           tab === 'connector' ? h(Tag, { kind: 'muted' }, String(row.tools) + ' 工具') : null,
           tab === 'skill' ? h('span', { className: 'bz-mono bz-note' }, row.id) : null,
         ),
-        h('p', { className: 'bz-workbench-item__desc' }, row.description),
+        row.description === ''
+          ? null
+          : h('p', { className: 'bz-workbench-item__desc' }, row.description),
         tab === 'skill' ? h(ConflictDetails, { owner: conflictOwnerOf(row), slug: row.id }) : null,
       ),
       h(RowActions, {

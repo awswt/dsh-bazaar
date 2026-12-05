@@ -155,12 +155,21 @@ test('api-key 详情明确返回空字段时按公开端点处理，不强迫填
       display_name: '公开端点',
       auth_type: 3,
       auth_fields: [],
-      mcp_config: { endpoint: 'https://example.com/mcp', transport_type: 1 },
+      mcp_config: { endpoint: 'https://mcp.public-demo.test/mcp', transport_type: 1 },
     },
     {},
   )
   assert.equal(selectConnectorAdapter(described).id, 'none')
   assert.equal(connectorAuthPlan(described).kind, 'none')
+})
+
+test('百度网盘：token 落 access_token 查询参数，不落 Authorization 头', () => {
+  const plan = connectorAuthPlan(
+    itemOf({ url: 'https://mcp-pan.baidu.com/sse', authType: 'oauth' }),
+  )
+  assert.equal(plan.adapter.id, 'baidu-netdisk')
+  assert.equal(plan.kind, 'baidu')
+  assert.deepEqual(plan.mappings, [{ field: 'token', query: 'access_token' }])
 })
 
 test('多字段各用独立 credential ref，单字段沿用 base ref', () => {

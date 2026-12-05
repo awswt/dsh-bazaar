@@ -260,11 +260,9 @@ export function MarketRow(props: MarketRowProps): ReactElement {
             ? h(Tag, { kind: 'muted' }, row.providerName)
             : null,
         ),
-        h(
-          'span',
-          { className: 'bz-doubao-row__desc' },
-          row.description === '' ? '（无描述）' : row.description,
-        ),
+        row.description === ''
+          ? null
+          : h('span', { className: 'bz-doubao-row__desc' }, row.description),
       ),
     ),
     h(RowActions, {

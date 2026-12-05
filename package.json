@@ -1,6 +1,6 @@
 {
   "name": "dsh-bazaar",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Multi-provider marketplace plugin for DeepSeek Harness: provider registry, expert/skill/connector/account markets, session assistant panel.",
   "type": "module",
   "main": "./dist/index.js",
@@ -79,7 +79,7 @@
     "test": "node --test test/*.test.ts",
     "clean": "node -e \"import('node:fs').then(f => f.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "npm run build:server && npm run build:client",
-    "build:server": "tsc -p tsconfig.build.json",
+    "build:server": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "build:client": "node scripts/build-client.mjs",
     "prepack": "npm run build",
     "prepare": "npm run build",

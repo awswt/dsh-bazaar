@@ -58,6 +58,18 @@ export interface ActionArgs {
 export type ActionRunResult =
   { ok: true; data: unknown } | { ok: false; text?: string; code?: string; data?: unknown }
 
+/**
+ * 把一次动作结果折成模型读到的文本。
+ *
+ * 宿主要求工具输出是「无损 JSON」：`JSON.stringify(undefined)` 返回的是 undefined
+ * 而不是字符串，会把整条调用判成 `invalid output: value is not lossless JSON`。
+ * 空结果在这里统一折成 null，新增分支不必各自记得这条约束。
+ */
+export function formatActionResult(result: ActionRunResult): string {
+  if (result.ok === false) return result.text ?? 'ERROR: request failed'
+  return JSON.stringify(result.data === undefined ? null : result.data, null, 2) ?? 'null'
+}
+
 export interface ActionActiveProvidersLike {
   resolveProvider: (
     sessionId: string,
@@ -68,6 +80,20 @@ export interface ActionActiveProvidersLike {
 
 export interface ActionSessionsLike {
   view: (sessionId: string) => object
+  skillsCacheDir?: (providerId: string) => string | undefined
+  listMarketSkills?: (sessionId: string) => Promise<unknown[]>
+  enableMarketSkill?: (
+    sessionId: string,
+    providerId: string,
+    input: {
+      slug: string
+      skillId?: string
+      name?: string
+      displayName?: string
+      description?: string
+      path: string
+    },
+  ) => Promise<unknown>
   selectExpert: (
     sessionId: string,
     expertId: string,
@@ -205,6 +231,11 @@ export interface ActionViewsLike {
   installSkill: (params: PlainObject) => Promise<OkEnvelope | FailEnvelope>
   listSkills: (params: PlainObject) => Promise<OkEnvelope | FailEnvelope>
   listExperts: (params: PlainObject) => Promise<OkEnvelope | FailEnvelope>
+  /**
+   * 跨库连接器目录检索。可选：老装配只暴露动作面时仍能跑（此时 `connector list
+   * query=` 只搜本机插件连接器，结果里会明确标注 provider 域不可用）。
+   */
+  listConnectors?: (params: PlainObject) => Promise<OkEnvelope | FailEnvelope>
   connectorAction: (params: PlainObject) => Promise<OkEnvelope | FailEnvelope>
 }
 
@@ -238,7 +269,7 @@ export const USAGE: string = [
   '  skills install <skillId> provider=<id> [--force]',
   '  set-skills provider=<id> <mode=all|selected> [names=a,b] [expertNames=c,d]',
   '  skill-market [provider=<id>] [query] [page] [pageSize]',
-  '  connector [connectorAction=' + CONNECTOR_ACTIONS.join('|') + '] [connectorId]',
+  '  connector [connectorAction=' + CONNECTOR_ACTIONS.join('|') + '] [connectorId] [query]',
   '  account [accountAction=' +
     ACCOUNT_ACTIONS.join('|') +
     '] [accountId] [region=cn|global] [loginId=...]',
@@ -252,6 +283,59 @@ function parseList(value: unknown): string[] | undefined {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && Array.isArray(value) === false
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/** 插件连接器只在有 query 时才过滤；字段形状由各家 provider 决定，按常见展示字段拼文本。 */
+function filterPluginConnectors(items: readonly unknown[], query: string): unknown[] {
+  const needle = query.toLowerCase()
+  return items.filter((item) => {
+    const record = recordOf(item)
+    const text = [
+      record.id,
+      record.name,
+      record.displayName,
+      record.title,
+      record.description,
+      record.summary,
+      record.category,
+    ]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ')
+      .toLowerCase()
+    return text.includes(needle)
+  })
+}
+
+/**
+ * 目录检索结果只回模型真正要用的字段。
+ *
+ * 豆包目录单条带 `description`/`authFields`/`lastReason` 等长文本，336 条全量塞回
+ * 工具结果会把上下文吃掉；这里保留「我是谁、能不能挂、现在什么状态」。
+ */
+function compactConnectorItem(item: unknown): PlainObject {
+  const record = recordOf(item)
+  const compact: PlainObject = {
+    id: record.id ?? record.connectorId,
+    providerId: record.providerId,
+    name: record.name ?? record.displayName ?? record.title,
+    category: record.category,
+    state: record.state ?? record.stateKey,
+    stateKey: record.stateKey,
+    mountable: record.mountable,
+    enabled: record.enabled,
+    connected: record.connected,
+    toolCount: record.toolCount,
+  }
+  for (const key of Object.keys(compact)) {
+    if (compact[key] === undefined) delete compact[key]
+  }
+  return compact
 }
 
 /**
@@ -393,16 +477,53 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
           // 冲突检测与「谁装的」元数据都靠它，绕过它装出来的技能没有归属。
           const target = await activeProviders.resolveProvider(agent.id, args.provider)
           if (target.ok === false) return { ok: false, text: target.code + ': ' + target.message }
+          const skillsRootDir =
+            typeof sessions.skillsCacheDir === 'function'
+              ? sessions.skillsCacheDir(target.providerId)
+              : undefined
           const result = await viewsOf().installSkill({
             providerId: target.providerId,
             skillId,
             workspace,
+            ...(skillsRootDir !== undefined ? { skillsRootDir } : {}),
             // force=true 只在操作者明确知道残留锁是自己的死进程留下时使用；
             // 它跳过 stale 等待直接破锁，代价是可能打断另一个真在跑的安装。
             force: args.force === true,
           })
           if (result.ok === false) {
             return { ok: false, text: result.code + ': ' + result.message }
+          }
+          const installedDetail = recordOf(result.installed)
+          const installedSlug =
+            typeof result.slug === 'string' && result.slug !== ''
+              ? result.slug
+              : typeof installedDetail?.slug === 'string'
+                ? installedDetail.slug
+                : ''
+          const installedPath =
+            typeof result.installedPath === 'string' && result.installedPath !== ''
+              ? result.installedPath
+              : typeof installedDetail?.path === 'string'
+                ? installedDetail.path
+                : ''
+          if (
+            installedSlug !== '' &&
+            installedPath !== '' &&
+            typeof sessions.enableMarketSkill === 'function'
+          ) {
+            await sessions.enableMarketSkill(agent.id, target.providerId, {
+              slug: installedSlug,
+              skillId,
+              name:
+                typeof installedDetail?.name === 'string' ? installedDetail.name : installedSlug,
+              displayName:
+                typeof installedDetail?.displayName === 'string'
+                  ? installedDetail.displayName
+                  : installedSlug,
+              description:
+                typeof installedDetail?.description === 'string' ? installedDetail.description : '',
+              path: installedPath,
+            })
           }
           // 信封的 ok 是传输层字段，不进结果体：data 里再出现一个 ok 会让面板
           // 无法区分「域调用成功」与「安装本身成功」。
@@ -415,19 +536,24 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
               subaction: 'install',
               workspace,
               providerId: target.providerId,
+              sessionScoped: typeof sessions.enableMarketSkill === 'function',
               ...installed,
             },
           }
         }
         if (args.skillAction === 'installed') {
           const workspace = agent?.session?.header?.cwd ?? process.cwd()
+          const items =
+            typeof sessions.listMarketSkills === 'function'
+              ? await sessions.listMarketSkills(agent.id)
+              : await listInstalledSkills(workspace)
           return {
             ok: true,
             data: {
               action: 'skills',
               subaction: 'installed',
               workspace,
-              items: await listInstalledSkills(workspace),
+              items,
             },
           }
         }
@@ -482,6 +608,7 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
         ).trim()
         const connectorId = typeof args.connectorId === 'string' ? args.connectorId.trim() : ''
         if (sub === 'list' || sub === 'catalog' || sub === 'status') {
+          const query = typeof args.query === 'string' ? args.query.trim() : ''
           const [view, catalog, states, accountSummary, shared] = await Promise.all([
             connectors.connectorViews(),
             connectors.catalog(),
@@ -492,15 +619,70 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
           const connected = Object.values(states).filter(
             (state): state is ActionConnectorStateItem => state?.connected === true,
           )
+          // 插件连接器（本机 dsh-mcp-connector 目录）与 provider 目录是两套东西：
+          // 前者是「装进宿主的东西」，后者是「各库市场里能挂的东西」。模型找百度网盘
+          // 时只看前者会得到「没有这个连接器」的错误结论（这正是本轮排查的起点）。
+          // 带 query 时同时检索两边，并把命中的目录条目压成可读字段。
+          const plugins = query === '' ? view.items : filterPluginConnectors(view.items, query)
+          let providerConnectors: PlainObject | null = null
+          if (query !== '') {
+            const listConnectors = viewsOf().listConnectors
+            if (typeof listConnectors !== 'function') {
+              providerConnectors = {
+                ok: false,
+                code: 'BAZAAR_PROVIDER_THROWN',
+                message: 'provider 域未提供 listConnectors，无法检索各库连接器目录',
+              }
+            } else {
+              const sessionId = agent.id
+              const params: PlainObject = {
+                sessionId,
+                query,
+                page: args.page,
+                pageSize: args.pageSize ?? 12,
+              }
+              if (args.provider !== undefined) params.providers = [args.provider]
+              let outcome: OkEnvelope | FailEnvelope
+              try {
+                outcome = await listConnectors(params)
+              } catch (error) {
+                outcome = {
+                  ok: false,
+                  code: 'BAZAAR_PROVIDER_THROWN',
+                  message: error instanceof Error ? error.message : String(error),
+                }
+              }
+              if (outcome.ok === false) {
+                providerConnectors = {
+                  ok: false,
+                  code: outcome.code,
+                  message: outcome.message,
+                }
+              } else {
+                const items = Array.isArray(outcome.items) ? outcome.items : []
+                providerConnectors = {
+                  ok: true,
+                  query,
+                  total: outcome.total ?? items.length,
+                  matchedTotal: outcome.matchedTotal ?? items.length,
+                  hasMore: outcome.hasMore === true,
+                  items: items.map(compactConnectorItem),
+                }
+              }
+            }
+          }
           return {
             ok: true,
             data: {
               action: 'connector',
               subaction: sub,
+              query,
               catalogTotal: catalog.total,
               categories: catalog.categories,
-              pluginTotal: view.total,
-              plugins: view.items,
+              pluginTotal: plugins.length,
+              plugins,
+              // 有 query 才发生目录检索：空 query 维持原来的轻量汇总，不替用户预取全库。
+              providerConnectors,
               accounts:
                 accountSummary === undefined
                   ? null
@@ -564,19 +746,55 @@ export function createActionRunner(dependencies: ActionRunnerDependencies): Acti
         if (SUPPORTED.includes(sub) === false) {
           return { ok: false, text: `unknown connectorAction: ${sub}` }
         }
+        // 支持形如 `doubao:360760321538` 的带库前缀标识：多库同时活跃时自动解析目标库并剥离前缀。
+        let targetProvider: unknown = args.provider
+        let targetConnectorId = connectorId
+        if (targetProvider === undefined || targetProvider === null || targetProvider === '') {
+          const colonAt = connectorId.indexOf(':')
+          if (colonAt > 0 && colonAt < connectorId.length - 1) {
+            const prefix = connectorId.slice(0, colonAt).trim()
+            const bareId = connectorId.slice(colonAt + 1).trim()
+            if (/^[a-z0-9][a-z0-9_-]*$/i.test(prefix) && bareId !== '') {
+              targetProvider = prefix
+              targetConnectorId = bareId
+            }
+          }
+        }
         // state 保留旧只读视图（面板依赖其字段形状）；其余动作经 provider 域派发，
         // 让授权状态按库隔离、copy-config 不写宿主配置的规则只有一处实现。
         if (sub === 'state') {
-          return { ok: true, data: await connectors.stateOf(connectorId, sessionId) }
+          const state = await connectors.stateOf(targetConnectorId, sessionId)
+          if (state !== undefined) return { ok: true, data: state }
+          // 核心控制器只认它自己维护的目录/插件连接；豆包等 provider 的连接不在它的
+          // configMap 里，直接返回 undefined 会被宿主判成「value is not lossless JSON」，
+          // 整条调用作废。查不到时交给 provider 域的 state，两边都没有才回 not-found。
+          const resolved = await activeProviders.resolveProvider(agent.id, targetProvider)
+          if (resolved.ok === false) {
+            return {
+              ok: false,
+              code: resolved.code,
+              text: `${resolved.code}: ${resolved.message} (connector "${connectorId}")`,
+            }
+          }
+          const result = await viewsOf().connectorAction({
+            providerId: resolved.providerId,
+            action: 'state',
+            id: targetConnectorId,
+            sessionId,
+          })
+          if (result.ok === false) {
+            return { ok: false, code: result.code, text: result.code + ': ' + result.message }
+          }
+          return { ok: true, data: result }
         }
-        const resolved = await activeProviders.resolveProvider(agent.id, args.provider)
+        const resolved = await activeProviders.resolveProvider(agent.id, targetProvider)
         if (resolved.ok === false) {
           return { ok: false, text: resolved.code + ': ' + resolved.message }
         }
         const result = await viewsOf().connectorAction({
           providerId: resolved.providerId,
           action: sub,
-          id: connectorId,
+          id: targetConnectorId,
           sessionId: args.loginId ?? args.sessionId ?? sessionId,
           region: args.region,
           // connect 需要令牌时由调用方显式给；空值时 provider 返回结构化的

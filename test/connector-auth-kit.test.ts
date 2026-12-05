@@ -586,27 +586,43 @@ test('四个注入点各司其职：refresh / onAuthorized / getCurrent / scope'
   }
 })
 
-test('toggle：全量替换语义、只在「恢复」分支记常用、两屏文案一致', async () => {
+test('toggle：发送会话级启停载荷、只在「启用」分支记常用、两屏文案一致', async () => {
   const kit = await loadKit()
   const fetchScript = withFetchQueue([
     { body: { ok: true, disabled: ['notion'] } },
+    { body: { ok: true, disabled: ['other'] } },
     { body: { ok: true, disabled: [] } },
   ])
   try {
     const { kit: instance, state } = makeKit(kit)
 
-    // 停用：表里没有 → 加进去。停用不算「常用」。
+    // 停用：表里没有 → 加进去，enabled=false。停用不算「常用」。
     await instance.toggleConnector(ROW, [])
-    assert.deepEqual(fetchScript.calls[0]?.payload, { sessionId: 'sess-1', disabled: ['notion'] })
+    assert.deepEqual(fetchScript.calls[0]?.payload, {
+      sessionId: 'sess-1',
+      connectorId: 'notion',
+      providerId: 'workbuddy',
+      enabled: false,
+      source: '',
+      serverName: '',
+      autoConnect: false,
+      disabled: ['notion'],
+    })
     assert.deepEqual(state.disabled, ['notion'])
     assert.deepEqual(state.enabled, [], '停用不该记常用')
     assert.equal(state.notices.at(-1)?.text, '已在本会话停用该连接器。')
     assert.equal(state.busy, null)
 
-    // 恢复：表里有 → 摘掉，并记一次常用。
+    // 恢复：表里有 → 摘掉，enabled=true，并记一次常用。
     await instance.toggleConnector(ROW, ['notion', 'other'])
     assert.deepEqual(fetchScript.calls[1]?.payload, {
       sessionId: 'sess-1',
+      connectorId: 'notion',
+      providerId: 'workbuddy',
+      enabled: true,
+      source: '',
+      serverName: '',
+      autoConnect: false,
       disabled: ['other'],
     })
     assert.deepEqual(state.enabled, ['notion'], '恢复才算常用')
@@ -782,6 +798,27 @@ test('authDialogProps：onSubmitToken 透传令牌给 submitConnectorToken', asy
       '令牌原样透传',
     )
     assert.equal(state.auth?.phase, 'granted', '提交成功要翻成 granted')
+  } finally {
+    fetchScript.restore()
+  }
+})
+
+test('toggleConnector：credentialReady=true 且未连接时按启用（enabled=true, autoConnect=true）发送', async () => {
+  const kit = await loadKit()
+  const fetchScript = withFetchQueue([{ body: { ok: true, disabled: [], enabled: ['notion'] } }])
+  try {
+    const { kit: instance } = makeKit(kit)
+    const row = {
+      ...ROW,
+      authorized: false,
+      credentialReady: true,
+      connected: false,
+      stateKey: 'connectable',
+    }
+    await instance.toggleConnector(row, [])
+    const payload = fetchScript.calls[0]?.payload as Record<string, unknown> | undefined
+    assert.equal(payload?.enabled, true, 'credentialReady 未连接行点击启用必须发 enabled=true')
+    assert.equal(payload?.autoConnect, true, '同时触发静默热挂载')
   } finally {
     fetchScript.restore()
   }

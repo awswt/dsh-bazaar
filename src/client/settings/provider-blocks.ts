@@ -719,8 +719,8 @@ export function ConnectorBlock(props: ConnectorBlockProps): ReactElement {
     const toolCount = Array.isArray(item.tools)
       ? item.tools.length
       : Number(item.tools === undefined ? 0 : item.tools) || 0
-    // 状态标签与动作按钮的判定收口在 `connectorActionPlan()`；`scope: 'settings'` 使
-    // 已连接行的危险动作走 `remove`（只删本 provider 的授权记录）。
+    // 状态标签与动作按钮的判定收口在 `connectorActionPlan()`；`scope: 'settings'`
+    // 使已连接行的危险动作落到设置页自己的「清除授权」处理器（断开 + 清本机令牌）。
     const plan = connectorActionPlan(item, { scope: 'settings', inactive, busy: false })
     const built = connectorActionButtons(plan, {
       target: item,

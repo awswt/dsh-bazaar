@@ -201,7 +201,7 @@ test('反向控制：不该有动作的态必须一个都没有，可连接态�
   )
 })
 
-test('scope 分流：已连接行的危险动作在设置页是 revoke、在会话面板是 disconnect', async () => {
+test('scope 分流：设置页出 revoke，会话面板只留启用/停用（不出现危险断开按钮）', async () => {
   const plan = await loadPlan()
   const item: PlanItem = { id: 'notion', stateKey: 'connected' }
 
@@ -211,11 +211,17 @@ test('scope 分流：已连接行的危险动作在设置页是 revoke、在会�
   assert.equal(settings.actions[1]?.kind, 'danger')
 
   const session = plan(item, { scope: 'session' })
-  assert.deepEqual(dataOf(session), ['toggle-connector', 'disconnect-connector'])
-  assert.equal(session.actions[1]?.label, '断开')
+  assert.deepEqual(dataOf(session), ['toggle-connector'])
+  assert.equal(session.actions[0]?.label, '停用')
 
-  // 反向控制：两者不能互换——设置页的 remove 只删授权记录，会话面板的 disconnect
-  // 卸挂载并删令牌，共用按钮会让设置页静默做更多事。
+  // 反向控制：会话面板不得出现任何破坏性全局动作（disconnect-connector / revoke）。
+  assert.equal(
+    session.actions.some(function (action) {
+      return action.data === 'disconnect-connector' || action.data === 'revoke'
+    }),
+    false,
+    '会话面板不该出全局破坏性动作',
+  )
   assert.equal(
     settings.actions.some(function (action) {
       return action.data === 'disconnect-connector'
@@ -223,15 +229,24 @@ test('scope 分流：已连接行的危险动作在设置页是 revoke、在会�
     false,
     '设置页不该出 disconnect',
   )
-  assert.equal(
-    session.actions.some(function (action) {
-      return action.data === 'revoke'
-    }),
-    false,
-    '会话面板不该出 revoke',
-  )
 
-  // 不传 scope 时两个危险动作都不出：宁可少一个按钮，也不猜调用方是谁。
+  // 已保存本机凭据（即使是 localOAuth）默认已授权：展示启用开关，绝不反复要求授权并连接。
+  const savedCred = plan(
+    {
+      id: 'baidu-pan',
+      stateKey: 'session-disabled',
+      localOAuth: true,
+      authorized: true,
+      credentialReady: true,
+      connected: false,
+    },
+    { scope: 'session' },
+  )
+  assert.equal(savedCred.tag.text, '已授权 · 未启用')
+  assert.deepEqual(dataOf(savedCred), ['toggle-connector'])
+  assert.equal(savedCred.actions[0]?.label, '启用')
+
+  // 不传 scope 时两个危险动作都不出。
   const unscoped = plan(item)
   assert.deepEqual(dataOf(unscoped), ['toggle-connector'])
 })

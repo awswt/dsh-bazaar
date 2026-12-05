@@ -6,6 +6,35 @@
 
 逐版的安装包哈希、字节数与改动文件清单由 `npm run release` 生成在 `docs/releases/vX.Y.Z.md`，本文件只记变动本身。
 
+## 0.0.2
+
+### 新增
+
+- **内置第三方市场源**（`src/core/third-party-markets.ts`）：技能市场支持并列接入第三方索引源，内置「精选」`official.json` 与 `https://skills.sh`；设置页新增「内置第三方市场」区块，可按 **技能 / 专家 / 连接器** 三组添加（GitHub `owner/repo` 或 JSON 索引 URL）、启用/停用与移除，状态持久化到 `<DSH_HOME>/bazaar/third-party-markets.json`（原子替换 + 串行写队列）。第三方技能与内置来源同屏分组展示，安装仍落 `<projectRoot>/.dsh/skills/<slug>/`，并复用跨源同名冲突保护。专家与连接器源当前为预留配置位（Demo），不执行远端拉取。
+- **旧式 SSE 连接器桥**（`src/core/legacy-sse-bridge.mjs`）：宿主 MCP 只接受 `stdio` / `streamable-http`，声明 `transport: sse` 的连接器原先会被 schema 拒绝、表现为「连上了但 tools/list = 0」。现在挂载时自动改写为 `stdio` + 本机桥，把 HTTP+SSE 端点的 JSON-RPC 原样转发；构建期由 `scripts/copy-assets.mjs` 同步到 `dist/core/`。
+- **会话级连接器启用态持久化**：会话连接器从「单向停用名单」升级为 `enabled` / `disabled` 双态，记录 `serverName`，重启后按 epoch 回灌（并发写不会用陈旧快照覆盖），并按会话串行写队列落盘；`connectorNamesFor()` 判定前先等回灌完成。
+- **会话技能按来源分组**：会话内的市场技能状态由扁平数组改为按 `providerId` 分组（`marketSkills: Record<string, SessionMarketSkillRef[]>`），新增 `flattenMarketSkills()` / `countMarketSkills()`；技能 provider 以 `bazaar-market-skills-<suffix>` 命名空间挂载，失效时统一 `invalidate()`。
+- **第三方市场 HTTP 面**：新增 `GET/POST /dsh-bazaar/third-party-markets`（列表 / 添加 / 启停 / 移除）；`/dsh-bazaar/skill-market` 在「技能市场」分类下并列返回第三方源分组；`/dsh-bazaar/skill-install` 支持 `tp:` 前缀与 `providerId=third-party-market` 的第三方技能安装。
+- **对话栏自适应收纳**（`src/client/hooks/composer-responsive.ts`）：胶囊按宽度在「全展开 → 紧凑副标 → 无副标 → 逐项收纳进 `···`」之间切换，只测量同级兄弟与尾随按钮，避免 ResizeObserver 振荡；收纳项保持键盘可达与 `aria-*` 语义。
+
+### 变更
+
+- **模型工具输出统一走 `formatActionResult()`**：`JSON.stringify(undefined)` 返回 `undefined` 会让宿主播报 `invalid output: value is not lossless JSON`；空结果统一折成 `null`。
+- **多来源视图并行化**（`src/provider/domains.ts`）：专家 / 技能 / 连接器分组由串行 `for + await` 改为 `Promise.all`；连接器域增加 `pageOptions()` 校验与服务端分页（`offset` / `hasMore`），total 跨组汇总；技能域透传 `skillsRootDir`。
+- **目录摘要 30s 缓存**：`catalogSummary` 加 30 秒缓存（WorkBuddy 门户单次 0.5~0.9s），只在装卸插件时失效。
+- **连接器条目紧凑投影**：豆包 300+ 条目录带长文本，列表只回紧凑字段，批量接口不再整包回传。
+
+### 修复
+
+- **OAuth 并发轮询一次性 code 被重复消费**：标准 MCP OAuth 增加 state 单飞锁与 60s 完成结果缓存，晚到轮询幂等返回同一终态，不再穿透到豆包上游 `/oauth/status`；state 记录带 TTL 自动清理。
+- **豆包空快照被当成新鲜缓存**：登录前的一次空响应会把 `[]` 存成 TTL 内的真相，之后带 query 的列表恒为空；现在空快照不再视为有效缓存。
+- **已存凭据仍反复要求授权**：扫描宿主 credentials 中已保存的本机凭据，已存凭据的条目默认视作已授权。
+- **credential 模板被 URL 编码**：查询参数必须拼原始模板串，走 `URLSearchParams` 会把 `${...}` 编成 `%24%7B...%7D`，宿主再也认不出凭据模板。
+- **「已清除授权」是假话**：断开连接器时同步清掉宿主 credentials 里该连接器留下的全部字段令牌（多字段连接器逐字段清理），否则下次连接会复用旧 token。
+- **标称免鉴权端点假挂载**：对声明 `authMode: none` 的远端 HTTP 端点，连接前做一次轻量 401 探测；确认要求 Bearer / OAuth 时切入授权流程，离线与网络异常一律不误伤。
+- **DCR 403 被一句 404 掩盖**：平台公开动态注册端点但以 403 拒绝非受信任回调时，先尝试转入平台代管授权；平台同样未开通（404）时保留并合并原始 403 原因。
+- **设置页清除连接器授权语义**：统一走 `disconnect`（卸载 + 清凭据），不再发 provider 级 `remove`；`docs/connector-market.md` §6.3 / §9.1 同步补齐双写顺序与 SSE 桥说明。
+
 ## 0.0.1
 
 ### 升级须知（破坏性版本序列变更）

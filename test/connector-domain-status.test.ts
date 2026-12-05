@@ -78,6 +78,7 @@ function wiring(sessionId = 's1') {
 interface FakeConnectorItem {
   id: string
   name: string
+  summary?: string
   stateKey?: string
   state?: string
   enabled?: boolean
@@ -133,10 +134,38 @@ function connectorProvider(
 }
 
 const ITEMS: FakeConnectorItem[] = [
-  { id: 'a', name: '已连接 A', stateKey: 'connected', state: 'connected', enabled: true },
-  { id: 'b', name: '需配置 B', stateKey: 'needs-config', state: 'needs-config', enabled: false },
-  { id: 'c', name: '授权中 C', stateKey: 'authorizing', state: 'authorizing', enabled: true },
-  { id: 'd', name: '外部管理 D', stateKey: 'external', state: 'external', enabled: true },
+  {
+    id: 'a',
+    name: '已连接 A',
+    summary: '已连接 A 的简介',
+    stateKey: 'connected',
+    state: 'connected',
+    enabled: true,
+  },
+  {
+    id: 'b',
+    name: '需配置 B',
+    summary: '需配置 B 的简介',
+    stateKey: 'needs-config',
+    state: 'needs-config',
+    enabled: false,
+  },
+  {
+    id: 'c',
+    name: '授权中 C',
+    summary: '授权中 C 的简介',
+    stateKey: 'authorizing',
+    state: 'authorizing',
+    enabled: true,
+  },
+  {
+    id: 'd',
+    name: '外部管理 D',
+    summary: '外部管理 D 的简介',
+    stateKey: 'external',
+    state: 'external',
+    enabled: true,
+  },
 ]
 
 function idsOf(result: OkEnvelope | FailEnvelope): string[] {
@@ -184,7 +213,13 @@ test('provider 完全没实现 status 时，分组层按同一套词表兜住', 
 
 test('七态词表与契约常量逐字一致，且老形状（只有 state、没有 stateKey）仍能筛', async () => {
   const legacy: FakeConnectorItem[] = [
-    { id: 'old', name: '老形状', state: 'session-disabled', enabled: true },
+    {
+      id: 'old',
+      name: '老形状',
+      summary: '老形状的简介',
+      state: 'session-disabled',
+      enabled: true,
+    },
   ]
   const { registry, views, sessionId } = wiring()
   await registry.register(connectorProvider(legacy, { honoursStatus: false }))
@@ -211,6 +246,32 @@ test('七态词表与契约常量逐字一致，且老形状（只有 state、�
     [...CONNECTOR_STATE_KEYS, 'enabled', 'disabled'],
     'enabled/disabled 是与状态正交的开关位，必须单独列在后面',
   )
+})
+
+test('无简介目录项在列表层保留展示，page/pageSize 只返回当前页', async () => {
+  const mixed: FakeConnectorItem[] = [
+    { id: 'a', name: '有描述 A', summary: '简介 A' },
+    { id: 'b', name: '无描述 B' },
+    { id: 'c', name: '有描述 C', summary: '简介 C' },
+    { id: 'd', name: '有描述 D', summary: '简介 D' },
+  ]
+  const { registry, views, sessionId } = wiring()
+  await registry.register(connectorProvider(mixed))
+
+  const page1 = await views.listConnectors({ sessionId, page: 1, pageSize: 2 })
+  assert.deepEqual(idsOf(page1), ['a', 'b'])
+  assert.ok(page1.ok)
+  assert.equal(page1.total, 4, '无描述条目不得被剔除，总数应包含全部条目')
+  assert.equal(page1.hasMore, true)
+
+  const page2 = await views.listConnectors({ sessionId, page: 2, pageSize: 2 })
+  assert.deepEqual(idsOf(page2), ['c', 'd'])
+  assert.ok(page2.ok)
+  assert.equal(page2.hasMore, false)
+
+  // 反向控制：不传 pageSize 时返回全部条目（含无描述项），分页不是「永久截断」。
+  const all = await views.listConnectors({ sessionId })
+  assert.deepEqual(idsOf(all), ['a', 'b', 'c', 'd'])
 })
 
 test('不在契约里的 status 显式拒绝，不静默返回空列表', async () => {

@@ -11,6 +11,7 @@ import { messageOf, postJson, type ClientRecord } from '../core/http.ts'
 import { React } from '../core/react.ts'
 import {
   hasProviderAction,
+  notifyProvidersChanged,
   patchMapState,
   providerById,
   uiOf,
@@ -144,9 +145,10 @@ export function useSettingsLogin(input?: UseSettingsLoginInput | null): UseSetti
           id: item.id,
           sessionId: props.sessionId,
         })
-        // 设置页只发两种动作：`authorize`（走 OAuth）与 `remove`（只删授权记录）。
-        // 断开（卸挂载 + 删令牌）是会话面板的 `disconnect`，本页不提供——按动作
-        // 逐条给文案，认不出的动作如实报名字而不是假装成功。
+        // 设置页只发两种动作：`authorize`（走 OAuth）与 `disconnect`（卸挂载 +
+        // 清本机令牌）。「清除授权」必须走断开，不能走 provider 的 `remove`：
+        // 连接器挂在宿主 MCP 上，remove 只删 provider 自己的记录，令牌和挂载
+        // 仍留着，下一个会话还能继续用。
         if (action === 'authorize') {
           const authorizeUrl = textOf(body.authorizeUrl)
           if (authorizeUrl !== '') {
@@ -163,11 +165,11 @@ export function useSettingsLogin(input?: UseSettingsLoginInput | null): UseSetti
               textOf(body.message) === '' ? '已发起授权，请按提示完成。' : textOf(body.message),
             )
           }
-        } else if (action === 'remove') {
+        } else if (action === 'disconnect') {
           showNoticeOf(
             props,
             textOf(body.message) === ''
-              ? '已清除授权：该连接器的工具随即不可用，需要时须重新授权。'
+              ? '已清除授权：连接器已从本机断开并清除令牌，需要时须重新授权。'
               : textOf(body.message),
           )
         } else {
@@ -421,6 +423,7 @@ export function useSettingsLogin(input?: UseSettingsLoginInput | null): UseSetti
             : '已禁用该 Provider：它的专家、技能与连接器不再出现在会话面板与完整面板。',
         )
         await props.loadProviders()
+        notifyProvidersChanged({ providerId, enabled })
       } catch (error) {
         showNoticeOf(props, '切换失败：' + messageOf(error), 'error')
       }

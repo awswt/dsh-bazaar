@@ -189,7 +189,7 @@ entry id 规则：`bz-<providerId>-<connectorId>`（`connectorId` 中的非 `[A-
 ### 6.3 双写顺序
 
 ```
-1. 解析出 spec（url / transport / serverName / headers 模板）
+1. 解析出 spec（url / transport / serverName / headers 模板）；`transport: sse` 在这里统一转成 stdio 桥（宿主只认 `stdio` / `streamable-http`，直写 sse 会被 schema 拒绝并表现为 tools/list = 0）
 2. credentials.set(ref, token)            ← 先有凭据，否则 loader 挂上会因解析失败起不来
 3. ctx.loader.create / update             ← 运行态立刻可用
 4. upsertMcpServers(patch, [spec]) + 原子写 ← 重启后仍在（同一条 commit 里落盘）
@@ -384,7 +384,7 @@ refreshAccessToken({ metadata, clientId, clientSecret, refreshToken, options })
 | **断开**               | remove | remove        | unset       | 加入该 id  | 立即失去该组工具 |
 | 外部管理（§4.3）       | 不碰   | 不碰          | 不碰        | 不碰       | 不碰             |
 
-「移除」与「断开」在界面上必须是两个按钮，且「断开」二次确认里写明「其它会话也会失去这个连接器」。
+「移除」与「断开」在界面上必须是两个按钮，且「断开」二次确认里写明「其它会话也会失去这个连接器」。设置页的「清除授权」走 `disconnect`：先卸 loader 条目，再从宿主 `credentials` 清掉该连接器的令牌；不要发 provider 级 `remove`，否则会留下「记录删了、挂载和令牌还在」的幽灵授权。
 
 ### 9.2 落盘
 

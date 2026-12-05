@@ -88,8 +88,8 @@ test('uninstall：按 slug 定位目录并如实报出被删的 slug（不是市
     assert.equal(payload.slug, 'pdf-tools-dir')
     assert.equal(
       state.notices.at(-1)?.text,
-      '已卸载技能 pdf-tools-dir。',
-      '提示必须写真正删掉的目录名，不能写市场 id',
+      '已在本会话移除技能 pdf-tools-dir。',
+      '提示必须写真正移除的 slug，且明确为会话级移除',
     )
   } finally {
     fetchScript.restore()
@@ -125,40 +125,29 @@ test('slug / installId 缺省时退回 row.id（边界）', async () => {
     await instance.uninstallSkill(bare)
     const uninstallPayload = fetchScript.calls[1]?.payload as PlainObject | undefined
     assert.equal(uninstallPayload?.slug, 'only-id')
-    assert.equal(state.notices.at(-1)?.text, '已卸载技能 only-id。')
+    assert.equal(state.notices.at(-1)?.text, '已在本会话移除技能 only-id。')
   } finally {
     fetchScript.restore()
   }
 })
 
-test('requestUninstallSkill：只弹确认框、不动磁盘，确认后才发卸载请求', async () => {
+test('requestUninstallSkill：会话级技能移除直接执行，不再弹警告确认框', async () => {
   const kit = await loadKit()
   const fetchScript = withFetchScript([{ body: { ok: true } }])
   try {
     const confirms: ConfirmDialogSpec[] = []
-    const { kit: instance } = makeKit(kit, {
+    const { kit: instance, state } = makeKit(kit, {
       setConfirm(next: ConfirmDialogSpec) {
         confirms.push(next)
       },
     })
     instance.requestUninstallSkill(ROW)
-    assert.equal(confirms.length, 1, '点卸载只弹确认框')
-    const pending = confirms[0]
-    assert.ok(pending !== undefined)
-    assert.equal(pending.action, 'uninstall-skill', '确认框要带可识别的 action 标识')
-    assert.equal(pending.confirmLabel, '卸载')
-    assert.equal(
-      pending.body,
-      '将从本机删除技能目录 .dsh/skills/pdf-tools-dir/，需要时须重新安装。',
-      '文案里的目录必须用 slug（真正被删的那个），不能用市场 id',
-    )
-    // 反向控制：只弹框时一个请求都不许发出——用户还没点确认。
-    assert.equal(fetchScript.calls.length, 0, '弹确认框本身不得发请求')
-
-    await pending.run()
-    assert.equal(fetchScript.calls.length, 1, '确认之后才发一次')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(confirms.length, 0, '会话级技能移除不得弹确认框')
+    assert.equal(fetchScript.calls.length, 1, '直接发一次移除请求')
     const payload = fetchScript.calls[0]?.payload as PlainObject | undefined
     assert.equal(payload?.slug, 'pdf-tools-dir')
+    assert.equal(state.notices.at(-1)?.text, '已在本会话移除技能 pdf-tools-dir。')
   } finally {
     fetchScript.restore()
   }

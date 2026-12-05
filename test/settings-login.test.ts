@@ -455,13 +455,13 @@ test('connectConnectorHere 的 needsToken 弹令牌表单；submitToken 经 toke
   }
 })
 
-test('runConnectorAction 按动作分文案并重取连接器域；remove 走同一入口', async () => {
+test('runConnectorAction 按动作分文案并重取连接器域；disconnect 走同一入口', async () => {
   const stub = stubFetchPayload((url, rawPayload) => {
     const payload = (rawPayload ?? {}) as Record<string, unknown>
     if (url.includes('/connectors/action') && payload.action === 'authorize') {
       return okResponse({ authorizeUrl: 'https://x/auth', message: '' })
     }
-    if (url.includes('/connectors/action') && payload.action === 'remove') {
+    if (url.includes('/connectors/action') && payload.action === 'disconnect') {
       return okResponse({ message: '已清除' })
     }
     return okResponse({})
@@ -469,12 +469,12 @@ test('runConnectorAction 按动作分文案并重取连接器域；remove 走同
   try {
     const ui = await bootHook()
     await ui.render()
-    void latestLogin(ui).runConnectorAction('workbuddy', { id: 'c-9' }, 'remove')
+    void latestLogin(ui).runConnectorAction('workbuddy', { id: 'c-9' }, 'disconnect')
     await ui.harness.flush(4)
     assert.equal(
       ui.calls.notices.some((entry) => entry.includes('已清除')),
       true,
-      'remove 的回执 message 要透成提示（不许共用授权文案）',
+      'disconnect 的回执 message 要透成提示（不许共用授权文案）',
     )
     assert.deepEqual(ui.calls.reloadConnectors, ['workbuddy'], '动作成功要重取连接器域')
   } finally {

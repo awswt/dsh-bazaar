@@ -7,10 +7,11 @@ import { React } from '../core/react.ts'
 export interface PopoverAnchor {
   left: number
   bottom: number
+  width?: number
 }
 
 export interface PopoverAnchorNode {
-  getBoundingClientRect?: () => { left: number; top: number }
+  getBoundingClientRect?: () => { left: number; top: number; right?: number; width?: number }
   contains?: (target: Node | null) => boolean
 }
 
@@ -21,6 +22,10 @@ export interface PopoverAnchorRef {
 export interface PopoverAnchorRefs {
   hostRef?: PopoverAnchorRef | null
   popoverRef?: PopoverAnchorRef | null
+  width?: number
+  offsetLeft?: number
+  align?: 'left' | 'right'
+  bounds?: { left: number; width: number } | null
 }
 
 /**
@@ -40,6 +45,35 @@ export function usePopoverAnchor(
   const setAnchor = anchorPair[1]
   const hostRef = refs === undefined || refs === null ? null : (refs.hostRef ?? null)
   const popoverRef = refs === undefined || refs === null ? null : (refs.popoverRef ?? null)
+  const maxPopWidth =
+    refs !== undefined && refs !== null && typeof refs.width === 'number' && refs.width > 0
+      ? refs.width
+      : 680
+  const align: 'left' | 'right' =
+    refs !== undefined && refs !== null && refs.align === 'right' ? 'right' : 'left'
+  const boundsLeft =
+    refs !== undefined &&
+    refs !== null &&
+    refs.bounds !== undefined &&
+    refs.bounds !== null &&
+    typeof refs.bounds.left === 'number'
+      ? refs.bounds.left
+      : null
+  const boundsWidth =
+    refs !== undefined &&
+    refs !== null &&
+    refs.bounds !== undefined &&
+    refs.bounds !== null &&
+    typeof refs.bounds.width === 'number' &&
+    refs.bounds.width > 0
+      ? refs.bounds.width
+      : null
+  const offsetLeft =
+    refs !== undefined && refs !== null && typeof refs.offsetLeft === 'number'
+      ? refs.offsetLeft
+      : align === 'right'
+        ? 0
+        : -120
 
   React.useEffect(() => {
     if (active !== true) {
@@ -61,12 +95,40 @@ export function usePopoverAnchor(
         return
       }
       const rect = node.getBoundingClientRect()
-      const vw = Number(window.innerWidth) || 1024
-      const vh = Number(window.innerHeight) || 768
-      const popWidth = Math.min(680, Math.max(280, vw - 24))
-      // 略微向左居中对齐于整个输入栏，避免贴着右侧偏斜。
-      const left = Math.max(12, Math.min(rect.left - 120, vw - popWidth - 12))
-      const bottom = Math.max(12, vh - rect.top + 10)
+      const docEl =
+        typeof document !== 'undefined' && document !== null ? document.documentElement : undefined
+      const docW =
+        docEl !== null && docEl !== undefined && typeof docEl.clientWidth === 'number'
+          ? docEl.clientWidth
+          : 0
+      const docH =
+        docEl !== null && docEl !== undefined && typeof docEl.clientHeight === 'number'
+          ? docEl.clientHeight
+          : 0
+      const vw = docW > 0 ? docW : Number(window.innerWidth) || 1024
+      const vh = docH > 0 ? docH : Number(window.innerHeight) || 768
+      const bottom = Math.max(12, vh - rect.top + (align === 'right' ? 8 : 10))
+      if (boundsLeft !== null && boundsWidth !== null) {
+        const popWidth = Math.min(boundsWidth, maxPopWidth, Math.max(200, vw - 24))
+        const rawLeft = boundsWidth > popWidth ? boundsLeft + boundsWidth - popWidth : boundsLeft
+        const left = Math.max(12, Math.min(rawLeft, vw - popWidth - 12))
+        setAnchor({
+          left: Math.round(left),
+          bottom: Math.round(bottom),
+          width: Math.round(popWidth),
+        })
+        return
+      }
+      const popWidth = Math.min(maxPopWidth, Math.max(200, vw - 24))
+      const rawLeft =
+        align === 'right'
+          ? (typeof rect.right === 'number'
+              ? rect.right
+              : rect.left + (typeof rect.width === 'number' ? rect.width : 0)) -
+            popWidth +
+            offsetLeft
+          : rect.left + offsetLeft
+      const left = Math.max(12, Math.min(rawLeft, vw - popWidth - 12))
       setAnchor({ left: Math.round(left), bottom: Math.round(bottom) })
     }
     updateAnchor()
@@ -113,7 +175,17 @@ export function usePopoverAnchor(
         document.removeEventListener('mousedown', onMouseDown)
       }
     }
-  }, [active, setActive, hostRef, popoverRef])
+  }, [
+    active,
+    setActive,
+    hostRef,
+    popoverRef,
+    maxPopWidth,
+    offsetLeft,
+    align,
+    boundsLeft,
+    boundsWidth,
+  ])
 
   return anchor
 }
@@ -126,5 +198,12 @@ export function usePopoverAnchor(
  */
 export function popoverPortalStyle(anchor: PopoverAnchor | null): CSSProperties {
   if (anchor === null) return { visibility: 'hidden' }
+  if (typeof anchor.width === 'number' && anchor.width > 0) {
+    return {
+      left: String(anchor.left) + 'px',
+      bottom: String(anchor.bottom) + 'px',
+      width: String(anchor.width) + 'px',
+    }
+  }
   return { left: String(anchor.left) + 'px', bottom: String(anchor.bottom) + 'px' }
 }

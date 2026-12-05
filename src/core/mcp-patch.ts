@@ -11,9 +11,13 @@
  *         name: "@deepseek-ai/dsh-mcp-client"
  *         config:
  *           serverName: <name>
- *           transport: streamable-http | sse | stdio
+ *           transport: streamable-http | stdio
  *           url: https://...
  *           headers: { Authorization: ... }
+ *
+ * 宿主只接受 `stdio` 与 `streamable-http`；旧式 `sse` 端点必须先由调用方
+ * 转成 stdio 桥，不能直接把 `transport: sse` 写进 patch（schema 会拒绝，
+ * 表现为连接「成功」但 tools/list 为 0）。
  *
  * 只保留连接器管理需要的那部分：读、增/改、禁用/启用、删除。用 YAML Document API
  * 而不是字符串拼装，保证用户文件里既有的注释与其他插件条目原样保留。
@@ -163,6 +167,10 @@ export function normalizeSpec(spec: unknown): McpServerSpec {
     throw new Error(`${name}: ${String(out.transport)} 传输必须给出 url`)
   }
   if (spec.disabled === true) out.disabled = true
+  if (typeof spec.id === 'string') {
+    const cleanId = spec.id.trim()
+    if (cleanId !== '' && SERVER_NAME_PATTERN.test(cleanId)) out.id = cleanId
+  }
   return out as McpServerSpec
 }
 
@@ -340,7 +348,12 @@ export function upsertMcpServers(
     const patch = new YAMLMap<string, unknown>()
     const insert = new YAMLSeq<unknown>()
     for (const spec of additions) {
-      insert.items.push(makeEntry(spec, nextEntryId(spec.name, ids)))
+      const preferredId =
+        typeof spec.id === 'string' && spec.id !== '' && !ids.has(spec.id)
+          ? spec.id
+          : nextEntryId(spec.name, ids)
+      ids.add(preferredId)
+      insert.items.push(makeEntry(spec, preferredId))
       added.push(spec.name)
     }
     patch.set('insert', insert)

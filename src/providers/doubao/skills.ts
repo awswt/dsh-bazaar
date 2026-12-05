@@ -145,6 +145,7 @@ export interface InstallDoubaoSkillParams {
   providerId?: string
   skillId?: string
   workspace?: string
+  skillsRootDir?: string
   force?: boolean
 }
 
@@ -483,8 +484,9 @@ export function createDoubaoSkills(options: DoubaoSkillsOptions = {}): DoubaoSki
     if (skillId === '') {
       return fail(CODES.PARAM_INVALID, 'installSkill 需要字符串 skillId', { field: 'skillId' })
     }
+    const skillsRootDir = asText(params.skillsRootDir).trim()
     const workspace = asText(params.workspace)
-    if (workspace === '') {
+    if (skillsRootDir === '' && workspace === '') {
       return fail(
         CODES.PARAM_INVALID,
         'installSkill 需要 workspace（技能装到该项目的 .dsh/skills）',
@@ -510,8 +512,10 @@ export function createDoubaoSkills(options: DoubaoSkillsOptions = {}): DoubaoSki
       return fail(code, errorMessageOf(error), details)
     }
 
-    const root = await projectRootOf(workspace)
-    const target = path.join(root, SKILLS_DIR, slug)
+    const target =
+      skillsRootDir !== ''
+        ? path.join(path.resolve(skillsRootDir), slug)
+        : path.join(await projectRootOf(workspace), SKILLS_DIR, slug)
     const force = params.force === true
 
     return withInstallLock<InstallDoubaoSkillResult>(

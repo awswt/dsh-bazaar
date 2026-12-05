@@ -47,6 +47,7 @@ import type {
   GetConnectorResult,
   ListConnectorsParams,
   ListConnectorsResult,
+  SessionConnectCallback,
   SessionEnabledForFn,
 } from './connectors.js'
 import { createDoubaoExperts } from './experts.js'
@@ -103,6 +104,7 @@ export interface DoubaoProviderDeps {
   oauthSessions?: OAuthSessionStore | null
   redirectUriFor?: (() => string | null) | null
   sessionEnabledFor?: SessionEnabledForFn
+  onSessionConnect?: SessionConnectCallback
 }
 
 export type DoubaoLoginActionResult =
@@ -249,6 +251,7 @@ export function createDoubaoProvider(deps: DoubaoProviderDeps = {}): DoubaoProvi
     redirectUriFor: deps.redirectUriFor,
     fetchImpl: oauthFetch,
     sessionEnabledFor: deps.sessionEnabledFor,
+    onSessionConnect: deps.onSessionConnect,
   })
 
   async function listExperts(

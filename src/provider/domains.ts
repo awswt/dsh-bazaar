@@ -232,21 +232,22 @@ export function createDomainViews(deps: DomainViewsDeps): DomainViews {
     const targets = await targetGroups(params.sessionId, params.providers)
     if (targets.ok === false) return targets
 
-    const groups: DomainGroup[] = []
-    for (const record of targets.items) {
-      const outcome = await dispatcher.call({
-        domain: 'expertMarket',
-        method: 'listExperts',
-        providerId: record.id,
-        params: {
-          query: typeof params.query === 'string' ? params.query : '',
-          categoryId: params.categoryId,
-          page: paging.page,
-          pageSize: paging.pageSize,
-        },
-      })
-      groups.push(groupOf(record, outcome, (item) => ({ ...item, providerId: record.id })))
-    }
+    const groups: DomainGroup[] = await Promise.all(
+      targets.items.map(async (record) => {
+        const outcome = await dispatcher.call({
+          domain: 'expertMarket',
+          method: 'listExperts',
+          providerId: record.id,
+          params: {
+            query: typeof params.query === 'string' ? params.query : '',
+            categoryId: params.categoryId,
+            page: paging.page,
+            pageSize: paging.pageSize,
+          },
+        })
+        return groupOf(record, outcome, (item) => ({ ...item, providerId: record.id }))
+      }),
+    )
     qualify(groups)
     return ok({
       groups,
@@ -379,16 +380,15 @@ export function createDomainViews(deps: DomainViewsDeps): DomainViews {
     if (paging.ok === false) return paging
     const targets = await targetGroups(params.sessionId, params.providers)
     if (targets.ok === false) return targets
-    const groups: DomainGroup[] = []
-    for (const record of targets.items) {
-      groups.push(
-        await collectSkillGroup(record, {
+    const groups: DomainGroup[] = await Promise.all(
+      targets.items.map((record) =>
+        collectSkillGroup(record, {
           query: params.query ?? '',
           page: paging.page,
           pageSize: paging.pageSize,
         }),
-      )
-    }
+      ),
+    )
     return ok({
       groups,
       items: flatten(groups),
@@ -441,6 +441,9 @@ export function createDomainViews(deps: DomainViewsDeps): DomainViews {
         skillId,
         force: params.force === true,
         workspace: params.workspace,
+        ...(typeof params.skillsRootDir === 'string' && params.skillsRootDir.trim() !== ''
+          ? { skillsRootDir: params.skillsRootDir.trim() }
+          : {}),
       },
     })
   }
@@ -480,6 +483,8 @@ export function createDomainViews(deps: DomainViewsDeps): DomainViews {
   }
 
   async function listConnectors(params: PlainObject = {}): Promise<OkEnvelope | FailEnvelope> {
+    const paging = pageOptions(params)
+    if (paging.ok === false) return paging
     const targets = await targetGroups(params.sessionId, params.providers)
     if (targets.ok === false) return targets
     const query = typeof params.query === 'string' ? params.query.trim().toLowerCase() : ''
@@ -498,33 +503,53 @@ export function createDomainViews(deps: DomainViewsDeps): DomainViews {
         },
       )
     }
-    const groups: DomainGroup[] = []
-    for (const record of targets.items) {
-      const outcome = await dispatcher.call({
-        domain: 'connectorMarket',
-        method: 'listConnectors',
-        providerId: record.id,
-        params: { query, status, sessionId: params.sessionId },
-      })
-      if (outcome.ok === true) {
-        const filtered = filterConnectors(
-          Array.isArray(outcome.items) ? (outcome.items as PlainObject[]) : [],
-          query,
-          status,
-        )
-        outcome.items = filtered
-        outcome.total = filtered.length
-        outcome.matchedTotal = filtered.length
-      }
-      groups.push(groupOf(record, outcome, (item) => ({ ...item, providerId: record.id })))
-    }
+    const groups: DomainGroup[] = await Promise.all(
+      targets.items.map(async (record) => {
+        const outcome = await dispatcher.call({
+          domain: 'connectorMarket',
+          method: 'listConnectors',
+          providerId: record.id,
+          params: {
+            query,
+            status,
+            sessionId: params.sessionId,
+          },
+        })
+        if (outcome.ok === true) {
+          const filtered = filterConnectors(
+            Array.isArray(outcome.items) ? (outcome.items as PlainObject[]) : [],
+            query,
+            status,
+          )
+          const total = filtered.length
+          const pageSize = paging.pageSize
+          const offset = pageSize === undefined ? 0 : (paging.page - 1) * pageSize
+          const pageItems =
+            pageSize === undefined ? filtered : filtered.slice(offset, offset + pageSize)
+          outcome.items = pageItems
+          outcome.total = total
+          outcome.matchedTotal = total
+          outcome.hasMore = pageSize !== undefined && offset + pageItems.length < total
+        }
+        return groupOf(record, outcome, (item) => ({ ...item, providerId: record.id }))
+      }),
+    )
     qualify(groups)
+    const total = groups.reduce((sum, group) => {
+      const value = Number(group.matchedTotal ?? group.total ?? 0)
+      return sum + (Number.isFinite(value) ? value : 0)
+    }, 0)
     return ok({
       groups,
       items: flatten(groups),
       activeProviders: groups.map((group) => group.providerId),
       query,
       status,
+      page: paging.page,
+      pageSize: paging.pageSize,
+      total,
+      matchedTotal: total,
+      hasMore: groups.some((group) => group.hasMore === true),
     })
   }
 

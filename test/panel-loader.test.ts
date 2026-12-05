@@ -25,7 +25,9 @@ interface PanelEnvelope {
 }
 
 interface PanelLoaderInternals {
-  createPanelLoader: (options: Record<string, unknown>) => { load: () => Promise<unknown> }
+  createPanelLoader: (options: Record<string, unknown>) => {
+    load: (options?: { fresh?: boolean }) => Promise<unknown>
+  }
 }
 
 async function bootHelpers(): Promise<PanelLoaderInternals> {
@@ -171,6 +173,21 @@ test('sessionId 为空也照发一次请求（服务端会拒，但错误要落�
     assert.equal(returned, null)
     assert.equal(state.read().phase, 'error')
     assert.notEqual(state.read().message, null, '失败原因要在')
+  } finally {
+    stub.restore()
+  }
+})
+
+test('动作后的 fresh 拉取带 fresh=1，首次进入仍走缓存口径', async () => {
+  const { createPanelLoader } = await bootHelpers()
+  const stub = stubFetchInit(() => okResponse({ ok: true, state: { expert: null } }))
+  try {
+    const state = makeState({ phase: 'loading', data: null, message: null })
+    const loader = createPanelLoader({ getSessionId: () => 's-1', setPanel: state.set })
+    await loader.load()
+    assert.equal(stub.calls[0]?.url.includes('fresh=1'), false, '首次进入不应绕过汇总缓存')
+    await loader.load({ fresh: true })
+    assert.equal(stub.calls[1]?.url.includes('fresh=1'), true, '动作后必须拿新快照')
   } finally {
     stub.restore()
   }

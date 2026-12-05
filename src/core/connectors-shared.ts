@@ -169,7 +169,13 @@ export function connectorToolOwner<T extends ConnectorPluginRef>(
 ): T | undefined {
   for (const plugin of plugins) {
     for (const prefix of plugin.prefixes) {
-      if (name.startsWith(prefix)) return plugin
+      if (!name.startsWith(prefix)) continue
+      // 只到第一段的前缀（`mcp_`、`dsh_`）不能接管同名的双下划线命名空间：
+      // `mcp_` 属于 mcp_connector_* 这类插件自有工具，`mcp__<server>__` 是宿主
+      // 的 MCP 工具。dsh-mcp-connector 曾因此把 280 个 mcp__ 工具都算成自己的，
+      // 默认 provider 一失活就整片从会话里消失。
+      if (prefix.endsWith('_') && name.charAt(prefix.length) === '_') continue
+      return plugin
     }
   }
   return undefined

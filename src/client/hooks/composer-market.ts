@@ -2,6 +2,7 @@
  * 胶囊入口（ComposerEntry）的市场浏览线 Hook：三域缓存、取数、翻页、筛选重载与搜索防抖。
  */
 import type { Dispatch, SetStateAction } from 'react'
+import { textOf } from '../core/format.ts'
 import { messageOf } from '../core/http.ts'
 import { React } from '../core/react.ts'
 import { openDebounce, type DebounceScope } from '../core/scopes.ts'
@@ -117,6 +118,21 @@ export function useComposerMarket(
   queryRef.current = queryMap
   const categoryRef = React.useRef<ComposerTextMap>(categoryMap)
   categoryRef.current = categoryMap
+  const sessionIdRef = React.useRef<unknown>(props.sessionId)
+  const requestSeqRef = React.useRef<number>(0)
+  const prevSessionRef = React.useRef<unknown>(props.sessionId)
+  sessionIdRef.current = props.sessionId
+
+  // 切换会话时立即清空上一个会话的三域缓存与筛选词，防止旧会话列表与在途响应串入新会话。
+  React.useEffect(() => {
+    if (prevSessionRef.current === props.sessionId) return
+    prevSessionRef.current = props.sessionId
+    requestSeqRef.current += 1
+    searchDebounce.cancel()
+    setDomains(domainMap<DomainState | null>(null))
+    setQueryMap(domainMap<string>(''))
+    setCategoryMap(domainMap<string>(''))
+  }, [props.sessionId, searchDebounce])
 
   const loadDomain = React.useCallback(
     async (
@@ -124,12 +140,23 @@ export function useComposerMarket(
       options?: ComposerMarketLoadOptions | null,
     ): Promise<void> => {
       const ids = activeProviderIds(providers).slice()
-      if (ids.length === 0) {
+      const opts = options === undefined || options === null ? {} : options
+      const effectiveCategory =
+        opts.categoryId !== undefined ? textOf(opts.categoryId) : categoryRef.current[kindOfDomain]
+      const allowEmptyProviders = kindOfDomain === 'skill' && effectiveCategory === 'skillMarket'
+      if (ids.length === 0 && !allowEmptyProviders) {
         setDomains((previous) => patchKindMap(previous, kindOfDomain, domainState('ready')))
         return
       }
-      const opts = options === undefined || options === null ? {} : options
-      const append = opts.append === true
+      const fetchOpts: ComposerMarketLoadOptions = allowEmptyProviders
+        ? Object.assign({}, opts, {
+            categoryId: effectiveCategory,
+            query: opts.query !== undefined ? opts.query : queryRef.current[kindOfDomain],
+          })
+        : opts
+      const append = fetchOpts.append === true
+      const reqSessionId = props.sessionId
+      const reqSeq = requestSeqRef.current
       if (append !== true) {
         setDomains((previous) =>
           // 保住上一个状态的 groups 与分页字段：整域清成 loading 会让面板在
@@ -138,7 +165,8 @@ export function useComposerMarket(
         )
       }
       try {
-        const result = await fetchDomain(kindOfDomain, props.sessionId, ids, opts)
+        const result = await fetchDomain(kindOfDomain, reqSessionId, ids, fetchOpts)
+        if (requestSeqRef.current !== reqSeq || sessionIdRef.current !== reqSessionId) return
         setDomains((previous) => {
           const current = previous[kindOfDomain]
           const next =
@@ -153,6 +181,7 @@ export function useComposerMarket(
           onDisabledIds(disabledIdsOf(result))
         }
       } catch (error) {
+        if (requestSeqRef.current !== reqSeq || sessionIdRef.current !== reqSessionId) return
         if (append === true) {
           showNoticeOf(props, '加载更多失败：' + messageOf(error), 'error')
         } else {

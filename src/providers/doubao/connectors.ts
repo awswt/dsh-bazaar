@@ -81,11 +81,14 @@ import {
   describeConnector,
   flattenPlugins,
   indexInstalled,
+  isPlaceholderEndpoint,
 } from './connectors-shared.js'
 import type { DoubaoConnectorItem, FlattenedPluginConnector } from './connectors-shared.js'
 
 /** 缓存版本：适配器派生字段变化时递增，让旧快照失效而不是继续显示旧语义。 */
 const CACHE_SCHEMA = 2
+const STANDARD_AUTH_DONE_TTL_MS = 60_000
+const STANDARD_AUTH_SEEN_TTL_MS = 10 * 60_000
 
 // 对外契约面不变：测试与文档仍从本文件取这几个导出，由这里转发。
 export { PROVIDER_ID, describeConnector, buildPatchSnippet } from './connectors-shared.js'
@@ -117,6 +120,8 @@ export interface DoubaoConnectorProvisioner {
     serverName: string
   }) => Promise<DisconnectResult> | DisconnectResult
   setDisabled: (id: string, disabled: boolean) => Promise<SetDisabledResult> | SetDisabledResult
+  /** loader 条目是否被持久化停用（`disabled:`）。缺省视为未停用。 */
+  entryDisabled?: (id: string) => boolean
   status?: (
     ids: readonly string[],
   ) => Promise<DoubaoProvisionerStatusResult> | DoubaoProvisionerStatusResult
@@ -136,7 +141,16 @@ export interface DoubaoCredentialsChannel {
   ) => Promise<OkEnvelope<PlainObject> | FailEnvelope> | OkEnvelope<PlainObject> | FailEnvelope
 }
 
-export type SessionEnabledForFn = (sessionId: string, connectorId: string) => boolean
+export type SessionEnabledForFn = (
+  sessionId: string,
+  connectorId: string,
+) => boolean | Promise<boolean>
+
+export type SessionConnectCallback = (
+  sessionId: string,
+  connectorId: string,
+  serverName?: string,
+) => Promise<void> | void
 
 export interface DoubaoConnectorsOptions {
   http?: DoubaoConnectorsHttp
@@ -152,6 +166,7 @@ export interface DoubaoConnectorsOptions {
   /** 标准 OAuth 的 fetch 注入点；生产不传，测试用来离线驱动发现与注册。 */
   fetchImpl?: typeof globalThis.fetch
   sessionEnabledFor?: SessionEnabledForFn
+  onSessionConnect?: SessionConnectCallback
   /** 挂载后等待工具注册的预算（毫秒）；默认 5000，测试可传 0。 */
   toolWaitMs?: number
 }
@@ -251,6 +266,7 @@ export function createDoubaoConnectors(
     redirectUriFor,
     fetchImpl,
     sessionEnabledFor,
+    onSessionConnect,
     toolWaitMs,
   } = options
   if (http === undefined || typeof http.post !== 'function') {
@@ -261,8 +277,60 @@ export function createDoubaoConnectors(
   // 豆包侧授权成功的 id：上游 `auth_status` 可能滞后一两次刷新，这里先记住本进程
   // 内的事实，列表刷新才能立刻显示「已授权（豆包侧）」。
   const providerAuthorized = new Set<string>()
-  // 标准 MCP OAuth 的 state → 条目；授权会话本身在宿主 oauthSessions 里。
-  const standardAuthItems = new Map<string, DoubaoConnectorItem>()
+  // 标准 MCP OAuth 的 state → 条目与发起时的对话会话 id；授权会话本身在宿主 oauthSessions 里。
+  const standardAuthItems = new Map<string, { item: DoubaoConnectorItem; chatSessionId?: string }>()
+  // 记录近期本进程发起过的标准 OAuth state（带 TTL 自动清理），防止完成后或并发轮询穿透落到豆包上游 /oauth/status。
+  const standardAuthSeen = new Map<string, number>()
+
+  function markStandardAuthSeen(attemptId: string): void {
+    const now = Date.now()
+    for (const [key, at] of standardAuthSeen) {
+      if (now - at > STANDARD_AUTH_SEEN_TTL_MS) standardAuthSeen.delete(key)
+    }
+    standardAuthSeen.set(attemptId, now)
+  }
+
+  function hasStandardAuthSeen(attemptId: string): boolean {
+    const at = standardAuthSeen.get(attemptId)
+    if (at === undefined) return false
+    if (Date.now() - at > STANDARD_AUTH_SEEN_TTL_MS) {
+      standardAuthSeen.delete(attemptId)
+      return false
+    }
+    return true
+  }
+  // 正在换令牌 + 挂载中的标准 OAuth state 单飞锁，防止 1.5s/2s 并发轮询重入花掉一次性 code。
+  const standardAuthInFlight = new Set<string>()
+  // 已完成的标准 OAuth 短时结果缓存（60s），保证并发晚到的 poll 幂等拿到同一份终态结果。
+  const standardAuthDone = new Map<
+    string,
+    { at: number; connectorId: string; result: OkEnvelope<PlainObject> | FailEnvelope }
+  >()
+
+  function readStandardAuthDone(
+    attemptId: string,
+  ): OkEnvelope<PlainObject> | FailEnvelope | undefined {
+    const cached = standardAuthDone.get(attemptId)
+    if (cached === undefined) return undefined
+    if (Date.now() - cached.at > STANDARD_AUTH_DONE_TTL_MS) {
+      standardAuthDone.delete(attemptId)
+      return undefined
+    }
+    return cached.result
+  }
+
+  function rememberStandardAuthDone(
+    attemptId: string,
+    connectorId: string,
+    result: OkEnvelope<PlainObject> | FailEnvelope,
+  ): OkEnvelope<PlainObject> | FailEnvelope {
+    const now = Date.now()
+    for (const [key, entry] of standardAuthDone) {
+      if (now - entry.at > STANDARD_AUTH_DONE_TTL_MS) standardAuthDone.delete(key)
+    }
+    standardAuthDone.set(attemptId, { at: now, connectorId, result })
+    return result
+  }
 
   /**
    * loader 条目 id。provisioner 不可用时退化成同一个算法——`entryIdFor` 是纯函数，
@@ -405,7 +473,11 @@ export function createDoubaoConnectors(
    */
   function usableConnectors(items: unknown): DoubaoConnectorItem[] {
     if (Array.isArray(items) !== true) return []
-    return (items as DoubaoConnectorItem[]).filter((item) => item.providerHosted !== true)
+    return (items as DoubaoConnectorItem[]).filter(
+      (item) =>
+        item.providerHosted !== true &&
+        isPlaceholderEndpoint(item.url ?? '', item.headers ?? {}) !== true,
+    )
   }
 
   async function fetchAll(): Promise<{ ok: true; items: DoubaoConnectorItem[] } | FailEnvelope> {
@@ -431,13 +503,16 @@ export function createDoubaoConnectors(
 
   async function load(loadOptions: { refresh?: boolean } = {}): Promise<LoadConnectorsResult> {
     const refresh = loadOptions.refresh === true
-    if (refresh !== true && memory !== null && isFresh(memoryAt) === true) {
+    // 空快照不能当「新鲜缓存」：登录前的一次空响应会把 `[]` 存成 TTL 内的真相，
+    // 之后带 query 的列表一律返回空（直到手动 refresh=1）。宁可多打一次上游，
+    // 也不要把「没取到」固化成「没有连接器」。
+    if (refresh !== true && memory !== null && memory.length > 0 && isFresh(memoryAt) === true) {
       return { ok: true, items: usableConnectors(memory), savedAt: memoryAt, source: 'memory' }
     }
     if (refresh !== true && diskChecked === false) {
       diskChecked = true
       const disk = await readDisk()
-      if (disk !== null && isFresh(disk.savedAt) === true) {
+      if (disk !== null && disk.items.length > 0 && isFresh(disk.savedAt) === true) {
         memory = usableConnectors(disk.items)
         memoryAt = disk.savedAt
         return { ok: true, items: memory, savedAt: memoryAt, source: 'cache' }
@@ -527,64 +602,142 @@ export function createDoubaoConnectors(
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
     const mounted = new Set<string>()
     const toolCounts = new Map<string, number | null>()
-    if (activeProvisioner !== null && typeof activeProvisioner.status === 'function') {
-      const ids = items.map((item) => entryIdOf(item.id))
-      const outcome = await activeProvisioner.status(ids)
-      // `ProvisionerStatusResult` 只有 mounted/missing 两个数组；早期这里多判了
-      // `outcome.ok === true`，真实宿主永远不带 ok，于是一旦挂载成功列表仍显示
-      // 「可连接」——点「连接」永远连不上第二条，正是「连了却不显示已连接」的根因。
-      if (outcome !== null && outcome !== undefined && Array.isArray(outcome.mounted)) {
-        for (const id of outcome.mounted) mounted.add(id)
+    const serverNames = new Map<string, string>()
+    if (activeProvisioner !== null) {
+      const candidateIds: string[] = []
+      for (const item of items) {
+        const entryId = entryIdOf(item.id)
+        candidateIds.push(entryId)
+        const serverName = activeProvisioner.serverNameFor(PROVIDER_ID, item.id, item.serverName)
+        serverNames.set(item.id, serverName)
+        const legacyId = 'mcp-' + serverName
+        if (legacyId !== entryId) candidateIds.push(legacyId)
+      }
+      if (typeof activeProvisioner.status === 'function') {
+        const outcome = await activeProvisioner.status(candidateIds)
+        if (outcome !== null && outcome !== undefined && Array.isArray(outcome.mounted)) {
+          for (const id of outcome.mounted) mounted.add(id)
+        }
       }
       if (typeof activeProvisioner.toolCountFor === 'function') {
         for (const item of items) {
-          if (mounted.has(entryIdOf(item.id)) !== true) continue
-          const serverName = activeProvisioner.serverNameFor(PROVIDER_ID, item.id, item.serverName)
+          const entryId = entryIdOf(item.id)
+          const serverName = serverNames.get(item.id)
+          if (serverName === undefined) continue
+          const legacyId = 'mcp-' + serverName
+          const knownMounted = mounted.has(entryId) || mounted.has(legacyId)
+          if (knownMounted !== true) continue
+          mounted.add(entryId)
           toolCounts.set(item.id, activeProvisioner.toolCountFor(serverName))
         }
       }
     }
+
+    // 扫描宿主 credentials 中已保存的本机凭据：已存凭据的条目默认已授权，绝不反复要求授权。
+    const credentialReadySet = new Set<string>()
+    if (
+      credentials !== null &&
+      credentials !== undefined &&
+      typeof credentials.describe === 'function'
+    ) {
+      const candidates = items.filter(
+        (item) =>
+          item.mountable === true &&
+          (item.localOAuth === true ||
+            item.authType !== '' ||
+            (Array.isArray(item.authFields) && item.authFields.length > 0)),
+      )
+      await Promise.all(
+        candidates.map(async (item) => {
+          try {
+            const ref = connectorCredentialRef(PROVIDER_ID, item.id)
+            const described = await credentials.describe(ref)
+            if (described?.configured === true) credentialReadySet.add(item.id)
+          } catch {
+            // 凭据读取失败按未配置处理。
+          }
+        }),
+      )
+    }
+
+    const sessionDisabledMap = new Map<string, boolean>()
+    if (sessionId !== '' && typeof sessionEnabledFor === 'function') {
+      await Promise.all(
+        items.map(async (item) => {
+          if (item.mountable !== true) return
+          try {
+            const okEnabled = await Promise.resolve(sessionEnabledFor(sessionId, item.id))
+            sessionDisabledMap.set(item.id, okEnabled === false)
+          } catch {
+            sessionDisabledMap.set(item.id, false)
+          }
+        }),
+      )
+    }
+
     return items.map((item) => {
       if (item.mountable !== true) return item
-      const sessionDisabled =
-        sessionId !== '' && typeof sessionEnabledFor === 'function'
-          ? sessionEnabledFor(sessionId, item.id) === false
+      const entryId = entryIdOf(item.id)
+      const serverName = serverNames.get(item.id)
+      const legacyId = serverName === undefined ? '' : 'mcp-' + serverName
+      const sessionDisabled = sessionDisabledMap.get(item.id) === true
+      const isMounted =
+        activeProvisioner !== null &&
+        (mounted.has(entryId) || (legacyId !== '' && mounted.has(legacyId)))
+      const entryDisabled =
+        activeProvisioner !== null && typeof activeProvisioner.entryDisabled === 'function'
+          ? activeProvisioner.entryDisabled(entryId) === true ||
+            (legacyId !== '' && activeProvisioner.entryDisabled(legacyId) === true)
           : false
-      const isMounted = activeProvisioner !== null && mounted.has(entryIdOf(item.id))
+      const enabled = sessionDisabled !== true && entryDisabled !== true
       const toolCount = toolCounts.has(item.id)
         ? (toolCounts.get(item.id) ?? null)
         : isMounted === true
           ? null
           : 0
+      const emptyMount = toolCount === 0
+      const mountedLive = isMounted === true && emptyMount !== true
+      const credentialReady = credentialReadySet.has(item.id)
+      const authorized = credentialReady || mountedLive
       const providerSideAuthorized =
         item.providerSideAuthorized === true || providerAuthorized.has(item.id)
       const base: DoubaoConnectorItem = providerSideAuthorized
         ? { ...item, providerSideAuthorized: true }
         : item
-      if (isMounted !== true && sessionDisabled !== true) {
-        return base
+      if (authorized !== true && isMounted !== true) {
+        return {
+          ...base,
+          authorized: false,
+          credentialReady: false,
+          enabled,
+          stateDetail: {
+            ...base.stateDetail,
+            sessionDisabled,
+            enabled,
+          },
+        }
       }
-      // 停用优先于已连接：一个被本会话停用的连接，用户看到的应该是「已停用」而不是「已连接」。
-      // 挂载成功但工具数为 0（工具服务已就绪）不算「已连接」：端点可能接受连接但
-      // 要求授权，界面必须暴露这个事实，不能在下一轮又给一个「已连接」的假象。
-      const emptyMount = toolCount === 0
       const stateKey =
-        sessionDisabled === true
+        sessionDisabled === true || (authorized === true && mountedLive !== true)
           ? 'session-disabled'
-          : isMounted === true && emptyMount !== true
+          : mountedLive === true
             ? 'connected'
             : base.stateKey
       return {
         ...base,
         state: stateKey,
         stateKey,
-        connected: isMounted === true && emptyMount !== true,
+        enabled,
+        authorized,
+        credentialReady,
+        connected: mountedLive,
         toolCount: typeof toolCount === 'number' ? toolCount : base.toolCount,
         stateDetail: {
           ...base.stateDetail,
-          connected: isMounted === true && emptyMount !== true,
-          sessionDisabled,
-          enabled: isMounted === true,
+          connected: mountedLive,
+          sessionDisabled: sessionDisabled || (authorized && !mountedLive),
+          enabled,
+          mounted: isMounted === true,
           reason:
             emptyMount === true && isMounted === true
               ? {
@@ -730,6 +883,7 @@ export function createDoubaoConnectors(
    */
   async function beginStandardAuth(
     item: DoubaoConnectorItem,
+    chatSessionId?: string,
   ): Promise<OkEnvelope<PlainObject> | { ok: false; code: string; message: string }> {
     const started = await beginStandardOAuth(item, {
       providerId: PROVIDER_ID,
@@ -742,7 +896,13 @@ export function createDoubaoConnectors(
     if (started.ok !== true) {
       return { ok: false, code: started.code, message: started.message }
     }
-    standardAuthItems.set(started.sessionId, item)
+    markStandardAuthSeen(started.sessionId)
+    standardAuthItems.set(started.sessionId, {
+      item,
+      ...(typeof chatSessionId === 'string' && chatSessionId.trim() !== ''
+        ? { chatSessionId: chatSessionId.trim() }
+        : {}),
+    })
     return ok({
       connectorId: item.id,
       mode: 'oauth',
@@ -759,13 +919,25 @@ export function createDoubaoConnectors(
   /**
    * 轮询标准 OAuth；拿到 token 后落凭据、挂 MCP、验收工具数。
    * 只有工具数 > 0 才把会话 complete，避免「令牌存了但服务没挂上」被记成成功。
+   * 加单飞锁与短时完成缓存：并发轮询返回 exchanging，晚到轮询幂等返回结果，绝不穿透到豆包上游。
    */
   async function pollStandardAuth(
     connectorId: string,
     attemptId: string,
+    chatSessionId?: string,
   ): Promise<OkEnvelope<PlainObject> | FailEnvelope> {
-    const item = standardAuthItems.get(attemptId)
-    if (item === undefined) {
+    const cached = readStandardAuthDone(attemptId)
+    if (cached !== undefined) return cached
+    if (standardAuthInFlight.has(attemptId)) {
+      return ok({
+        connectorId,
+        done: false,
+        state: 'exchanging',
+        message: '正在换取令牌并挂载连接器，请稍候…',
+      })
+    }
+    const entry = standardAuthItems.get(attemptId)
+    if (entry === undefined) {
       return ok({
         connectorId,
         done: true,
@@ -775,96 +947,147 @@ export function createDoubaoConnectors(
         message: '授权会话不存在或已中断，请重新发起',
       })
     }
-    const result = await pollStandardOAuth(attemptId, {
-      providerId: PROVIDER_ID,
-      oauthSessions: oauthSessions ?? null,
-      redirectUri:
-        redirectUriFor === undefined || redirectUriFor === null ? null : redirectUriFor(),
-      logger,
-      fetchImpl,
-    })
-    if (result.done !== true) {
-      return ok({ connectorId, done: false, state: result.state, message: result.message ?? '' })
+    const item = entry.item
+    const liveSession = oauthSessions?.get(attemptId)
+    if (liveSession !== undefined && liveSession.status === 'pending') {
+      return ok({ connectorId, done: false, state: 'pending', message: '' })
     }
-    standardAuthItems.delete(attemptId)
-    if (result.success !== true) {
-      oauthSessions?.cancel(attemptId)
-      return ok({
-        connectorId,
-        done: true,
-        success: false,
-        expired: result.expired,
-        state: result.state,
-        applied: false,
-        providerSide: false,
-        message: result.message,
-      })
-    }
-    const accessToken = result.tokens.accessToken
-    if (accessToken === '') {
-      oauthSessions?.cancel(attemptId)
-      return fail(CODES.OAUTH_DENIED, 'OAuth 返回了空 access_token', {
-        providerId: PROVIDER_ID,
-        connectorId,
-      })
-    }
-    if (credentials === undefined || credentials === null) {
-      oauthSessions?.cancel(attemptId)
-      return fail(CODES.CREDENTIALS_MISSING, '凭据通道不可用，无法保存 OAuth 令牌', {
-        providerId: PROVIDER_ID,
-        connectorId,
-      })
-    }
-    const credentialRef = connectorCredentialRef(PROVIDER_ID, connectorId)
-    let written: OkEnvelope<PlainObject> | FailEnvelope
+    standardAuthInFlight.add(attemptId)
     try {
-      written = await credentials.write(credentialRef, accessToken)
-    } catch (error) {
-      oauthSessions?.cancel(attemptId)
-      return fail(CODES.CREDENTIALS_MISSING, '保存 OAuth 令牌失败：' + errorMessageOf(error), {
+      const result = await pollStandardOAuth(attemptId, {
         providerId: PROVIDER_ID,
-        connectorId,
+        oauthSessions: oauthSessions ?? null,
+        redirectUri:
+          redirectUriFor === undefined || redirectUriFor === null ? null : redirectUriFor(),
+        logger,
+        fetchImpl,
       })
-    }
-    if (written.ok === false) {
+      if (result.done !== true) {
+        return ok({
+          connectorId,
+          done: false,
+          state: result.state,
+          message: result.message ?? '',
+        })
+      }
+      if (result.success !== true) {
+        standardAuthItems.delete(attemptId)
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(
+          attemptId,
+          connectorId,
+          ok({
+            connectorId,
+            done: true,
+            success: false,
+            expired: result.expired,
+            state: result.state,
+            applied: false,
+            providerSide: false,
+            message: result.message,
+          }),
+        )
+      }
+      const accessToken = result.tokens.accessToken
+      if (accessToken === '') {
+        standardAuthItems.delete(attemptId)
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(
+          attemptId,
+          connectorId,
+          fail(CODES.OAUTH_DENIED, 'OAuth 返回了空 access_token', {
+            providerId: PROVIDER_ID,
+            connectorId,
+          }),
+        )
+      }
+      if (credentials === undefined || credentials === null) {
+        standardAuthItems.delete(attemptId)
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(
+          attemptId,
+          connectorId,
+          fail(CODES.CREDENTIALS_MISSING, '凭据通道不可用，无法保存 OAuth 令牌', {
+            providerId: PROVIDER_ID,
+            connectorId,
+          }),
+        )
+      }
+      const credentialRef = connectorCredentialRef(PROVIDER_ID, connectorId)
+      let written: OkEnvelope<PlainObject> | FailEnvelope
+      try {
+        written = await credentials.write(credentialRef, accessToken)
+      } catch (error) {
+        standardAuthItems.delete(attemptId)
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(
+          attemptId,
+          connectorId,
+          fail(CODES.CREDENTIALS_MISSING, '保存 OAuth 令牌失败：' + errorMessageOf(error), {
+            providerId: PROVIDER_ID,
+            connectorId,
+          }),
+        )
+      }
+      if (written.ok === false) {
+        standardAuthItems.delete(attemptId)
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(attemptId, connectorId, written)
+      }
+      const effectiveChatSessionId =
+        typeof chatSessionId === 'string' && chatSessionId.trim() !== ''
+          ? chatSessionId.trim()
+          : (entry.chatSessionId ?? '')
+      const connected = await connectConnector(
+        item,
+        effectiveChatSessionId !== '' ? { sessionId: effectiveChatSessionId } : {},
+      )
+      standardAuthItems.delete(attemptId)
+      if (connected.ok === false) {
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(attemptId, connectorId, connected)
+      }
+      if (connected.done !== true) {
+        oauthSessions?.cancel(attemptId)
+        return rememberStandardAuthDone(
+          attemptId,
+          connectorId,
+          ok({
+            connectorId,
+            done: true,
+            success: false,
+            applied: false,
+            providerSide: false,
+            toolCount: 0,
+            message:
+              'OAuth 令牌已保存，但 MCP 端点没有返回工具；该服务可能还要求额外权限，或令牌不适用于这个端点。',
+          }),
+        )
+      }
+      oauthSessions?.complete(attemptId, result.tokens)
       oauthSessions?.cancel(attemptId)
-      return written
-    }
-    const connected = await connectConnector(item, {})
-    if (connected.ok === false) {
-      oauthSessions?.cancel(attemptId)
-      return connected
-    }
-    if (connected.done !== true) {
-      oauthSessions?.cancel(attemptId)
-      return ok({
+      return rememberStandardAuthDone(
+        attemptId,
         connectorId,
-        done: true,
-        success: false,
-        applied: false,
-        providerSide: false,
-        toolCount: 0,
-        message:
-          'OAuth 令牌已保存，但 MCP 端点没有返回工具；该服务可能还要求额外权限，或令牌不适用于这个端点。',
-      })
+        ok({
+          ...(connected as unknown as PlainObject),
+          action: 'poll',
+          connectorId,
+          done: true,
+          success: true,
+          applied: true,
+          providerSide: false,
+          message:
+            'OAuth 授权成功，MCP server 已挂进本会话' +
+            (typeof connected.toolCount === 'number'
+              ? '（' + String(connected.toolCount) + ' 个工具）'
+              : '') +
+            '。',
+        }),
+      )
+    } finally {
+      standardAuthInFlight.delete(attemptId)
     }
-    oauthSessions?.complete(attemptId, result.tokens)
-    oauthSessions?.cancel(attemptId)
-    return ok({
-      ...(connected as unknown as PlainObject),
-      action: 'poll',
-      connectorId,
-      done: true,
-      success: true,
-      applied: true,
-      providerSide: false,
-      message:
-        'OAuth 授权成功，MCP server 已挂进本会话' +
-        (typeof connected.toolCount === 'number'
-          ? '（' + String(connected.toolCount) + ' 个工具）'
-          : '') +
-        '。',
-    })
   }
 
   /**
@@ -988,14 +1211,19 @@ export function createDoubaoConnectors(
   async function pollConnectorAuth(
     connectorId: string,
     attemptId: string,
+    chatSessionId?: string,
   ): Promise<OkEnvelope<PlainObject> | FailEnvelope> {
     if (
-      standardAuthItems.has(attemptId) ||
-      (oauthSessions !== null &&
-        oauthSessions !== undefined &&
-        oauthSessions.get(attemptId) !== undefined)
+      attemptId !== '' &&
+      (standardAuthDone.has(attemptId) ||
+        standardAuthInFlight.has(attemptId) ||
+        standardAuthItems.has(attemptId) ||
+        hasStandardAuthSeen(attemptId) ||
+        (oauthSessions !== null &&
+          oauthSessions !== undefined &&
+          oauthSessions.get(attemptId) !== undefined))
     ) {
-      return pollStandardAuth(connectorId, attemptId)
+      return pollStandardAuth(connectorId, attemptId, chatSessionId)
     }
     if (attemptId === '') {
       // 链接型：豆包侧没有会话可查，用户点「我已完成」就是唯一信号。
@@ -1214,7 +1442,9 @@ export function createDoubaoConnectors(
             })
           }
           if (canLocalOAuth) {
-            const standard = await beginStandardAuth(usable)
+            const chatSessionId =
+              typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
+            const standard = await beginStandardAuth(usable, chatSessionId)
             if (standard.ok === true) {
               return ok({
                 ...(standard as unknown as PlainObject),
@@ -1352,10 +1582,17 @@ export function createDoubaoConnectors(
       args: usable.args,
     }
     const url = usable.url
-    const mappings: Array<{ field: string; header?: string; prefix?: string; env?: string }> =
-      plan.kind === 'fields'
+    let targetUrl = url
+    const mappings: Array<{
+      field: string
+      header?: string
+      prefix?: string
+      env?: string
+      query?: string
+    }> =
+      plan.kind === 'fields' || plan.kind === 'baidu'
         ? plan.mappings
-        : (plan.kind === 'oauth' && canLocalOAuth) || plan.kind === 'baidu'
+        : plan.kind === 'oauth' && canLocalOAuth
           ? [{ field: 'token', header: 'Authorization', prefix: 'Bearer ' }]
           : []
     for (const mapping of mappings) {
@@ -1364,6 +1601,11 @@ export function createDoubaoConnectors(
       const template = '${credential:' + ref + '}'
       if (mapping.env !== undefined && mapping.env !== '') {
         target.env = { ...(target.env ?? {}), [mapping.env]: template }
+      } else if (mapping.query !== undefined && mapping.query !== '') {
+        // 查询参数必须拼原始模板串，不能走 URLSearchParams：那会把 `${...}`
+        // 编码成 `%24%7B...%7D`，宿主就再也认不出 credential 模板了。
+        const prefix = targetUrl.includes('?') ? '&' : '?'
+        targetUrl += prefix + encodeURIComponent(mapping.query) + '=' + template
       } else if (mapping.header !== undefined && mapping.header !== '') {
         target.headers = {
           ...(target.headers ?? {}),
@@ -1371,7 +1613,7 @@ export function createDoubaoConnectors(
         }
       }
     }
-    if (url !== '') target.url = url
+    if (targetUrl !== '') target.url = targetUrl
     const spec = activeProvisioner.buildEntry({
       serverName,
       target: target as Parameters<typeof activeProvisioner.buildEntry>[0]['target'],
@@ -1466,6 +1708,12 @@ export function createDoubaoConnectors(
             '连接器端点没有注册任何工具，已撤回挂载，避免显示成「已连接」。请检查端点或改用豆包侧授权。',
         })
       }
+      const chatSessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
+      if (chatSessionId !== '' && typeof onSessionConnect === 'function') {
+        await Promise.resolve(onSessionConnect(chatSessionId, connectorId, serverName)).catch(
+          () => undefined,
+        )
+      }
       return ok({
         action: 'connect',
         connectorId,
@@ -1497,7 +1745,44 @@ export function createDoubaoConnectors(
   }
 
   /**
-   * 把连接器从宿主 MCP 摘掉。
+   * 清掉这个连接器留在宿主 credentials 里的令牌。
+   *
+   * 断开不只是摘掉 loader / patch：token 还在 credentials 里的话，用户看到的
+   * 「已清除授权」就是假话，下一次连接也会复用旧 token。多字段连接器（邮箱的
+   * 账号 + 密码）每个字段各有一条 ref，必须一起清。
+   */
+  async function clearConnectorCredentials(item: DoubaoConnectorItem): Promise<boolean> {
+    if (credentials === undefined || credentials === null) return false
+    const base = connectorCredentialRef(PROVIDER_ID, item.id)
+    const plan = connectorAuthPlan(item)
+    const multi = plan.fields.length > 1
+    const refs = new Set<string>([base])
+    for (const field of plan.fields) refs.add(credentialRefForField(base, field, multi))
+    let cleared = false
+    for (const ref of refs) {
+      const outcome = await credentials.write(ref, '')
+      if (outcome?.ok === false) {
+        logger?.warn?.(
+          'bazaar: could not clear connector credential %s: %s',
+          ref,
+          String(outcome.message ?? ''),
+        )
+        continue
+      }
+      if ((outcome as PlainObject).removed === true) cleared = true
+    }
+    providerAuthorized.delete(item.id)
+    for (const [key, entry] of standardAuthItems) {
+      if (entry.item.id === item.id) standardAuthItems.delete(key)
+    }
+    for (const [key, entry] of standardAuthDone) {
+      if (entry.connectorId === item.id) standardAuthDone.delete(key)
+    }
+    return cleared
+  }
+
+  /**
+   * 把连接器从宿主 MCP 摘掉，并清掉本机 authorization token。
    *
    * 只动本插件自己写的那条（`bz_` 前缀 + `entryIdFor` 派生 id），不碰用户手写的 server。
    */
@@ -1514,6 +1799,8 @@ export function createDoubaoConnectors(
     const serverName = activeProvisioner.serverNameFor(PROVIDER_ID, item.id, item.serverName)
     const removed = await activeProvisioner.disconnect({ id: entryIdOf(item.id), serverName })
     if (removed.ok === false) return removed
+    const credentialRemoved = await clearConnectorCredentials(item)
+    invalidate()
     return ok({
       action: 'disconnect',
       connectorId: item.id,
@@ -1521,8 +1808,11 @@ export function createDoubaoConnectors(
       applied: true,
       persisted: true,
       removed: removed.removed === true,
+      credentialRemoved,
       serverName,
-      message: '已断开，连接器已从宿主 MCP 摘除。',
+      message: credentialRemoved
+        ? '已断开，并清除本机授权令牌。'
+        : '已断开，连接器已从宿主 MCP 摘除。',
     })
   }
 
@@ -1548,9 +1838,9 @@ export function createDoubaoConnectors(
     if (UNSUPPORTED_ACTIONS.includes(action) === true) {
       return fail(
         CODES.CONNECTOR_ACTION_UNSUPPORTED,
-        '豆包连接器的 "' +
+        '豆包连接器不支持 provider 级 "' +
           action +
-          '" 会改写宿主连接器配置，provider 侧不做；请用 action=authorize 在豆包侧完成授权，或用 action=copy-config 取一段可直接粘贴的 cordis patch 配置。',
+          '"；连接器挂在宿主 MCP 上，清除本机授权请用 action=disconnect（会卸挂载并清本机令牌），豆包侧授权请用 action=authorize。',
         { providerId: PROVIDER_ID, action, supported: SUPPORTED_ACTIONS },
       )
     }
@@ -1580,24 +1870,38 @@ export function createDoubaoConnectors(
         action === 'disable',
       )
       if (toggled.ok === false) return toggled
-      return ok({
+      const payload: PlainObject = {
         connectorId,
         action,
         done: true,
         applied: toggled.applied === true,
+      }
+      if (toggled.applied === true) payload.enabled = action === 'enable'
+      return ok({
+        ...payload,
         message:
           toggled.applied === true
             ? action === 'disable'
-              ? '已停用该连接器，本会话不再调用它。'
-              : '已启用该连接器。'
+              ? '已在宿主停用该连接器，并写入 patch（重启后仍然停用）。'
+              : '已在宿主重新启用该连接器，并恢复挂载。'
             : '该连接器还没挂进宿主，启用/停用要等它先连上。',
       })
     }
     if (action === 'authorize') return authorizeConnector(connectorId, item)
     if (action === 'poll') {
-      return pollConnectorAuth(connectorId, asString(params.authorizeSessionId))
+      return pollConnectorAuth(
+        connectorId,
+        asString(params.authorizeSessionId),
+        asString(params.sessionId),
+      )
     }
     if (action === 'cancel') {
+      const attemptId = asString(params.authorizeSessionId)
+      if (attemptId !== '') {
+        oauthSessions?.cancel(attemptId)
+        standardAuthItems.delete(attemptId)
+        standardAuthInFlight.delete(attemptId)
+      }
       // 豆包没有取消授权的接口；本机停轮询就够，别编一个不存在的上游调用。
       return ok({
         connectorId,

@@ -129,6 +129,26 @@ export interface ConnectorSessionStore {
   write: (sessionId: string, ids: string[]) => Promise<unknown> | unknown
 }
 
+export interface ConnectorSessionEnabledSnapshot {
+  ids: readonly string[]
+  servers?: Record<string, string>
+}
+
+export interface ConnectorSessionEnabledStore {
+  read: (
+    sessionId: string,
+  ) =>
+    | Promise<ConnectorSessionEnabledSnapshot | readonly string[] | undefined>
+    | ConnectorSessionEnabledSnapshot
+    | readonly string[]
+    | undefined
+  write: (
+    sessionId: string,
+    ids: string[],
+    servers: Record<string, string>,
+  ) => Promise<unknown> | unknown
+}
+
 export interface ConnectorProvisionerLike {
   connect: (params: {
     id: string
@@ -157,6 +177,7 @@ export interface ConnectorControllerOptions {
   deepLinkParam?: string | false
   providerGate?: ConnectorProviderGate
   sessionStore?: ConnectorSessionStore | null
+  sessionEnabledStore?: ConnectorSessionEnabledStore | null
   provisioner?: ConnectorProvisionerLike | null
 }
 
@@ -431,6 +452,15 @@ export interface ConnectorController {
   configs: () => Promise<{ items: ConnectorConfigItem[]; total: number }>
   states: (sessionId?: string) => Promise<Record<string, ConnectorState>>
   disabledOfPersisted: (sessionId?: string) => Promise<string[]>
+  enabledOfPersisted: (sessionId?: string) => Promise<string[]>
+  enabledOf: (sessionId?: string) => Set<string>
+  isManagedSessionEnabled: (sessionId: string | undefined, connectorId: string) => boolean
+  setSessionConnectorEnabled: (
+    sessionId: string,
+    connectorId: string,
+    enabled: boolean,
+    serverName?: string,
+  ) => Promise<{ enabled: string[]; disabled: string[] }>
   shared: () => Promise<SharedConnectorState>
   uiCapability: () => Promise<UiCapability>
   stateOf: (
@@ -517,6 +547,7 @@ export function createConnectorController(
    * 不注入时退化为纯内存（旧测试夹具、单会话场景），行为与 1.0.x 一致。
    */
   const sessionStore = options.sessionStore ?? null
+  const sessionEnabledStore = options.sessionEnabledStore ?? null
 
   /**
    * 挂载通道（1.1.0）。
@@ -618,6 +649,8 @@ export function createConnectorController(
   }
 
   const disabled = new Map<string, Set<string>>() // sessionId -> Set(connector id)
+  const enabled = new Map<string, Set<string>>() // sessionId -> Set(connector id)
+  const enabledServers = new Map<string, Map<string, string>>() // sessionId -> (connector id -> serverName)
   /**
    * 哪些 sessionId 已经从磁盘回灌过（1.1.0）。
    *
@@ -628,12 +661,16 @@ export function createConnectorController(
    */
   const hydrated = new Set<string>()
   const hydrating = new Map<string, Promise<void>>() // sessionId -> Promise<...>
+  const hydratedEnabled = new Set<string>()
+  const hydratingEnabled = new Map<string, Promise<void>>() // sessionId -> Promise<...>
   /**
    * 每次 `setSession()` 自增；回灌完成时用它判断「读盘期间内存是否已经被改过」。
    * 没有它就会出现「刚关掉一个连接器，0.2 秒后又自己打开」——只在慢盘上复现，
    * 排查成本极高。
    */
   const epochs = new Map<string, number>() // sessionId -> number
+  const enabledEpochs = new Map<string, number>() // sessionId -> number
+  const sessionWriteQueues = new Map<string, Promise<void>>() // sessionId -> serialized write tail
   const applied = new Map<ConnectorAgentLike, { key: string; dispose: Disposer }>() // agent -> { key, dispose }
   const live = new Set<ConnectorAgentLike>()
   const operations = createOperationRegistry()
@@ -1401,13 +1438,188 @@ export function createConnectorController(
     return [...set]
   }
 
+  function enabledOf(sessionId?: string): Set<string> {
+    void ensureSessionEnabled(sessionId)
+    return sessionId !== undefined ? (enabled.get(sessionId) ?? new Set()) : new Set()
+  }
+
+  async function ensureSessionEnabled(sessionId?: string): Promise<void> {
+    if (sessionEnabledStore === null) return
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    if (hydratedEnabled.has(sessionId)) return
+    const inflight = hydratingEnabled.get(sessionId)
+    if (inflight !== undefined) return inflight
+    const epoch = enabledEpochs.get(sessionId) ?? 0
+    const task = Promise.resolve()
+      .then(() => sessionEnabledStore.read(sessionId))
+      .then((snapshot) => {
+        hydratedEnabled.add(sessionId)
+        if ((enabledEpochs.get(sessionId) ?? 0) !== epoch) return
+        if (enabled.has(sessionId)) return
+        const snapshotObj: ConnectorSessionEnabledSnapshot | undefined =
+          !Array.isArray(snapshot) && snapshot !== null && typeof snapshot === 'object'
+            ? (snapshot as ConnectorSessionEnabledSnapshot)
+            : undefined
+        const rawIds: readonly unknown[] = Array.isArray(snapshot)
+          ? snapshot
+          : Array.isArray(snapshotObj?.ids)
+            ? snapshotObj.ids
+            : []
+        const idSet = new Set<string>(
+          rawIds.filter((id): id is string => typeof id === 'string' && id.trim() !== ''),
+        )
+        const serverMap = new Map<string, string>()
+        if (snapshotObj !== undefined && isPlainObject(snapshotObj.servers)) {
+          for (const [id, srv] of Object.entries(snapshotObj.servers)) {
+            if (typeof srv === 'string' && srv.trim() !== '' && idSet.has(id)) {
+              serverMap.set(id, srv.trim())
+            }
+          }
+        }
+        if (idSet.size > 0) {
+          enabled.set(sessionId, idSet)
+          if (serverMap.size > 0) enabledServers.set(sessionId, serverMap)
+          reapply()
+        }
+      })
+      .catch((error) => {
+        ctx?.logger?.warn?.('bazaar: could not load session enabled connectors: %s', String(error))
+      })
+      .finally(() => {
+        hydratingEnabled.delete(sessionId)
+      })
+    hydratingEnabled.set(sessionId, task)
+    return task
+  }
+
+  function isManagedSessionEnabled(sessionId: string | undefined, connectorId: string): boolean {
+    if (sessionId === undefined || sessionId === '') return true
+    if (disabledOf(sessionId).has(connectorId)) return false
+    if (sessionEnabledStore === null) return true
+    return enabledOf(sessionId).has(connectorId)
+  }
+
+  function queueSessionWrite<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const previous = sessionWriteQueues.get(sessionId) ?? Promise.resolve()
+    const run = previous.then(task, task)
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    sessionWriteQueues.set(sessionId, tail)
+    void tail.finally(() => {
+      if (sessionWriteQueues.get(sessionId) === tail) {
+        sessionWriteQueues.delete(sessionId)
+      }
+    })
+    return run
+  }
+
+  async function setSessionConnectorEnabled(
+    sessionId: string,
+    connectorId: string,
+    nextEnabled: boolean,
+    serverName?: string,
+  ): Promise<{ enabled: string[]; disabled: string[] }> {
+    const id = connectorId.trim()
+    if (id === '') {
+      await Promise.all([ensureSession(sessionId), ensureSessionEnabled(sessionId)])
+      return {
+        enabled: [...(enabled.get(sessionId) ?? [])],
+        disabled: [...(disabled.get(sessionId) ?? [])],
+      }
+    }
+    return queueSessionWrite(sessionId, async () => {
+      await Promise.all([ensureSession(sessionId), ensureSessionEnabled(sessionId)])
+      const currentEnabled = new Set(enabled.get(sessionId) ?? [])
+      const currentServers = new Map(enabledServers.get(sessionId) ?? [])
+      const currentDisabled = new Set(disabled.get(sessionId) ?? [])
+      if (nextEnabled) {
+        currentEnabled.add(id)
+        if (typeof serverName === 'string' && serverName.trim() !== '') {
+          currentServers.set(id, serverName.trim())
+        }
+        currentDisabled.delete(id)
+      } else {
+        currentEnabled.delete(id)
+        currentServers.delete(id)
+      }
+      if (currentEnabled.size === 0) {
+        enabled.delete(sessionId)
+        enabledServers.delete(sessionId)
+      } else {
+        enabled.set(sessionId, currentEnabled)
+        enabledServers.set(sessionId, currentServers)
+      }
+      if (currentDisabled.size === 0) disabled.delete(sessionId)
+      else disabled.set(sessionId, currentDisabled)
+      enabledEpochs.set(sessionId, (enabledEpochs.get(sessionId) ?? 0) + 1)
+      epochs.set(sessionId, (epochs.get(sessionId) ?? 0) + 1)
+      hydratedEnabled.add(sessionId)
+      hydrated.add(sessionId)
+
+      const enabledList = [...currentEnabled]
+      const serverRecord: Record<string, string> = Object.fromEntries(currentServers.entries())
+      const disabledList = [...currentDisabled]
+      const writes: Array<Promise<unknown>> = []
+      if (sessionEnabledStore !== null) {
+        writes.push(
+          Promise.resolve()
+            .then(() => sessionEnabledStore.write(sessionId, enabledList, serverRecord))
+            .catch((error) => {
+              ctx?.logger?.warn?.(
+                'bazaar: could not persist session enabled connectors: %s',
+                String(error),
+              )
+            }),
+        )
+      }
+      if (sessionStore !== null) {
+        writes.push(
+          Promise.resolve()
+            .then(() => sessionStore.write(sessionId, disabledList))
+            .catch((error) => {
+              ctx?.logger?.warn?.('bazaar: could not persist session connectors: %s', String(error))
+            }),
+        )
+      }
+      await Promise.all(writes)
+      reapply()
+      return { enabled: enabledList, disabled: disabledList }
+    })
+  }
+
+  function extractManagedServerName(toolName: string): string | null {
+    if (!toolName.startsWith('mcp__bz_')) return null
+    const sep = toolName.indexOf('__', 5)
+    if (sep <= 5) return null
+    return toolName.slice(5, sep)
+  }
+
+  function managedServerMatchesId(serverName: string, connectorId: string): boolean {
+    if (serverName === connectorId) return true
+    const clean = connectorId
+      .replace(/[^A-Za-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+    if (clean === '') return false
+    if (serverName === `bz_${clean}`) return true
+    const dash = serverName.indexOf('-')
+    if (dash > 3 && /^bz_[A-Za-z0-9_]+$/.test(serverName.slice(0, dash))) {
+      return serverName.slice(dash + 1) === clean
+    }
+    return false
+  }
+
   /**
-   * 计算会话内要 deny 的连接器工具名（4.4：按 providerId 分组）。
+   * 计算会话内要 deny 的连接器工具名（4.4：按 providerId 分组 + bz_* 托管市场连接器会话隔离）。
    *
    * 规则（spec connector-market「会话级工具门控」）：
    *   - 未活跃 provider 的连接器：其工具全部 deny；
    *   - 活跃 provider 的连接器：只 deny 该 provider 内被停用的（会话级 + 全局）；
-   *   - 无活跃 provider：不产生任何停用项（空活跃集是合法空态，不能把工具全藏掉）。
+   *   - 无活跃 provider：不产生任何停用项（空活跃集是合法空态，不能把工具全藏掉）；
+   *   - `mcp__bz_*__*` 市场托管连接器：启用会话白名单后，只放行当前会话显式启用的连接器，
+   *     新会话自动隔离，绝不串扰其他会话。
    *
    * 判定只在这里做一次，applyNow 拿到并集后调一次 scoped.restrict({deny})；
    * 不在任何一个连接器工具的 handler 内部判定，新增入口也漏不过去。
@@ -1416,59 +1628,90 @@ export function createConnectorController(
     agent: ConnectorAgentLike | null | undefined,
   ): Promise<string[]> {
     const map = await configMap()
-    if (map.size === 0) return []
-    const store = await loadStore()
-    // 门控判定的准确性优先：这里必须等回灌完成，否则重启后的头几轮会把
-    // 「上次会话停用的连接器」放行。
-    await ensureSession(agent?.id)
-    const sessionHidden = disabledOf(agent?.id)
     const definitions = definitionsOf()
-    const hidden = new Set<string>()
+    // 门控判定的准确性优先：这里必须等回灌完成，否则重启后的头几轮会把
+    // 「上次会话停用的连接器」放行或把「已启用的连接器」误拦。
+    await Promise.all([ensureSession(agent?.id), ensureSessionEnabled(agent?.id)])
+    const sessionHidden = disabledOf(agent?.id)
+    const names: string[] = []
 
-    if (providerGate !== undefined) {
-      const providerId = providerGate.defaultProviderId
-      const activeProviders = await providerGate.activeProvidersOf(agent?.id)
-      if (Array.isArray(activeProviders) && activeProviders.length > 0) {
-        const isActive = activeProviders.includes(providerId)
-        for (const [id, config] of map) {
-          // 归属判定：catalog/插件条目带 providerId 用它，否则归到默认 provider。
-          const owner = typeof config.providerId === 'string' ? config.providerId : providerId
-          if (owner !== providerId) continue // 别的 provider 由它自己的门控算，这里不越权
-          if (!isActive) {
-            hidden.add(id) // 未活跃：整库工具进 deny
-            continue
+    if (map.size > 0) {
+      const store = await loadStore()
+      const hidden = new Set<string>()
+
+      if (providerGate !== undefined) {
+        const providerId = providerGate.defaultProviderId
+        const activeProviders = await providerGate.activeProvidersOf(agent?.id)
+        if (Array.isArray(activeProviders) && activeProviders.length > 0) {
+          const isActive = activeProviders.includes(providerId)
+          for (const [id, config] of map) {
+            const record = store.configs?.[id]
+            const disabledByUser =
+              sessionHidden.has(id) ||
+              (record !== null &&
+                record !== undefined &&
+                typeof record === 'object' &&
+                record.enabled === false)
+            if (config.source === 'plugin' && typeof config.providerId !== 'string') {
+              if (disabledByUser) hidden.add(id)
+              continue
+            }
+            const owner = typeof config.providerId === 'string' ? config.providerId : providerId
+            if (owner !== providerId) continue
+            if (!isActive) {
+              hidden.add(id)
+              continue
+            }
+            if (disabledByUser) hidden.add(id)
           }
-          // 活跃：只收本库内被会话停用或全局停用的。
-          const record = store.configs?.[id]
-          if (
-            sessionHidden.has(id) ||
-            (record !== null &&
-              record !== undefined &&
-              typeof record === 'object' &&
-              record.enabled === false)
-          ) {
+        }
+      } else {
+        for (const id of sessionHidden) hidden.add(id)
+        for (const [id, record] of Object.entries(store.configs ?? {})) {
+          if (record !== null && typeof record === 'object' && record.enabled === false) {
             hidden.add(id)
           }
         }
       }
-      // 无活跃 provider（空数组/undefined）→ hidden 保持空，不产生停用项。
-    } else {
-      // 兼容未注入门控的旧调用方（单 provider/旧测试）：沿用原语义。
-      for (const id of sessionHidden) hidden.add(id)
-      for (const [id, record] of Object.entries(store.configs ?? {})) {
-        if (record !== null && typeof record === 'object' && record.enabled === false) {
-          hidden.add(id)
+
+      for (const id of hidden) {
+        const config = map.get(id)
+        if (config === undefined) continue
+        names.push(...toolNamesFor(config, definitions))
+      }
+    }
+
+    // 托管市场连接器（`mcp__bz_*__*`）：不在 `configMap()` 里，必须单独计算门控。
+    const allowedIds =
+      agent?.id !== undefined ? (enabled.get(agent.id) ?? new Set<string>()) : new Set<string>()
+    const allowedServerMap =
+      agent?.id !== undefined
+        ? (enabledServers.get(agent.id) ?? new Map<string, string>())
+        : new Map<string, string>()
+    const allowedServerValues = new Set(allowedServerMap.values())
+
+    for (const def of definitions) {
+      const toolName = typeof def?.name === 'string' ? def.name : ''
+      const serverName = extractManagedServerName(toolName)
+      if (serverName === null) continue
+      const explicitlyHidden =
+        sessionHidden.has(serverName) ||
+        [...sessionHidden].some((id) => managedServerMatchesId(serverName, id))
+      if (explicitlyHidden) {
+        names.push(toolName)
+        continue
+      }
+      if (sessionEnabledStore !== null) {
+        const explicitlyEnabled =
+          allowedServerValues.has(serverName) ||
+          allowedIds.has(serverName) ||
+          [...allowedIds].some((id) => managedServerMatchesId(serverName, id))
+        if (!explicitlyEnabled) {
+          names.push(toolName)
         }
       }
     }
 
-    if (hidden.size === 0) return []
-    const names: string[] = []
-    for (const id of hidden) {
-      const config = map.get(id)
-      if (config === undefined) continue
-      names.push(...toolNamesFor(config, definitions))
-    }
     return [...new Set(names)]
   }
 
@@ -2145,6 +2388,15 @@ export function createConnectorController(
     live.clear()
     applied.clear()
     disabled.clear()
+    enabled.clear()
+    enabledServers.clear()
+    hydrated.clear()
+    hydrating.clear()
+    hydratedEnabled.clear()
+    hydratingEnabled.clear()
+    epochs.clear()
+    enabledEpochs.clear()
+    sessionWriteQueues.clear()
     stateListeners.clear()
     operations.reset()
   }
@@ -2177,6 +2429,13 @@ export function createConnectorController(
       await ensureSession(sessionId)
       return [...disabledOf(sessionId)]
     },
+    enabledOfPersisted: async (sessionId?: string): Promise<string[]> => {
+      await ensureSessionEnabled(sessionId)
+      return [...enabledOf(sessionId)]
+    },
+    enabledOf,
+    isManagedSessionEnabled,
+    setSessionConnectorEnabled,
     /** 连接器管理页（dsh-mcp-connector）的存储视图，供工具/UI 排查"为什么显示已连接"。 */
     shared: () => sharedState(true),
     /** 管理页是否已支持按 id 深链；面板据此决定提示文案与跳转参数。 */

@@ -39,6 +39,7 @@ interface MarketActionsValue {
     authorizeConnector: (row: { id: string; providerId: string }) => Promise<void>
     cancelConnectorAuth: () => Promise<void>
     disconnectConnector: (row: { id: string; providerId: string }) => Promise<void>
+    requestDisconnectConnector: (row: { id: string; providerId: string }) => void
   }
   toggleConnector: (row: { id: string; providerId: string }) => Promise<string[]>
 }
@@ -381,7 +382,7 @@ test('connectorAuthKit 的 refresh 经 ref 转发：kit 引用稳定但调的是
   }
 })
 
-test('setBusy / setConfirm 注入被 kit 用上（行级忙标记与卸载确认框）', async () => {
+test('setBusy / setConfirm 注入被 kit 用上（技能会话移除免确认，连接器断开保确认）', async () => {
   const stub = stubFetchPayload((url, rawPayload) => {
     const payload = (rawPayload ?? {}) as Record<string, unknown>
     if (url.includes('/connectors/action') && payload.action === 'disconnect') {
@@ -392,18 +393,27 @@ test('setBusy / setConfirm 注入被 kit 用上（行级忙标记与卸载确认
   try {
     const ui = await bootHook()
     const actions = await ui.render({ providers: PROVIDERS_READY })
-    // 卸载技能：先组装确认框（不执行），setConfirm 必须被调。
+    // 卸载技能为会话级移除：直接发出请求且不弹确认框。
     actions.skillActions.requestUninstallSkill({ id: 'sk-1', providerId: 'workbuddy' })
+    await ui.harness.flush(6)
+    assert.equal(ui.calls.confirm.length, 0, '会话级移除技能不该弹确认框')
+    assert.equal(
+      stub.calls.some((call) => call.url.includes('/skill-uninstall')),
+      true,
+      '会话级移除技能应直接发请求',
+    )
+
+    // 破坏性全局断开仍保留确认框注入能力。
+    actions.connectorAuthKit.requestDisconnectConnector({ id: 'c-1', providerId: 'workbuddy' })
     await ui.harness.flush(2)
     const confirm = ui.calls.confirm.at(-1)
-    assert.notEqual(confirm, undefined, '卸载前必须先开确认框')
-    assert.equal(confirm?.action, 'uninstall-skill')
-    assert.equal(stub.calls.length, 0, '确认框阶段一个请求都不发（取消时零写入）')
+    assert.notEqual(confirm, undefined, '全局断开连接器仍走 setConfirm')
+    assert.equal(confirm?.action, 'disconnect-connector')
 
     // 断开连接器：setBusy 先置 key 再清 null。
     void actions.connectorAuthKit.disconnectConnector({ id: 'c-1', providerId: 'workbuddy' })
     await ui.harness.flush(8)
-    assert.equal(ui.calls.busy[0], 'workbuddy:c-1', 'busy 要置到行 key')
+    assert.equal(ui.calls.busy.includes('workbuddy:c-1'), true, 'busy 要置到行 key')
     assert.equal(ui.calls.busy.at(-1), null, 'finally 里必须清 busy')
   } finally {
     stub.restore()

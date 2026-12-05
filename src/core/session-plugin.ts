@@ -23,10 +23,12 @@
 import {
   installExpertSkillProvider,
   installGlobalSkillFilter,
+  installMarketSkillProvider,
   type AgentSkillContext,
   type ExpertSkillItem,
   type GlobalSkillSelection,
   type GlobalSkillsRegistry,
+  type MarketSkillRef,
   type SkillPartition,
 } from './skill-providers.js'
 
@@ -86,6 +88,7 @@ export interface SessionPluginConfig {
   expert?: SessionExpertRef | null
   prompt?: string
   expertSkills?: ExpertSkillItem[]
+  marketSkills?: () => readonly MarketSkillRef[]
   selection?: GlobalSkillSelection | (() => GlobalSkillSelection | null | undefined)
   globalSkills?: GlobalSkillsRegistry
   generation?: string | number
@@ -119,7 +122,17 @@ function partitionFromSkillsMap(
 }
 
 export function apply(ctx: SessionPluginContext, config: SessionPluginConfig = {}): void {
-  const { state, experts, expert, prompt, expertSkills, selection, globalSkills, onReady } = config
+  const {
+    state,
+    experts,
+    expert,
+    prompt,
+    expertSkills,
+    marketSkills,
+    selection,
+    globalSkills,
+    onReady,
+  } = config
   if (state === undefined || state.skills === undefined) {
     throw new Error('bazaar: session state is required')
   }
@@ -143,6 +156,9 @@ export function apply(ctx: SessionPluginContext, config: SessionPluginConfig = {
     refreshers.push(
       installExpertSkillProvider(ctx, entry.skills, entry.partition, entry.providerId, suffix),
     )
+  }
+  if (typeof marketSkills === 'function') {
+    refreshers.push(installMarketSkillProvider(ctx, marketSkills, suffix))
   }
 
   // The manager hands a thunk so a later scope edit is visible without a

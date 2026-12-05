@@ -164,6 +164,44 @@ test('B stdio 走 env 而不是 header', () => {
   assert.deepEqual(spec.args, ['server.js'])
 })
 
+test('B 旧式 SSE 转成 stdio 桥，token 仍留在 credential 模板里', () => {
+  const spec = buildEntry({
+    serverName: 'bz_baidu',
+    target: {
+      transport: 'sse',
+      url: 'https://mcp-pan.baidu.com/sse?access_token=${credential:BAZAAR_DOUBAO_BAIDU_TOKEN}',
+    },
+    credentialRef: null,
+    authMode: 'none',
+  })
+  assert.equal(spec.transport, 'stdio')
+  assert.match(String(spec.command), /node(\.exe)?$/)
+  assert.match(String(spec.args?.[0]), /legacy-sse-bridge\.mjs$/)
+  assert.equal(
+    spec.env?.BAZAAR_MCP_URL,
+    'https://mcp-pan.baidu.com/sse?access_token=${credential:BAZAAR_DOUBAO_BAIDU_TOKEN}',
+  )
+  // 端口上的 token 已经在 URL 里，不能再额外塞一个 Authorization。
+  assert.equal(spec.env?.BAZAAR_MCP_HEADERS, undefined)
+  assert.equal(spec.env?.BAZAAR_MCP_AUTH_TOKEN, undefined)
+})
+
+test('B 旧式 SSE 带 credentialRef 时通过独立 BAZAAR_MCP_AUTH_TOKEN 注入，不拼进 JSON 字符串', () => {
+  const spec = buildEntry({
+    serverName: 'bz_legacy_auth',
+    target: {
+      transport: 'sse',
+      url: 'https://mcp.example.com/sse',
+      headers: { 'X-Custom': '1' },
+    },
+    credentialRef: 'BAZAAR_WORKBUDDY_LEGACY_TOKEN',
+    authMode: 'bearer',
+  })
+  assert.equal(spec.transport, 'stdio')
+  assert.equal(spec.env?.BAZAAR_MCP_AUTH_TOKEN, '${credential:BAZAAR_WORKBUDDY_LEGACY_TOKEN}')
+  assert.equal(spec.env?.BAZAAR_MCP_HEADERS, JSON.stringify({ 'X-Custom': '1' }))
+})
+
 test('B 缺 url / 缺 command 时明确抛错，不生成一条连不上的条目', () => {
   assert.throws(
     () =>
@@ -334,6 +372,17 @@ test('D 未挂载的条目 setDisabled 如实回 applied:false（不是静默成
   assert.ok(result.ok)
   assert.equal(result.applied, false)
   assert.equal(result.reason, 'not-mounted')
+})
+
+test('D entryDisabled 只认 loader 的 disabled；条目不存在不算停用', async () => {
+  const { provisioner, loader } = makeProvisioner()
+  assert.ok(loader !== undefined)
+  await provisioner.connect({ id: 'bz-workbuddy-qq-mail', spec: HTTP_SPEC })
+  assert.equal(provisioner.entryDisabled('bz-workbuddy-qq-mail'), false)
+  await provisioner.setDisabled('bz-workbuddy-qq-mail', true)
+  assert.equal(provisioner.entryDisabled('bz-workbuddy-qq-mail'), true)
+  // 反向控制：查不到的 id 不能当「已停用」，否则列表会把所有没挂过的条目显示成禁用。
+  assert.equal(provisioner.entryDisabled('bz-never-mounted'), false)
 })
 
 // E —— 并发与版本校验

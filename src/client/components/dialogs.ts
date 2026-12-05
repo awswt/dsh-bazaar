@@ -532,19 +532,19 @@ export function ConnectorAuthDialog(props: ConnectorAuthDialogProps): ReactNode 
               ref: tokenInputRef,
               type: 'password',
               className: 'bz-input bz-confirm__input',
-              placeholder: credentialHelp === '' ? '粘贴连接器要求的访问令牌' : credentialHelp,
+              placeholder: '粘贴' + (credentialLabel === '' ? '访问令牌' : credentialLabel),
               autoComplete: 'off',
               required: true,
               'aria-required': 'true',
               'aria-describedby': 'bz-connector-token-help',
             }),
             // 说明文案必须带 id 并被 aria-describedby 指向，否则「为什么需要它」只对
-            // 看得见的人存在。没有说明时也保留节点：空描述比悬空引用安全。
+            // 看得见的人存在。没有说明或与顶部消息重复时回退为简短默认提示，绝不重复渲染同一段报错。
             h(
               'p',
               { id: 'bz-connector-token-help', className: 'bz-note' },
-              credentialHelp === ''
-                ? '该连接器需要你手动粘贴访问令牌，令牌只保存在本机凭据库。'
+              credentialHelp === '' || credentialHelp === message
+                ? '令牌仅保存在本机凭据库，不会写入配置文件。'
                 : credentialHelp,
             ),
           ]

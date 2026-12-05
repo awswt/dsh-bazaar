@@ -52,6 +52,8 @@ export interface ConnectorItemLike {
   stateKey?: unknown
   stateDetail?: unknown
   connected?: unknown
+  authorized?: unknown
+  credentialReady?: unknown
   authorizing?: unknown
   mountable?: unknown
   providerHosted?: unknown
@@ -84,6 +86,11 @@ export function connectorActionPlan(
     state.connected === true ||
     stateKey === 'connected' ||
     stateKey === 'external'
+  const authorized =
+    source.authorized === true ||
+    raw.authorized === true ||
+    source.credentialReady === true ||
+    raw.credentialReady === true
   // provider 的 `defaultView()` 同时给两种形状：`stateKey` 为 `authorizing`（新形状）
   // 与 `state.authorizing`（老形状），而 `state.connecting` 是更早的第三种写法。
   const connecting =
@@ -145,7 +152,30 @@ export function connectorActionPlan(
     tag = { kind: 'info', text: '已连接（外部管理）', title: reason }
   } else if (stateKey === 'unsupported') {
     tag = { kind: 'muted', text: raw.kind === 'cli' ? 'CLI 套件' : '非 MCP', title: reason }
-  } else if (localOAuth === true && connected !== true) {
+  } else if (connected === true || authorized === true || stateKey === 'session-disabled') {
+    const isSessionOff = sessionDisabled === true || (authorized === true && connected !== true)
+    tag = {
+      kind: isSessionOff ? 'muted' : 'ok',
+      text: isSessionOff
+        ? authorized === true && connected !== true
+          ? '已授权 · 未启用'
+          : '本会话停用'
+        : '已连接',
+      title: reason,
+    }
+    push(
+      'toggle',
+      'ghost',
+      isSessionOff ? '启用' : '停用',
+      isSessionOff ? '启用中…' : '停用中…',
+      'toggle-connector',
+    )
+    // 会话级只做本会话启用/停用，不出现卸载宿主或删除凭据的危险操作；
+    // 彻底注销凭据统一收口到设置页（scope: 'settings'）。
+    if (ctx.scope === 'settings') {
+      push('remove', 'danger', '清除授权', '清除中…', 'revoke')
+    }
+  } else if (localOAuth === true) {
     tag = {
       kind: stateKey === 'connectable' ? 'warn' : 'muted',
       text: stateKey === 'connectable' ? '需本机授权' : '本机不可挂载',
@@ -157,7 +187,7 @@ export function connectorActionPlan(
     if (stateKey === 'connectable' && unmountable !== true) {
       push('connect', 'primary', '授权并连接', '授权中…', 'connect-connector')
     }
-  } else if (providerSideAuthorized === true && connected !== true) {
+  } else if (providerSideAuthorized === true) {
     tag = {
       kind: 'ok',
       text: '已授权（豆包侧）',
@@ -167,7 +197,7 @@ export function connectorActionPlan(
     if (stateKey === 'connectable' && unmountable !== true) {
       push('connect', 'ghost', '连接本机', '连接中…', 'connect-connector')
     }
-  } else if (stateKey === 'connectable' && connected !== true) {
+  } else if (stateKey === 'connectable') {
     tag = { kind: 'info', text: '可连接', title: reason }
     push('connect', 'primary', '连接', '连接中…', 'connect-connector')
   } else if (stateKey === 'needs-config') {
@@ -179,24 +209,6 @@ export function connectorActionPlan(
           : { kind: 'warn', text: '需填写凭据', title: reason }
     if (unmountable !== true) {
       push('authorize', 'primary', '填写', '填写中…', 'authorize-connector')
-    }
-  } else if (connected === true) {
-    tag = {
-      kind: sessionDisabled ? 'muted' : 'ok',
-      text: sessionDisabled ? '本会话停用' : '已连接',
-      title: reason,
-    }
-    push(
-      'toggle',
-      'ghost',
-      sessionDisabled ? '启用' : '停用',
-      sessionDisabled ? '启用中…' : '停用中…',
-      'toggle-connector',
-    )
-    if (ctx.scope === 'session') {
-      push('disconnect', 'danger', '断开', '断开中…', 'disconnect-connector')
-    } else if (ctx.scope === 'settings') {
-      push('remove', 'danger', '清除授权', '清除中…', 'revoke')
     }
   } else if (connecting === true) {
     tag = { kind: 'loading', text: '授权中', title: reason }

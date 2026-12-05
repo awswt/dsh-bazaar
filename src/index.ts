@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { PlainObject } from './types/common.js'
 import type { BazaarPluginConfig, HostContext, WebServerService } from './types/dsh-host.js'
-import { createActionRunner, type ActionArgs } from './core/actions.js'
+import { createActionRunner, formatActionResult, type ActionArgs } from './core/actions.js'
 import {
   AuthError,
   type AuthConfig,
@@ -27,6 +27,7 @@ import { createMnemonDetector } from './core/mnemon.js'
 import { CALLBACK_PATH, createOAuthSessions } from './core/oauth-session.js'
 import { SessionManager, type SessionAgent } from './core/session.js'
 import { defineTool } from './core/tool-def.js'
+import { createThirdPartyMarketService } from './core/third-party-markets.js'
 import { createUpdateService } from './core/update.js'
 import { expandHome, messageOf, resolveDshHome } from './core/util.js'
 import { createAccountService } from './core/wb-accounts.js'
@@ -329,6 +330,10 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
       read: (sessionId) => sessions.readDisabledConnectors(sessionId),
       write: (sessionId, ids) => sessions.writeDisabledConnectors(sessionId, ids),
     },
+    sessionEnabledStore: {
+      read: (sessionId) => sessions.readEnabledConnectors(sessionId),
+      write: (sessionId, ids, servers) => sessions.writeEnabledConnectors(sessionId, ids, servers),
+    },
   })
   connectors.init()
 
@@ -380,6 +385,10 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
         description: item.description ?? undefined,
         categoryId: item.categoryId ?? undefined,
       })),
+    thirdParty: createThirdPartyMarketService({
+      dataDir: settings.dataDir,
+      logger: ctx.logger,
+    }),
   }
 
   registerWebUi(ctx, {
@@ -466,8 +475,21 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     credentials: connectorCredentials,
     oauthSessions,
     redirectUriFor,
-    sessionEnabledFor: (sessionId, connectorId) =>
-      sessionId === undefined ? true : connectors.disabledOf(sessionId).has(connectorId) === false,
+    sessionEnabledFor: async (sessionId, connectorId, source) => {
+      if (sessionId === undefined || sessionId === '') return true
+      if (source === 'plugin') {
+        const disabledIds = await connectors.disabledOfPersisted(sessionId)
+        return disabledIds.includes(connectorId) === false
+      }
+      const [enabledIds, disabledIds] = await Promise.all([
+        connectors.enabledOfPersisted(sessionId),
+        connectors.disabledOfPersisted(sessionId),
+      ])
+      return enabledIds.includes(connectorId) && disabledIds.includes(connectorId) === false
+    },
+    onSessionConnect: async (sessionId, connectorId, serverName) => {
+      await connectors.setSessionConnectorEnabled(sessionId, connectorId, true, serverName)
+    },
     config: {
       allowHosts: settings.allowHosts,
       allowInsecureLoopback: settings.allowInsecureLoopback,
@@ -491,8 +513,17 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     credentials: connectorCredentials,
     oauthSessions,
     redirectUriFor,
-    sessionEnabledFor: (sessionId, connectorId) =>
-      sessionId === undefined ? true : connectors.disabledOf(sessionId).has(connectorId) === false,
+    sessionEnabledFor: async (sessionId, connectorId) => {
+      if (sessionId === undefined || sessionId === '') return true
+      const [enabledIds, disabledIds] = await Promise.all([
+        connectors.enabledOfPersisted(sessionId),
+        connectors.disabledOfPersisted(sessionId),
+      ])
+      return enabledIds.includes(connectorId) && disabledIds.includes(connectorId) === false
+    },
+    onSessionConnect: async (sessionId, connectorId, serverName) => {
+      await connectors.setSessionConnectorEnabled(sessionId, connectorId, true, serverName)
+    },
     config: {
       allowHosts: settings.allowHosts,
       allowInsecureLoopback: settings.allowInsecureLoopback,
@@ -532,11 +563,6 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
     getViews: () => views,
     describeAuth: () => describeAuth(authConfig, sources),
   })
-
-  const format = (result: { ok: boolean; text?: string; data?: unknown }): string => {
-    if (result.ok === false) return result.text ?? 'ERROR: request failed'
-    return JSON.stringify(result.data, null, 2)
-  }
 
   if (ctx.tools !== undefined && typeof ctx.tools.register === 'function') {
     ctx.tools.register(
@@ -633,7 +659,8 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
           },
           query: {
             type: 'string',
-            description: 'Search text used by action=market, experts and skill-market.',
+            description:
+              'Search text used by action=market, experts, skill-market and connector. For action=connector with connectorAction=list it searches both the installed connector plugins and every active library connector catalog; matched catalog rows come back under providerConnectors with id/providerId/state.',
           },
           mode: {
             type: 'string',
@@ -662,7 +689,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
           if (agent === undefined) return 'ERROR: bazaar_helper requires a calling session'
           try {
             const result = await run(agent, args.action, args as ActionArgs)
-            return format(result)
+            return formatActionResult(result)
           } catch (error) {
             const message =
               error instanceof AuthError
@@ -681,7 +708,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
       name: 'bazaar',
       description: "Select or inspect this session's expert, skills and connectors.",
       input: {
-        hint: 'status | providers | experts [provider=<id>] [query] | expert <id> provider=<id> | off | skills [install <skillId> provider=<id> [--force] | installed] | connector <list|state|authorize|poll|cancel|copy-config|remove|connect|disconnect|enable|disable> [id] | account <list|login|poll|refresh|remove> [id] | market <query>',
+        hint: 'status | providers | experts [provider=<id>] [query] | expert <id> provider=<id> | off | skills [install <skillId> provider=<id> [--force] | installed] | connector <list|state|authorize|poll|cancel|copy-config|remove|connect|disconnect|enable|disable> [id] [query] | account <list|login|poll|refresh|remove> [id] | market <query>',
       },
       async handler(payload: { agent?: SessionAgent; rawInput?: unknown }) {
         const agent = payload?.agent
@@ -752,7 +779,7 @@ export function apply(ctx: HostContext, config: BazaarPluginConfig = {}): void {
           }
         }
         try {
-          return { kind: 'success', text: format(await run(agent, action, args)) }
+          return { kind: 'success', text: formatActionResult(await run(agent, action, args)) }
         } catch (error) {
           return { kind: 'error', text: redact(messageOf(error), []) }
         }

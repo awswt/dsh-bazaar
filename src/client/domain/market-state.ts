@@ -96,6 +96,9 @@ export interface MarketRow {
   installed: boolean
   installedBy: unknown
   connected: boolean
+  authorized?: boolean
+  credentialReady?: boolean
+  serverName?: string
   authorizing: boolean
   transport: string
   stateKey: string
@@ -106,15 +109,9 @@ export interface MarketRow {
   raw: ClientRecord
 }
 
-/** 分类标签：按域给固定的几组（空 id = 全部）。 */
+/** 分类标签：专家不设固定分类（避免不同 provider 分类不通用）；技能与连接器使用固定语义标签。 */
 export const CATEGORIES: Record<RecentKindId, readonly CategoryOption[]> = {
-  expert: [
-    { id: '', label: '全部' },
-    { id: 'data', label: '数据' },
-    { id: 'eng', label: '工程' },
-    { id: 'doc', label: '文档' },
-    { id: 'installed', label: '已安装' },
-  ],
+  expert: [],
   skill: [
     { id: '', label: '全部' },
     { id: 'skillMarket', label: '技能市场' },
@@ -135,36 +132,14 @@ export const SEARCH_PLACEHOLDER: Record<RecentKindId, string> = {
 }
 
 /**
- * 分类标签：专家优先消费服务端 `/dsh-bazaar/state` 返回的真实市场分类，
- * 缺失时退回内置兜底分组；技能与连接器使用固定语义标签。
+ * 分类标签：专家不展示分类过滤；技能与连接器使用固定语义标签。
  */
 export function categoriesFor(
   kind: RecentKindId | string,
   panelData?: { categories?: unknown } | null,
 ): readonly CategoryOption[] {
-  if (
-    kind === 'expert' &&
-    panelData !== null &&
-    panelData !== undefined &&
-    Array.isArray(panelData.categories) &&
-    panelData.categories.length > 0
-  ) {
-    const dynamic: CategoryOption[] = [{ id: '', label: '全部' }]
-    const seen: Record<string, boolean> = { '': true, installed: true }
-    const limit = Math.min(panelData.categories.length, 8)
-    for (let i = 0; i < limit; i += 1) {
-      const item: unknown = panelData.categories[i]
-      if (item === null || item === undefined || typeof item !== 'object') continue
-      const record = item as ClientRecord
-      const cid = textOf(record.id)
-      const cname = textOf(record.name === undefined ? record.label : record.name)
-      if (cid === '' || cname === '' || seen[cid] === true) continue
-      seen[cid] = true
-      dynamic.push({ id: cid, label: cname })
-    }
-    dynamic.push({ id: 'installed', label: '已安装' })
-    return dynamic
-  }
+  void panelData
+  if (kind === 'expert') return []
   const fallback = (CATEGORIES as Record<string, readonly CategoryOption[] | undefined>)[kind]
   return fallback === undefined ? [] : fallback
 }
@@ -360,6 +335,7 @@ export async function fetchDomain(
     const skillQuery: ClientRecord = { sessionId, page, pageSize }
     if (only !== null) skillQuery.provider = only
     if (query !== '') skillQuery.query = query
+    if (categoryId !== '') skillQuery.categoryId = categoryId
     const skills = await getJson(ROUTES.skillMarket + queryOf(skillQuery))
     const skillGroups = Array.isArray(skills.groups) ? (skills.groups as DomainGroup[]) : []
     const skillHasMore = skills.hasMore === true || skillGroups.some((g) => g.hasMore === true)
@@ -374,7 +350,7 @@ export async function fetchDomain(
       page,
       total: skillTotal,
       remoteQuery: query,
-      remoteCategory: '',
+      remoteCategory: categoryId,
       message: null,
     }
   }
@@ -388,7 +364,8 @@ export async function fetchDomain(
   }
   const settled: DomainGroup[] = await Promise.all(
     providerIds.map((providerId) => {
-      const connQuery: ClientRecord = { sessionId }
+      // 连接器目录可能有几百条：只取当前页，别把整张表塞进胶囊。
+      const connQuery: ClientRecord = { sessionId, page, pageSize }
       if (query !== '') connQuery.query = query
       return getJson(ROUTES.providerConnectors(providerId) + queryOf(connQuery)).then(
         (body): DomainGroup => {
@@ -403,16 +380,23 @@ export async function fetchDomain(
               displayName: providerId,
               status: 'ok',
               items: [],
+              total: 0,
+              matchedTotal: 0,
+              hasMore: false,
               disabled,
             }
           }
+          const items = Array.isArray(group.items) ? (group.items as ClientRecord[]) : []
           return {
             providerId,
             displayName: group.displayName === undefined ? providerId : group.displayName,
             status: group.status === undefined ? 'ok' : group.status,
             code: group.code,
             message: group.message,
-            items: Array.isArray(group.items) ? (group.items as ClientRecord[]) : [],
+            items,
+            total: Number(group.total ?? items.length) || 0,
+            matchedTotal: Number(group.matchedTotal ?? group.total ?? items.length) || 0,
+            hasMore: group.hasMore === true,
             disabled,
           }
         },
@@ -422,6 +406,9 @@ export async function fetchDomain(
           status: 'error',
           message: messageOf(error),
           items: [],
+          total: 0,
+          matchedTotal: 0,
+          hasMore: false,
           disabled,
         }),
       )
@@ -430,9 +417,12 @@ export async function fetchDomain(
   return {
     phase: 'ready',
     groups: settled,
-    hasMore: false,
-    page: 1,
-    total: settled.reduce((sum, g) => sum + (Array.isArray(g.items) ? g.items.length : 0), 0),
+    hasMore: settled.some((group) => group.hasMore === true),
+    page,
+    total: settled.reduce((sum, group) => {
+      const groupTotal = Number(group.matchedTotal ?? group.total ?? 0)
+      return sum + (Number.isFinite(groupTotal) ? groupTotal : 0)
+    }, 0),
     remoteQuery: query,
     remoteCategory: '',
     message: null,
@@ -453,12 +443,17 @@ export function supportsRemoteSearch(
   )
 }
 
-/** 切分类要不要重发请求（只有专家域的非 `installed` 分类是服务端维度）。 */
+/** 切分类要不要重发请求（技能域切进/切出「技能市场」时实时拉取第三方技能市场源）。 */
 export function reloadOnCategory(
   kind: unknown,
   categoryId: unknown,
   domain: Partial<DomainState> | null | undefined,
 ): boolean {
+  if (kind === 'skill') {
+    const nextCat = textOf(categoryId)
+    const prevCat = domain === null || domain === undefined ? '' : textOf(domain.remoteCategory)
+    return nextCat === 'skillMarket' || prevCat === 'skillMarket'
+  }
   if (kind !== 'expert') return false
   if (textOf(categoryId) === 'installed') return false
   if (domain === null || domain === undefined) return false
@@ -503,6 +498,8 @@ export function rowsOf(
         item.state !== undefined && item.state !== null && typeof item.state === 'object'
           ? (item.state as ClientRecord)
           : null
+      const rawDescription = textOf(item.description)
+      const summary = textOf(item.summary)
       rows.push({
         kind,
         id,
@@ -511,7 +508,9 @@ export function rowsOf(
         providerName: textOf(group.displayName),
         name,
         displayName: textOf(item.qualifiedName) || name,
-        description: textOf(item.description),
+        // 连接器目录普遍只给 `summary`，旧代码只读 `description`，于是列表里
+        // 明明有简介也显示「无描述」。详情字段优先，缺了再退回摘要。
+        description: rawDescription !== '' ? rawDescription : summary,
         source: textOf(item.source),
         category: textOf(item.category === undefined ? item.categoryId : item.category),
         installed: item.installed === true,
@@ -519,7 +518,10 @@ export function rowsOf(
         connected:
           item.stateKey === 'connected' ||
           item.stateKey === 'external' ||
-          (itemState !== null ? itemState.connected === true : item.authorized === true),
+          (itemState !== null ? itemState.connected === true : item.connected === true),
+        authorized: item.authorized === true || item.credentialReady === true,
+        credentialReady: item.credentialReady === true,
+        serverName: textOf(item.serverName),
         authorizing:
           item.stateKey === 'authorizing' ||
           (itemState !== null ? itemState.connecting === true : false),
@@ -581,9 +583,29 @@ export function filterRows(
     if (row === undefined) continue
     if (categoryId === 'installed' && row.installed !== true) continue
     if (categoryId === 'skillMarket' && row.source !== 'skillMarket') continue
-    if (categoryId === 'connected' && row.connected !== true) continue
-    if (categoryId === 'authorize' && row.connected === true) continue
-    if (categoryId === 'disabled' && disabledIds.indexOf(row.id) === -1) continue
+    if (
+      categoryId === 'connected' &&
+      (row.connected !== true ||
+        row.sessionDisabled === true ||
+        row.stateKey === 'session-disabled' ||
+        disabledIds.indexOf(row.id) !== -1)
+    ) {
+      continue
+    }
+    if (
+      categoryId === 'authorize' &&
+      (row.connected === true || row.authorized === true || row.stateKey === 'session-disabled')
+    ) {
+      continue
+    }
+    if (
+      categoryId === 'disabled' &&
+      row.sessionDisabled !== true &&
+      row.stateKey !== 'session-disabled' &&
+      disabledIds.indexOf(row.id) === -1
+    ) {
+      continue
+    }
     if (
       categoryId !== '' &&
       ['installed', 'skillMarket', 'connected', 'authorize', 'disabled'].indexOf(

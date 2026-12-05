@@ -29,6 +29,18 @@ async function build(options: BuildOptions = {}) {
   const patchFile = path.join(profileDir, 'cordis.patch.yml')
   const catalogFile = path.join(root, 'mcp_connector.json')
   await fs.writeFile(patchFile, '[]')
+  // 装机插件连接器：dsh-mcp-connector 同时提供 mcp_connector_* 管理工具，
+  // 又是全部 mcp__<server>__ 工具的宿主。它不属于任何一家库。
+  const pluginRoot = path.join(profileDir, 'node_modules', 'dsh-mcp-connector')
+  await fs.mkdir(path.join(pluginRoot, 'lib'), { recursive: true })
+  await fs.writeFile(
+    path.join(pluginRoot, 'package.json'),
+    JSON.stringify({ name: 'dsh-mcp-connector', version: '1.0.0', dsh: { connector: true } }),
+  )
+  await fs.writeFile(
+    path.join(pluginRoot, 'lib', 'index.js'),
+    ["name: 'mcp_connector_status'", "name: 'mcp_connector_tools_list'"].join('\n'),
+  )
   await fs.writeFile(
     catalogFile,
     JSON.stringify({
@@ -56,6 +68,8 @@ async function build(options: BuildOptions = {}) {
     schemas: () => [
       { name: 'mcp__amap__maps_weather' },
       { name: 'mcp__amap__maps_geo' },
+      { name: 'mcp_connector_status' },
+      { name: 'mcp_connector_tools_list' },
       { name: 'bazaar_helper' },
     ],
   }
@@ -175,6 +189,48 @@ test('provider gate: active provider still hides session-disabled connector', as
   await controller.setEnabled('amap', false)
   await step()
   assert.deepEqual(agentRestrict[0]?.sort(), ['mcp__amap__maps_geo', 'mcp__amap__maps_weather'])
+  controller.dispose()
+})
+
+// ---------------------------------------------------------- 装机插件与 provider 门控
+//
+// 真机事故：会话只勾了豆包库，默认的 workbuddy 库失活；dsh-mcp-connector 这类
+// 装机插件被当成 workbuddy 的连接器整库 deny，它名下的全部 mcp__<server>__ 工具
+// 从会话里消失——面板显示「已连接、26 个工具」，模型却一个也调不到。
+// 插件连接器不属于任何一家库：provider 活跃与否不能收窄它，只有会话级/全局
+// 停用可以。
+
+test('provider gate: 装机插件连接器不随默认库失活被 deny', async () => {
+  const { controller, agent, preStep, agentRestrict } = await build({
+    providerGate: {
+      defaultProviderId: 'workbuddy',
+      activeProvidersOf: () => ['doubao'],
+    },
+  })
+  const hook = preStep[0]
+  assert.ok(hook !== undefined)
+  await hook({ agent, messages: [] }, () => {})
+
+  // 目录条目（amap）仍按 provider 归属收走；装机插件的工具必须留着。
+  assert.equal(agentRestrict.length, 1)
+  assert.deepEqual(agentRestrict[0]?.sort(), ['mcp__amap__maps_geo', 'mcp__amap__maps_weather'])
+  controller.dispose()
+})
+
+test('provider gate: 会话停用装机插件只收它自己的工具，不吞宿主的 mcp__ 工具', async () => {
+  const { controller, agent, preStep, agentRestrict } = await build({
+    providerGate: {
+      defaultProviderId: 'workbuddy',
+      activeProvidersOf: () => ['workbuddy'],
+    },
+  })
+  const hook = preStep[0]
+  assert.ok(hook !== undefined)
+
+  await controller.setEnabled('dsh-mcp-connector', false)
+  await hook({ agent, messages: [] }, () => {})
+  // 归属按前缀边界算：mcp_ 只接管 mcp_connector_*，不会把 mcp__ 一网打尽。
+  assert.deepEqual(agentRestrict[0]?.sort(), ['mcp_connector_status', 'mcp_connector_tools_list'])
   controller.dispose()
 })
 

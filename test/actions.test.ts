@@ -15,7 +15,9 @@ import test from 'node:test'
 import {
   type ActionAgentLike,
   type ActionRunnerDependencies,
+  type ActionViewsLike,
   createActionRunner,
+  formatActionResult,
 } from '../dist/core/actions.js'
 
 interface FakeDepsResult {
@@ -175,4 +177,205 @@ test('未知 action 回帮助文本而不是静默成功', async () => {
   // 帮助文本必须列出实际存在的分支，否则模型照着它编参数。
   assert.match(result.text ?? '', /providers/)
   assert.match(result.text ?? '', /skill-market/)
+})
+
+// ------------------------------------------------------------ 连接器状态的输出面
+//
+// 宿主对工具输出做「无损 JSON」校验：JSON.stringify(undefined) 返回 undefined
+// 而不是字符串，整条调用会被判成 `invalid output: value is not lossless JSON`，
+// 模型只看到一条报错。这组用例守住「结果永远能序列化」和「查不到时回落对域」。
+
+function connectorBase(): Record<string, unknown> {
+  return fakeDeps().deps.connectors as unknown as Record<string, unknown>
+}
+
+test('connector state：核心库有你查的连接器时直接返回，不经 provider 域', async () => {
+  const providerCalls: unknown[] = []
+  const state = { configId: 'bz_doubao-1', connected: true, toolCount: 26 }
+  const views: ActionViewsLike = {
+    installSkill: async () => ({ ok: true }),
+    listSkills: async () => ({ ok: true }),
+    listExperts: async () => ({ ok: true }),
+    connectorAction: async (params: unknown) => {
+      providerCalls.push(params)
+      return { ok: true }
+    },
+  }
+  const { deps } = fakeDeps({
+    connectors: {
+      ...connectorBase(),
+      stateOf: async () => state,
+    } as unknown as ActionRunnerDependencies['connectors'],
+    getViews: () => views,
+  })
+  const { run } = createActionRunner(deps)
+  const result = await run(agent, 'connector', {
+    connectorAction: 'state',
+    connectorId: 'bz_doubao-1',
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.data, state)
+  // 反向控制：核心库应答时不应再调 provider，否则同一个状态有两个来源。
+  assert.deepEqual(providerCalls, [])
+})
+
+test('connector state：核心库查不到时回落到 provider 域', async () => {
+  const providerCalls: unknown[] = []
+  const payload = { providerId: 'workbuddy', id: '3607', connection: { state: 'connected' } }
+  const views: ActionViewsLike = {
+    installSkill: async () => ({ ok: true }),
+    listSkills: async () => ({ ok: true }),
+    listExperts: async () => ({ ok: true }),
+    connectorAction: async (params: unknown) => {
+      providerCalls.push(params)
+      return { ok: true, ...payload }
+    },
+  }
+  const { deps } = fakeDeps({
+    connectors: {
+      ...connectorBase(),
+      stateOf: async () => undefined,
+    } as unknown as ActionRunnerDependencies['connectors'],
+    getViews: () => views,
+  })
+  const { run } = createActionRunner(deps)
+  const result = await run(agent, 'connector', {
+    connectorAction: 'state',
+    connectorId: '3607',
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(providerCalls, [
+    { providerId: 'workbuddy', action: 'state', id: '3607', sessionId: 'sess-1' },
+  ])
+  assert.deepEqual(result.data, { ok: true, ...payload })
+})
+
+test('connector state：两边都查不到时回明确错误，而不是 undefined', async () => {
+  const views: ActionViewsLike = {
+    installSkill: async () => ({ ok: true }),
+    listSkills: async () => ({ ok: true }),
+    listExperts: async () => ({ ok: true }),
+    connectorAction: async () => ({
+      ok: false,
+      code: 'BAZAAR_CONNECTOR_NOT_FOUND',
+      message: '连接器市场里没有 id 为 nope 的连接器',
+    }),
+  }
+  const { deps } = fakeDeps({
+    connectors: {
+      ...connectorBase(),
+      stateOf: async () => undefined,
+    } as unknown as ActionRunnerDependencies['connectors'],
+    getViews: () => views,
+  })
+  const { run } = createActionRunner(deps)
+  const result = await run(agent, 'connector', {
+    connectorAction: 'state',
+    connectorId: 'nope',
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.text ?? '', /BAZAAR_CONNECTOR_NOT_FOUND/)
+  assert.equal(formatActionResult(result), result.text)
+})
+
+test('connector list：query 同时检索本机插件与各库目录，并裁掉长描述', async () => {
+  const providerCalls: Array<Record<string, unknown>> = []
+  const views: ActionViewsLike = {
+    installSkill: async () => ({ ok: true }),
+    listSkills: async () => ({ ok: true }),
+    listExperts: async () => ({ ok: true }),
+    listConnectors: async (params: Record<string, unknown>) => {
+      providerCalls.push(params)
+      return {
+        ok: true,
+        total: 1,
+        matchedTotal: 1,
+        hasMore: false,
+        items: [
+          {
+            id: '360760321538',
+            providerId: 'doubao',
+            name: '百度网盘Oauth',
+            stateKey: 'connected',
+            enabled: true,
+            connected: true,
+            toolCount: 26,
+            description: 'x'.repeat(4000),
+          },
+        ],
+      }
+    },
+    connectorAction: async () => ({ ok: true }),
+  }
+  const { deps } = fakeDeps({
+    connectors: {
+      ...connectorBase(),
+      connectorViews: async () => ({
+        items: [
+          { id: 'mcp-1', name: '百度网盘 MCP 插件' },
+          { id: 'mcp-2', name: 'Context7' },
+        ],
+        total: 2,
+      }),
+    } as unknown as ActionRunnerDependencies['connectors'],
+    getViews: () => views,
+  })
+  const { run } = createActionRunner(deps)
+  const result = await run(agent, 'connector', { connectorAction: 'list', query: '网盘' })
+  assert.equal(result.ok, true)
+  const data = result.data as {
+    query: string
+    pluginTotal: number
+    plugins: Array<{ id: string }>
+    providerConnectors: {
+      ok: true
+      total: number
+      items: Array<Record<string, unknown>>
+    }
+  }
+  assert.equal(data.query, '网盘')
+  assert.equal(data.pluginTotal, 1, '插件连接器也要按 query 过滤，不能回全量')
+  assert.equal(data.plugins[0]?.id, 'mcp-1')
+  assert.equal(data.providerConnectors.total, 1)
+  assert.equal(data.providerConnectors.items[0]?.id, '360760321538')
+  assert.equal(data.providerConnectors.items[0]?.providerId, 'doubao')
+  assert.equal('description' in (data.providerConnectors.items[0] ?? {}), false)
+  assert.equal(providerCalls.length, 1)
+  assert.equal(providerCalls[0]?.sessionId, 'sess-1')
+  assert.equal(providerCalls[0]?.query, '网盘')
+  assert.equal(providerCalls[0]?.pageSize, 12)
+
+  // 反向控制：不带 query 时保持轻量汇总，不替用户预取全库目录。
+  await run(agent, 'connector', { connectorAction: 'list' })
+  assert.equal(providerCalls.length, 1)
+})
+
+test('connector list：目录检索失败时如实带 code，不让整条 list 失败', async () => {
+  const views: ActionViewsLike = {
+    installSkill: async () => ({ ok: true }),
+    listSkills: async () => ({ ok: true }),
+    listExperts: async () => ({ ok: true }),
+    listConnectors: async () => ({
+      ok: false,
+      code: 'BAZAAR_PROVIDER_THROWN',
+      message: 'doubao listConnectors failed',
+    }),
+    connectorAction: async () => ({ ok: true }),
+  }
+  const { deps } = fakeDeps({ getViews: () => views })
+  const { run } = createActionRunner(deps)
+  const result = await run(agent, 'connector', { connectorAction: 'list', query: '网盘' })
+  assert.equal(result.ok, true)
+  const data = result.data as {
+    providerConnectors: { ok: false; code: string; message: string }
+  }
+  assert.equal(data.providerConnectors.ok, false)
+  assert.equal(data.providerConnectors.code, 'BAZAAR_PROVIDER_THROWN')
+})
+
+test('formatActionResult：成功但无数据也落成 null，永远不返回 undefined', () => {
+  assert.equal(formatActionResult({ ok: true, data: undefined }), 'null')
+  assert.deepEqual(JSON.parse(formatActionResult({ ok: true, data: { a: 1 } })), { a: 1 })
+  assert.equal(formatActionResult({ ok: false, text: 'boom' }), 'boom')
+  assert.equal(formatActionResult({ ok: false }), 'ERROR: request failed')
 })

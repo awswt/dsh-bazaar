@@ -159,7 +159,15 @@ export interface WorkbuddyProviderDeps {
   oauthSessions?: OAuthSessionStore | null
   redirectUriFor?: (() => string | null) | null
   serverSideAuth?: ServerSideAuthChannel | null
-  sessionEnabledFor?: ((sessionId: string | undefined, connectorId: string) => boolean) | null
+  sessionEnabledFor?:
+    | ((
+        sessionId: string | undefined,
+        connectorId: string,
+        source?: string,
+      ) => boolean | Promise<boolean>)
+    | null
+  onSessionConnect?:
+    ((sessionId: string, connectorId: string, serverName?: string) => Promise<void> | void) | null
   config?: WorkbuddyProviderConfig
 }
 
@@ -491,6 +499,7 @@ export function createWorkbuddyProvider(deps?: WorkbuddyProviderDeps): ProviderC
           credentials: deps?.credentials ?? null,
           // 会话停用判据；缺省时一律按启用算（CLI/测试里没有会话概念）。
           sessionEnabledFor: deps?.sessionEnabledFor ?? null,
+          onSessionConnect: deps?.onSessionConnect ?? null,
           // OAuth 授权会话表与回调地址解析器（P2）。两者都给齐才走真流程；
           // 缺任一项时 `authorize` 退回「给个链接」的旧形态——拿不到
           // webServer origin 的环境里，真流程连回调都收不到。
@@ -620,11 +629,15 @@ export function createWorkbuddyProvider(deps?: WorkbuddyProviderDeps): ProviderC
         method: 'installSkill',
       })
     }
+    const skillsRootDir =
+      typeof params?.skillsRootDir === 'string' && params.skillsRootDir.trim() !== ''
+        ? params.skillsRootDir.trim()
+        : undefined
     const workspace =
       typeof params?.workspace === 'string' && params.workspace.trim() !== ''
         ? params.workspace.trim()
         : undefined
-    if (workspace === undefined) {
+    if (skillsRootDir === undefined && workspace === undefined) {
       return fail(
         CODES.PARAM_INVALID,
         'installSkill 需要 workspace：技能装到 <projectRoot>/.dsh/skills/<slug>/',
@@ -651,6 +664,7 @@ export function createWorkbuddyProvider(deps?: WorkbuddyProviderDeps): ProviderC
         providerId: PROVIDER_ID,
         skillId,
         workspace,
+        skillsRootDir,
         allowHosts: Array.isArray(config.allowHosts) ? config.allowHosts : [],
         allowInsecureLoopback: config.allowInsecureLoopback === true,
         force: params.force === true,

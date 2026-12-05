@@ -94,6 +94,11 @@ export interface ConnectorAuthMapping {
   header?: string
   prefix?: string
   env?: string
+  /**
+   * HTTP 查询参数名。部分 SSE 端点只认 `?access_token=...`，不认
+   * `Authorization` 头（百度网盘就是这类）；此时凭据必须拼进 URL。
+   */
+  query?: string
 }
 
 export interface ConnectorAuthPlan {
@@ -290,6 +295,17 @@ export function connectorAuthPlan(item: ConnectorAdapterShape): ConnectorAuthPla
           ? 'fields'
           : 'none'
   if (kind !== 'fields') {
+    if (adapter.id === 'baidu-netdisk') {
+      // 百度网盘 SSE 只读 `?access_token=`；Authorization 头会握手成功但 tools/list
+      // 返回空数组（2026-12 实测）。这条映射是「本机 OAuth」与普通 MCP OAuth 的
+      // 关键差异，放在适配层而不是连接主流程里。
+      return {
+        adapter,
+        kind,
+        fields: [],
+        mappings: [{ field: 'token', query: 'access_token' }],
+      }
+    }
     return { adapter, kind, fields: [], mappings: [] }
   }
   let fields = [...(item.authFields ?? [])]

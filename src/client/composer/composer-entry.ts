@@ -3,7 +3,7 @@
  */
 import type { ReactElement, ReactNode } from 'react'
 import { ConnectorAuthDialog, openConfirmDialog } from '../components/dialogs.ts'
-import { chevronIcon, gridIcon, kindIcon } from '../components/icons.ts'
+import { chevronIcon, gridIcon, kindIcon, moreIcon } from '../components/icons.ts'
 import { Notice } from '../components/primitives.ts'
 import { textOf } from '../core/format.ts'
 import type { ClientRecord } from '../core/http.ts'
@@ -19,12 +19,15 @@ import {
 } from '../domain/market-state.ts'
 import {
   activeProviderIds,
+  consumePendingEnabledProviders,
   domainMap,
+  onProvidersChanged,
   patchMapState,
   toggleInList,
 } from '../domain/provider-selection.ts'
 import { itemKey, rememberRecent, type RecentKindId } from '../domain/recent.ts'
 import { useComposerMarket } from '../hooks/composer-market.ts'
+import { useComposerDock, useComposerResponsive } from '../hooks/composer-responsive.ts'
 import { useMarketActions } from '../hooks/market-actions.ts'
 import { popoverPortalStyle, usePopoverAnchor } from '../hooks/popover-anchor.ts'
 import {
@@ -85,6 +88,9 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
   const kindPair = React.useState<RecentKindId | null>(null)
   const kind = kindPair[0]
   const setKind = kindPair[1]
+  const moreOpenPair = React.useState<boolean>(false)
+  const moreOpen = moreOpenPair[0]
+  const setMoreOpen = moreOpenPair[1]
   // 「骨架 state 段」（停用表 / 忙标志 / 提示条 / 重取计数 / 确认框 / 自动激活
   // ref / 提示条作用域）在 `hooks/screen-core.ts` 的 `useScreenCore()`。
   const core = useScreenCore()
@@ -104,9 +110,13 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
   const panel = core.panel
   const setPanel = core.setPanel
   const hostRef = React.useRef<HTMLDivElement | null>(null)
+  const barRef = React.useRef<HTMLDivElement | null>(null)
+  const moreBtnRef = React.useRef<HTMLButtonElement | null>(null)
   const popoverRef = React.useRef<HTMLDivElement | null>(null)
+  const overflowMenuRef = React.useRef<HTMLDivElement | null>(null)
   const kindRef = React.useRef<RecentKindId | null>(kind)
   kindRef.current = kind
+  const prevSessionRef = React.useRef<string | null | undefined>(props.sessionId)
 
   // 「动作装配线」（四个 kit + 两个授权 state + toggleConnector）在 `useMarketActions()`。
   // 闭包里的 `setDomains` / `loadDomain` / `loadPanel` 是惰性引用（hook 只在
@@ -125,10 +135,20 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
     },
     refreshExpert: () => {
       setDomains(domainMap<DomainState | null>(null))
-      return loadPanel()
+      return loadPanel({ fresh: true })
     },
-    refreshSkill: () => loadDomain('skill'),
-    refreshConnector: () => loadDomain('connector'),
+    refreshSkill: () => {
+      // 技能安装会改变胶囊上的「技能」计数，而计数来自 /state 的
+      // installedSkillCount；只刷技能域会让列表变新、数字仍旧。
+      void domainReloader.reload('skill')
+      return loadPanel({ fresh: true })
+    },
+    refreshConnector: () => {
+      // 连接/断开/启停会改变「连接器」胶囊计数与面板里的已连接摘要；
+      // 只刷连接器域会留下旧数字。两件事必须同一次动作里都做。
+      void loadDomain('connector')
+      return loadPanel({ fresh: true })
+    },
     // 与工作台同一份实现：胶囊只多「提示里带上库名」——同一屏里可能挂着多家的专家，只报专家名分不清。
     labelOf: (row) => textOf(row.providerName) + ' · ' + textOf(row.name),
     onAuthorized: (row) => {
@@ -195,14 +215,70 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
   }, [noticeScope])
 
   React.useEffect(() => {
+    if (prevSessionRef.current === props.sessionId) return
+    prevSessionRef.current = props.sessionId
+    setKind(null)
+    setMoreOpen(false)
+    setDisabledConnectors([])
+    setPanel({ phase: 'loading', data: null, message: null })
+  }, [props.sessionId, setDisabledConnectors, setPanel])
+
+  React.useEffect(() => {
     void loadProviders()
-    void loadPanel()
+    // 首次进入走 /state 的 30s 汇总缓存；动作后的 tick 必须绕过缓存，
+    // 否则刚连接/安装完，胶囊数字还会停在上一次快照。
+    void loadPanel({ fresh: tick > 0 })
   }, [loadPanel, loadProviders, tick])
 
+  React.useEffect(() => {
+    return onProvidersChanged(() => {
+      setDomains(domainMap<DomainState | null>(null))
+      void loadProviders()
+      void loadPanel({ fresh: true })
+    })
+  }, [loadPanel, loadProviders, setDomains])
+
+  React.useEffect(() => {
+    if (providers.phase !== 'ready') return
+    const enabledIds = providers.items
+      .filter(isEnabledProvider)
+      .map((item) => textOf(item.id))
+      .filter((id) => id !== '')
+    const currentActive = activeProviderIds(providers)
+    const toAdd = consumePendingEnabledProviders(enabledIds, currentActive)
+    if (toAdd.length === 0) return
+    void applyActive(currentActive.concat(toAdd), { silent: true })
+  }, [applyActive, providers])
+
+  const closeOverflow = React.useCallback(() => {
+    setMoreOpen(false)
+  }, [])
+
+  const dockAnchor = useComposerDock(hostRef)
+  const isDocked = dockAnchor !== null
+  const isDockOccluded = dockAnchor !== null && dockAnchor.occluded === true
+
+  React.useEffect(() => {
+    if (isDockOccluded !== true) return
+    setKind(null)
+    setMoreOpen(false)
+  }, [isDockOccluded])
+
   // 上浮面板的锚点测量、Esc 与点击外部收起（`usePopoverAnchor`）。
+  // 停靠到输入框右上角时，快速上浮面板与输入框左右边线齐平，在按钮上方展开。
   const anchor = usePopoverAnchor(kind !== null, setKind, {
-    hostRef,
+    hostRef: barRef,
     popoverRef,
+    width: isDocked ? 860 : 680,
+    align: isDocked ? 'right' : 'left',
+    bounds: dockAnchor !== null ? { left: dockAnchor.left, width: dockAnchor.width } : null,
+  })
+  const overflowAnchor = usePopoverAnchor(moreOpen === true, closeOverflow, {
+    hostRef: moreBtnRef,
+    popoverRef: overflowMenuRef,
+    width: 212,
+    align: isDocked ? 'right' : 'left',
+    offsetLeft: isDocked ? 0 : -16,
   })
 
   const pickExpert = actions.expertActions.pickExpert
@@ -243,9 +319,27 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
       ? panelData.installedSkillCount
       : installedSkillCount
   const connectorRows = rowsOf('connector', domains.connector)
-  const connectedCount = connectorRows.filter(
-    (row) => row.connected === true && disabledConnectors.indexOf(row.id) === -1,
+  const panelConnectors =
+    panelData !== null && panelData.connectors !== null && typeof panelData.connectors === 'object'
+      ? (panelData.connectors as ClientRecord)
+      : null
+  const panelEnabledConnectors =
+    panelConnectors !== null && typeof panelConnectors.enabledCount === 'number'
+      ? panelConnectors.enabledCount
+      : null
+  const loadedConnectedCount = connectorRows.filter(
+    (row) =>
+      row.connected === true &&
+      row.sessionDisabled !== true &&
+      row.stateKey !== 'session-disabled' &&
+      disabledConnectors.indexOf(row.id) === -1,
   ).length
+  const connectedCount =
+    domains.connector !== null
+      ? loadedConnectedCount
+      : panelEnabledConnectors !== null
+        ? panelEnabledConnectors
+        : 0
   // 单个专家时副标题要显示它，而不是「1」——否则「当前选了哪个」在看板上无迹可寻。
   const soleExpert = experts.length === 1 ? experts[0] : undefined
   const soleExpertName =
@@ -275,16 +369,23 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
       count: connectedCount,
     },
   ]
-  const pills = pillDefs.map((item) => {
-    // 集合读失败时三个胶囊的数字全是 0（`activeIds` 为空、各域也压根没去取），
-    // 于是它们看起来和「用户什么都没选」一模一样。这里把副标题换成文字「读取失败」，
-    // 让「读不到」和「空」在没点开面板时也能分开——颜色只做辅助，字必须在。
-    //
-    // 专家这一个还要单独看 `panel.phase`：它读的是另一条路由（`ROUTES.state`），
-    // Provider 集合读到了、面板读失败的情形完全可能出现。只按 `providers.phase` 判
-    // 会让「专家列表读失败」显示成一个诚实的空字符串。
+  const responsive = useComposerResponsive(
+    hostRef,
+    pillDefs,
+    dockAnchor !== null ? dockAnchor.budget : null,
+  )
+  const visiblePillDefs = pillDefs.filter((item) => responsive.visibleIds.indexOf(item.id) !== -1)
+  const overflowPillDefs = pillDefs.filter((item) => responsive.overflowIds.indexOf(item.id) !== -1)
+  const overflowSelectionCount = overflowPillDefs.reduce((sum, item) => sum + item.count, 0)
+  const pills = visiblePillDefs.map((item) => {
     const failed = providers.phase === 'error' || (item.id === 'expert' && panel.phase === 'error')
-    const sub = failed === true ? '读取失败' : item.sub
+    const isShortCounter = /^\d{1,2}$/.test(item.sub)
+    const visibleSub =
+      failed === true
+        ? '读取失败'
+        : responsive.subMode === 'none' && !isShortCounter
+          ? ''
+          : item.sub
     return h(
       'button',
       {
@@ -293,6 +394,7 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
         className: 'bz-pill-btn',
         'data-kind': item.id,
         'data-active': kind === item.id ? 'true' : 'false',
+        'data-sub-mode': responsive.subMode,
         'data-providers-error': providers.phase === 'error' ? 'true' : 'false',
         'data-panel-error': item.id === 'expert' && panel.phase === 'error' ? 'true' : 'false',
         'data-has-selection': item.count > 0 ? 'true' : 'false',
@@ -303,6 +405,7 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
           (providers.phase === 'error' ? '（来源读取失败）' : '') +
           (item.id === 'expert' && panel.phase === 'error' ? '（面板读取失败）' : ''),
         onClick: () => {
+          setMoreOpen(false)
           const next = kind === item.id ? null : item.id
           setKind(next)
           if (next !== null) setCategoryMap((previous) => patchKindMap(previous, next, ''))
@@ -310,10 +413,108 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
       },
       h('span', { className: 'bz-pill-btn__icon' }, kindIcon(item.id, 14)),
       h('span', null, item.label),
-      sub === '' ? null : h('span', { className: 'bz-pill-btn__sub' }, '· ' + sub),
+      visibleSub === '' ? null : h('span', { className: 'bz-pill-btn__sub' }, '· ' + visibleSub),
       h('span', { className: 'bz-pill-btn__chev' }, chevronIcon(10)),
     )
   })
+  const overflowMenuContent =
+    moreOpen !== true || responsive.showMoreBtn !== true
+      ? null
+      : h(
+          'div',
+          { className: 'bz-overflow-menu', role: 'menu', 'aria-label': '更多能力集市入口' },
+          overflowPillDefs.map((item) => {
+            const failed =
+              providers.phase === 'error' || (item.id === 'expert' && panel.phase === 'error')
+            const subText = failed === true ? '读取失败' : item.sub
+            return h(
+              'button',
+              {
+                key: item.id,
+                type: 'button',
+                role: 'menuitem',
+                className: 'bz-overflow-item',
+                'data-overflow-kind': item.id,
+                'data-has-selection': item.count > 0 ? 'true' : 'false',
+                onClick: () => {
+                  setMoreOpen(false)
+                  setKind(item.id)
+                  setCategoryMap((previous) => patchKindMap(previous, item.id, ''))
+                },
+              },
+              h(
+                'span',
+                { className: 'bz-overflow-item__left' },
+                h('span', { className: 'bz-pill-btn__icon' }, kindIcon(item.id, 14)),
+                h('span', null, item.label),
+              ),
+              subText === ''
+                ? h('span', { className: 'bz-pill-btn__chev' }, chevronIcon(10))
+                : h('span', { className: 'bz-overflow-item__sub' }, subText),
+            )
+          }),
+          overflowPillDefs.length > 0 ? h('div', { className: 'bz-overflow-sep' }) : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitem',
+              className: 'bz-overflow-item',
+              'data-overflow-full': 'true',
+              onClick: () => {
+                setMoreOpen(false)
+                setFullTab(kind === null ? 'expert' : kind)
+                setKind(null)
+                setOpen(true)
+              },
+            },
+            h(
+              'span',
+              { className: 'bz-overflow-item__left' },
+              h('span', { className: 'bz-pill-btn__icon' }, gridIcon(13)),
+              h('span', null, '完整面板'),
+            ),
+            h('span', { className: 'bz-pill-btn__chev' }, chevronIcon(10)),
+          ),
+        )
+  let overflowMenuNode: ReactNode = null
+  if (overflowMenuContent !== null) {
+    if (
+      typeof document !== 'undefined' &&
+      document !== null &&
+      document.body !== null &&
+      document.body !== undefined &&
+      typeof createPortal === 'function'
+    ) {
+      try {
+        overflowMenuNode = createPortal(
+          h(
+            'div',
+            {
+              ref: overflowMenuRef,
+              className: 'bz-popover-portal',
+              'data-align': isDocked ? 'right' : 'left',
+              style: popoverPortalStyle(overflowAnchor),
+            },
+            overflowMenuContent,
+          ),
+          document.body,
+        )
+      } catch {
+        overflowMenuNode = h(
+          'div',
+          { ref: overflowMenuRef, className: 'bz-popover-wrap' },
+          overflowMenuContent,
+        )
+      }
+    } else {
+      overflowMenuNode = h(
+        'div',
+        { ref: overflowMenuRef, className: 'bz-popover-wrap' },
+        overflowMenuContent,
+      )
+    }
+  }
   const activeKind = kind
   const popover =
     activeKind === null
@@ -362,7 +563,10 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
           onQuery: (value) => {
             const currentKind = activeKind
             setQueryMap((previous) => patchKindMap(previous, currentKind, value))
-            if (supportsRemoteSearch(currentKind, domainsRef.current[currentKind]) === true) {
+            if (
+              supportsRemoteSearch(currentKind, domainsRef.current[currentKind]) === true ||
+              (currentKind === 'skill' && categoryMap.skill === 'skillMarket')
+            ) {
               searchDebounce.schedule(() => {
                 void domainReloader.reload(currentKind, { query: value })
               })
@@ -451,6 +655,8 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
         {
           ref: popoverRef,
           className: 'bz-popover-portal',
+          'data-align': isDocked ? 'right' : 'left',
+          'data-dock-width': isDocked ? 'true' : 'false',
           style: popoverPortalStyle(anchor),
         },
         popover,
@@ -496,31 +702,107 @@ export function ComposerEntry(props: ComposerEntryProps): ReactElement {
       floatingNotice = null
     }
   }
+  const pillsRow = h(
+    'div',
+    {
+      ref: barRef,
+      className: 'bz-pills-row',
+      'data-docked': isDocked ? 'true' : 'false',
+    },
+    pills.length > 0
+      ? h('div', { className: 'bz-pills', role: 'group', 'aria-label': '能力集市入口' }, pills)
+      : null,
+    isDocked && responsive.showFullBtn === true && pills.length > 0
+      ? h('span', { className: 'bz-dock-sep', 'aria-hidden': 'true' })
+      : null,
+    // 「完整面板」的常驻入口：宽栏展开显示；窄栏随超出胶囊收纳进 `···` 触发器，画在崩溃边界之外。
+    responsive.showFullBtn === true
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'bz-pill',
+            'data-active': open === true ? 'true' : 'false',
+            'aria-label': '打开能力集市完整面板',
+            title: '完整面板：多来源对比、技能、连接器',
+            onClick: () => {
+              setMoreOpen(false)
+              setFullTab(kind === null ? 'expert' : kind)
+              setKind(null)
+              setOpen(true)
+            },
+          },
+          gridIcon(13),
+        )
+      : h(
+          'button',
+          {
+            ref: moreBtnRef,
+            type: 'button',
+            className: 'bz-pill bz-more-btn',
+            'data-overflow-trigger': 'true',
+            'data-active': moreOpen === true ? 'true' : 'false',
+            'data-has-selection': overflowSelectionCount > 0 ? 'true' : 'false',
+            'aria-expanded': moreOpen === true ? 'true' : 'false',
+            'aria-haspopup': 'menu',
+            'aria-label':
+              '更多能力集市入口' +
+              (overflowSelectionCount > 0
+                ? '（已选 ' + String(overflowSelectionCount) + ' 项）'
+                : ''),
+            title: '更多能力集市入口',
+            onClick: () => {
+              setKind(null)
+              setMoreOpen((previous) => !previous)
+            },
+          },
+          moreIcon(14),
+          overflowSelectionCount > 0 ? h('span', { className: 'bz-more-dot' }) : null,
+        ),
+  )
+  let dockedBarNode: ReactNode = pillsRow
+  if (
+    dockAnchor !== null &&
+    typeof document !== 'undefined' &&
+    document !== null &&
+    document.body !== null &&
+    document.body !== undefined &&
+    typeof createPortal === 'function'
+  ) {
+    if (dockAnchor.occluded === true) {
+      dockedBarNode = null
+    } else {
+      try {
+        dockedBarNode = createPortal(
+          h(
+            'div',
+            {
+              className: 'bz-dock-portal',
+              'data-docked': 'true',
+              style: {
+                right: String(dockAnchor.right) + 'px',
+                bottom: String(dockAnchor.bottom) + 'px',
+                maxWidth: String(dockAnchor.maxWidth) + 'px',
+              },
+            },
+            pillsRow,
+          ),
+          document.body,
+        )
+      } catch {
+        dockedBarNode = pillsRow
+      }
+    }
+  }
   return h(
     'div',
-    { ref: hostRef, className: 'bz-host' },
-    h(
-      'div',
-      { className: 'bz-pills-row' },
-      h('div', { className: 'bz-pills', role: 'group', 'aria-label': '能力集市入口' }, pills),
-      // 「完整面板」的常驻入口：与三个胶囊排在同一行且画在崩溃边界之外，面板崩了这颗按钮还在。
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'bz-pill',
-          'data-active': open === true ? 'true' : 'false',
-          'aria-label': '打开能力集市完整面板',
-          title: '完整面板：多来源对比、技能、连接器',
-          onClick: () => {
-            setFullTab(kind === null ? 'expert' : kind)
-            setKind(null)
-            setOpen(true)
-          },
-        },
-        gridIcon(13),
-      ),
-    ),
+    {
+      ref: hostRef,
+      className: 'bz-host',
+      'data-docked': isDocked ? 'true' : 'false',
+    },
+    dockedBarNode,
+    overflowMenuNode,
     popoverNode,
     floatingNotice,
     // 弹层接线与会话面板同一份实现（`authDialogProps()`）：

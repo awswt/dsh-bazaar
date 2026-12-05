@@ -48,6 +48,7 @@ import {
   type SealOptions,
 } from '../../core/secret-seal.js'
 import { renameWithRetry } from '../../core/util.js'
+import { fetchWithSystemProxy } from '../../core/net-proxy.js'
 import {
   OAuthError,
   buildAuthorizeUrl,
@@ -174,6 +175,8 @@ export interface ConnectorStoreProvisionerLike {
   connect: (params: { id: string; spec: McpServerSpec }) => Promise<ConnectResult>
   disconnect: (params: { id: string; serverName: string }) => Promise<DisconnectResult>
   setDisabled: (id: string, disabled: boolean) => Promise<SetDisabledResult>
+  status?: (ids: readonly string[]) => { mounted?: string[]; missing?: string[] }
+  toolCountFor?: (serverName: string) => number | null
 }
 
 export interface ConnectorStoreCredentialsLike {
@@ -201,7 +204,15 @@ export interface CreateConnectorStoreOptions {
     ((item: ConnectorCatalogViewItem) => Promise<ResolvedConnectorTarget | null | undefined>) | null
   provisioner?: ConnectorStoreProvisionerLike | null
   credentials?: ConnectorStoreCredentialsLike | null
-  sessionEnabledFor?: ((sessionId: string | undefined, connectorId: string) => boolean) | null
+  sessionEnabledFor?:
+    | ((
+        sessionId: string | undefined,
+        connectorId: string,
+        source?: string,
+      ) => boolean | Promise<boolean>)
+    | null
+  onSessionConnect?:
+    ((sessionId: string, connectorId: string, serverName?: string) => Promise<void> | void) | null
   oauthSessions?: OAuthSessionStore | null
   redirectUriFor?: (() => string | null) | null
   serverSideAuth?: ServerSideAuthChannel | null
@@ -210,6 +221,7 @@ export interface CreateConnectorStoreOptions {
   useDpapi?: boolean
   protect?: DpapiTransform
   unprotect?: DpapiTransform
+  probeFetch?: typeof globalThis.fetch | null
   logger?: LoggerLike
 }
 
@@ -249,6 +261,7 @@ export interface ConnectorView {
   enabled: boolean
   bound: boolean
   authorized: boolean
+  credentialReady?: boolean
   authorizing: boolean
   connecting: boolean
   connected: boolean
@@ -366,6 +379,7 @@ type PreparedAuthorization =
 interface OAuthConnectMeta {
   flow?: string
   sessionId?: string
+  chatSessionId?: string
   oauthName?: string
   clientId?: string | null
   clientSecret?: string | null
@@ -456,6 +470,8 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
   // 会话级停用的判据由上层（connectors.ts 的唯一门控）注入，本库不自己算。
   const sessionEnabledFor =
     typeof options.sessionEnabledFor === 'function' ? options.sessionEnabledFor : null
+  const onSessionConnect =
+    typeof options.onSessionConnect === 'function' ? options.onSessionConnect : null
   /**
    * OAuth 授权会话表与回调地址解析器（P2）。
    *
@@ -583,9 +599,82 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     return fallback
   }
   const logger = options.logger
+  const probeFetchImpl =
+    typeof options.probeFetch === 'function'
+      ? options.probeFetch
+      : (url: string | URL, init?: RequestInit) => fetchWithSystemProxy(url, init, globalThis.fetch)
   const stores = new Map<string, StoreCacheEntry>()
   // 正在执行 code 换令牌与挂载的 OAuth 会话 id：防止 1.5s 轮询并发重入把一次性授权码花两遍。
   const exchanging = new Set<string>()
+  // 已完成的 OAuth 会话短时结果缓存（60s），避免前端并发晚到的 poll 看到会话已消失而误报中断。
+  const oauthDoneCache = new Map<string, { at: number; result: OkEnvelope | FailEnvelope }>()
+  const OAUTH_DONE_TTL_MS = 60_000
+
+  function readOAuthDone(sessionId: string): OkEnvelope | FailEnvelope | undefined {
+    const cached = oauthDoneCache.get(sessionId)
+    if (cached === undefined) return undefined
+    if (Date.now() - cached.at > OAUTH_DONE_TTL_MS) {
+      oauthDoneCache.delete(sessionId)
+      return undefined
+    }
+    return cached.result
+  }
+
+  function rememberOAuthDone(
+    sessionId: string,
+    result: OkEnvelope | FailEnvelope,
+  ): OkEnvelope | FailEnvelope {
+    const now = Date.now()
+    for (const [key, entry] of oauthDoneCache) {
+      if (now - entry.at > OAUTH_DONE_TTL_MS) oauthDoneCache.delete(key)
+    }
+    oauthDoneCache.set(sessionId, { at: now, result })
+    return result
+  }
+
+  /**
+   * 探测标称 `none`/免鉴权的远端 MCP 端点是否实际要求 Bearer / OAuth 鉴权。
+   *
+   * 仅在明确收到 HTTP 401（含 WWW-Authenticate 或 JSON-RPC 40101）时返回 true；
+   * 离线环境/网络异常/非 401 一律返回 false，避免误伤真正公开的端点或离线单测。
+   */
+  async function probeEndpointRequiresAuth(url: string): Promise<boolean> {
+    if (/^https?:\/\//i.test(url) === false) return false
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3_500)
+    try {
+      const response = await probeFetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'dsh-bazaar', version: '1' },
+          },
+        }),
+        signal: controller.signal,
+      })
+      if (response.status === 401) return true
+      const wwwAuth = response.headers?.get?.('www-authenticate') ?? ''
+      if (wwwAuth !== '' && /bearer|oauth|resource_metadata/i.test(wwwAuth)) return true
+      if (response.ok !== true && response.status === 403) {
+        const body = await response.text().catch(() => '')
+        if (/40101|bearer\s+token\s+is\s+missing|unauthorized/i.test(body)) return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   function entryFor(providerId: string): StoreCacheEntry {
     let entry = stores.get(providerId)
@@ -675,30 +764,43 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
   function defaultView(
     item: ConnectorCatalogViewItem,
     record: ConnectorStoreRecord | null,
-    context: { store?: ConnectorStoreData; sessionEnabled?: boolean } = {},
+    context: {
+      store?: ConnectorStoreData
+      sessionEnabled?: boolean
+      credentialReady?: boolean
+      mounted?: boolean
+      liveTools?: number | null
+    } = {},
   ): ConnectorView {
     const storeConnected = record?.bound === true && record?.authorized !== false
-    const liveConnected = item.connected === true || item.state?.connected === true
+    const liveConnected =
+      item.connected === true || item.state?.connected === true || context.mounted === true
     const connected = storeConnected || liveConnected
+    const credentialReady = context.credentialReady === true
+    const authorized = record?.authorized === true || liveConnected || credentialReady
     const activeAuth = isLiveAuthorizing(context.store, record) || item.state?.connecting === true
     const connecting = activeAuth
-    const tools = Array.isArray(item.tools)
-      ? item.tools.length
-      : Number(item.tools ?? item.toolCount ?? 0) || 0
+    const tools =
+      typeof context.liveTools === 'number'
+        ? context.liveTools
+        : Array.isArray(item.tools)
+          ? item.tools.length
+          : Number(item.tools ?? item.toolCount ?? 0) || 0
     const summary = item.summary ?? item.description ?? ''
     const enabled = record?.enabled !== false && context.sessionEnabled !== false
     const sessionDisabled = context.sessionEnabled === false
     const external = item.external ?? null
     const mcpUnsupported = item.mcpAvailable === false
 
-    // 状态顺序即优先级：外部管理 > 已连接 > 授权中 > 会话停用 > 非MCP套件 > 需填配置 > 可连接。
-    // 顺序写死在一处，别在渲染层再排一次。
+    // 状态顺序即优先级：外部管理 > 已授权且本会话停用 > 已连接 > 已存凭据未挂载 > 授权中 > 插件会话停用 > 非MCP套件 > 需填配置 > 可连接。
     let stateKey = 'connectable'
     let unsupportedReason: string | null = null
     if (external !== null) stateKey = 'external'
+    else if (authorized === true && sessionDisabled === true) stateKey = 'session-disabled'
     else if (connected === true) stateKey = 'connected'
+    else if (credentialReady === true) stateKey = 'session-disabled'
     else if (connecting === true) stateKey = 'authorizing'
-    else if (sessionDisabled === true) stateKey = 'session-disabled'
+    else if (sessionDisabled === true && item.source !== 'catalog') stateKey = 'session-disabled'
     else if (mcpUnsupported === true) {
       stateKey = 'unsupported'
       unsupportedReason =
@@ -741,7 +843,8 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
       catalogOnly: item.catalogOnly === true && storeConnected !== true,
       enabled,
       bound: record?.bound === true || liveConnected,
-      authorized: record?.authorized === true || liveConnected,
+      authorized,
+      credentialReady,
       authorizing: activeAuth,
       connecting,
       connected,
@@ -751,7 +854,7 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
         connected,
         connecting,
         enabled,
-        sessionDisabled,
+        sessionDisabled: sessionDisabled || (credentialReady && !connected),
         reason: unsupportedReason ?? record?.lastReason?.message ?? item.state?.reason ?? null,
         code: record?.lastReason?.code ?? null,
       },
@@ -835,21 +938,80 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     const query = typeof params.query === 'string' ? params.query.trim().toLowerCase() : ''
     const status = typeof params.status === 'string' ? params.status.trim().toLowerCase() : ''
     const sessionIdParam = typeof params.sessionId === 'string' ? params.sessionId : undefined
-    // 会话级停用只由上层门控判定（`connectors.ts` 的 `connectorNamesFor`）。
-    // 这里问它一次，而不是自己再维护一份会话表——两份表一定会有一个先过期。
-    const sessionEnabled = (id: string): boolean => {
-      if (sessionEnabledFor === null) return true
-      try {
-        return sessionEnabledFor(sessionIdParam, id) !== false
-      } catch {
-        return true
+
+    const mountedIds = new Set<string>()
+    const liveToolsMap = new Map<string, number | null>()
+    if (provisioner !== null && typeof provisioner.status === 'function') {
+      const candidateIds: string[] = []
+      const serverByItem = new Map<string, string>()
+      for (const item of items) {
+        if (item.source === 'plugin' || item.source === 'external') continue
+        const rec = recordOf(store, item.id)
+        const eid = entryIdFor(providerId, item.id)
+        candidateIds.push(eid)
+        const srv = serverNameFor(providerId, item.id, rec?.serverName ?? item.serverName)
+        serverByItem.set(item.id, srv)
+        const legacy = 'mcp-' + srv
+        if (legacy !== eid) candidateIds.push(legacy)
+      }
+      const stat = provisioner.status(candidateIds)
+      if (Array.isArray(stat?.mounted)) {
+        for (const id of stat.mounted) mountedIds.add(id)
+      }
+      for (const item of items) {
+        const srv = serverByItem.get(item.id)
+        if (srv === undefined) continue
+        const eid = entryIdFor(providerId, item.id)
+        const legacy = 'mcp-' + srv
+        if (mountedIds.has(eid) !== true && mountedIds.has(legacy) !== true) continue
+        mountedIds.add(item.id)
+        const toolCount =
+          typeof provisioner.toolCountFor === 'function' ? provisioner.toolCountFor(srv) : null
+        if (toolCount !== null) liveToolsMap.set(item.id, toolCount)
       }
     }
+
+    const credentialReadySet = new Set<string>()
+    if (credentials !== null && typeof credentials.describe === 'function') {
+      await Promise.all(
+        items.map(async (item) => {
+          if (item.source === 'plugin' || item.source === 'external') return
+          const rec = recordOf(store, item.id)
+          const ref = rec?.credentialRef ?? connectorCredentialRef(providerId, item.id)
+          try {
+            const desc = await credentials.describe(ref)
+            if (desc?.configured === true) credentialReadySet.add(item.id)
+          } catch {
+            // 忽略单条凭据检查错误。
+          }
+        }),
+      )
+    }
+
+    const sessionEnabledMap = new Map<string, boolean>()
+    if (sessionEnabledFor !== null) {
+      await Promise.all(
+        items.map(async (item) => {
+          try {
+            const okEnabled = await Promise.resolve(
+              sessionEnabledFor(sessionIdParam, item.id, item.source),
+            )
+            sessionEnabledMap.set(item.id, okEnabled !== false)
+          } catch {
+            sessionEnabledMap.set(item.id, true)
+          }
+        }),
+      )
+    }
+
     const views = items
       .map((item) =>
         defaultView(item, recordOf(store, item.id), {
           store,
-          sessionEnabled: sessionEnabled(item.id),
+          sessionEnabled: sessionEnabledMap.get(item.id) ?? true,
+          credentialReady: credentialReadySet.has(item.id),
+          mounted: mountedIds.has(item.id),
+          liveTools: liveToolsMap.get(item.id),
         }),
       )
       .filter((item) => {
@@ -919,28 +1081,29 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
         },
       )
     }
-    const view = defaultView(item, recordOf(store, item.id), {
+    const record = recordOf(store, item.id)
+    const credentialRef = record?.credentialRef ?? connectorCredentialRef(providerId, item.id)
+    const credential =
+      credentials === null ? null : await credentials.describe(credentialRef).catch(() => null)
+    const sessionEnabled =
+      sessionEnabledFor === null
+        ? true
+        : (await Promise.resolve(
+            sessionEnabledFor(paramsSessionId(params), item.id, item.source),
+          )) !== false
+    const view = defaultView(item, record, {
       store,
-      sessionEnabled:
-        sessionEnabledFor === null
-          ? true
-          : sessionEnabledFor(paramsSessionId(params), item.id) !== false,
+      sessionEnabled,
+      credentialReady: credential?.configured === true,
     })
     // 详情页要能回答「点连接会连到哪」：端点、serverName、超时都来自插件包。
     // 解不出来不算错误——目录里有名字但包里没有 mcp.json 时，如实给 target:null，
     // 让界面说「拿不到端点」，而不是编一个 url 出来。
     const target = resolveTarget === null ? undefined : await resolveTarget(item)
-    // 令牌只回「填过没有」，永不回值——详情面板、日志、错误文案都不该有它。
-    const credentialRef = recordOf(store, item.id)?.credentialRef ?? null
-    const credential =
-      credentialRef === null || credentials === null
-        ? null
-        : await credentials.describe(credentialRef)
     // 令牌过期与「令牌不存在」是两种不同处境：前者点一下「刷新」就好，后者要重新
     // 走一遍授权。面板据此决定按钮是「刷新」还是「重新授权」，所以两者都得给出来。
     // 字段名刻意避开 token 字样：详情响应对外承诺「不含任何明文凭据字段」，
     // 契约用例是按子串扫的（`api-tests/script/connector-oauth-chain.http` 步骤 3）。
-    const record = recordOf(store, item.id)
     const credentialExpired = isTokenExpired(record?.tokenExpiresAt ?? null)
     return ok({ item: { ...view, target: target ?? null, credential, credentialExpired } })
   }
@@ -981,26 +1144,48 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
         { fallbackToToken: true, reason: 'server-side-unavailable' },
       )
     }
-    const oauthName = String(
-      params.item?.pluginDir ?? params.item?.serverName ?? params.itemId ?? '',
-    ).trim()
-    let started: { authorizeUrl: string; requestId?: string | null }
-    try {
-      started = await serverSideAuth.start(oauthName)
-    } catch (error) {
-      const code = errorCodeOf(error)
-      // 清单不在这里重列：`isAuthRequiredCode()` 是「需要人再授权一次」的唯一判定点。
-      if (code !== undefined && isAuthRequiredCode(code)) {
-        throw new OAuthError(
-          code,
-          '该连接器由 WorkBuddy 平台代管授权，请先在「设置 → 集市」或面板登录 WorkBuddy 账号；若您已有连接器访问令牌，也可直接手动填写连接。',
-          { fallbackToToken: true, reason: 'server-side-auth-required' },
-        )
+    const candidates = [
+      params.item?.pluginDir,
+      params.item?.serverConnectorName,
+      params.item?.serverName,
+      params.itemId,
+    ]
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value, idx, arr) => value !== '' && arr.indexOf(value) === idx)
+    let oauthName = candidates[0] ?? ''
+    let started: { authorizeUrl: string; requestId?: string | null } | undefined
+    let lastError: unknown
+    for (const candidate of candidates) {
+      try {
+        started = await serverSideAuth.start(candidate)
+        oauthName = candidate
+        break
+      } catch (error) {
+        lastError = error
+        const code = errorCodeOf(error)
+        if (code !== undefined && isAuthRequiredCode(code)) {
+          throw new OAuthError(
+            code,
+            '该连接器由 WorkBuddy 平台代管授权，请先在「设置 → 集市」或面板登录 WorkBuddy 账号；若您已有连接器访问令牌，也可直接手动填写连接。',
+            { fallbackToToken: true, reason: 'server-side-auth-required' },
+          )
+        }
+        // 仅在 404（该候选名未在平台注册代管）时继续尝试下一个候选名。
+        if (/404/.test(errorTextOf(error)) === false) break
       }
+    }
+    if (started === undefined) {
+      const errText = errorTextOf(lastError)
+      const notSupportedByPlatform = /404/.test(errText)
       throw new OAuthError(
         CODES.OAUTH_DISCOVERY,
-        `平台代管授权启动失败（${errorTextOf(error)}）；如已有访问令牌，可改用手动填写令牌连接。`,
-        { fallbackToToken: true, reason: 'server-side-start-failed' },
+        notSupportedByPlatform
+          ? 'WorkBuddy 平台未为该连接器开通服务端代管授权（404）；如已有访问令牌，可改用手动填写令牌连接。'
+          : `平台代管授权启动失败（${errText}）；如已有访问令牌，可改用手动填写令牌连接。`,
+        {
+          fallbackToToken: true,
+          reason: notSupportedByPlatform ? 'server-side-not-supported' : 'server-side-start-failed',
+        },
       )
     }
     const state = generateState()
@@ -1134,11 +1319,38 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     }
     const pair = pkcePair()
 
-    const client = await registerClient({
-      registrationEndpoint: serverMetadata.registrationEndpoint,
-      redirectUri,
-      clientName: params.clientName ?? undefined,
-    })
+    let client: { clientId: string; clientSecret: string | null }
+    try {
+      client = await registerClient({
+        registrationEndpoint: serverMetadata.registrationEndpoint,
+        redirectUri,
+        clientName: params.clientName ?? undefined,
+      })
+    } catch (error) {
+      // 腾讯系等服务商（如 QQ 邮箱 `wx.mail.qq.com/oauth/register`）公开了 DCR 端点但以 403 拒绝非受信任平台回调；
+      // 具备 WorkBuddy 平台代管通道时先尝试无缝转入平台代管授权；若平台也未开通该连接器的代管（404），
+      // 保留并合并原始 403 原因，绝不拿一句孤立的 404 掩盖真相。
+      if (errorDetailsOf(error)?.reason === 'dcr-rejected' && serverSideAuth !== null) {
+        try {
+          return await startServerSideFlow(params)
+        } catch (ssError) {
+          if (errorDetailsOf(ssError)?.reason === 'server-side-not-supported') {
+            throw new OAuthError(
+              CODES.OAUTH_DISCOVERY,
+              '该连接器的 OAuth 服务商拒绝了本机客户端注册（HTTP 403：回调地址不在受信任平台白名单内），且 WorkBuddy 平台未为该连接器开通服务端代管授权。如您已有访问令牌，可改用手动填写令牌连接。',
+              {
+                ...(errorDetailsOf(error) ?? {}),
+                fallbackToToken: true,
+                reason: 'dcr-rejected',
+                serverSideSupported: false,
+              },
+            )
+          }
+          throw ssError
+        }
+      }
+      throw error
+    }
 
     const state = generateState()
     const scope = typeof params.scope === 'string' ? params.scope : ''
@@ -1290,6 +1502,16 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     }
     store.configs[item.id] = record
     await save(providerId)
+
+    const chatSessionId =
+      typeof oauthMeta.chatSessionId === 'string' && oauthMeta.chatSessionId.trim() !== ''
+        ? oauthMeta.chatSessionId.trim()
+        : undefined
+    if (written.applied === true && chatSessionId !== undefined && onSessionConnect !== null) {
+      await Promise.resolve(onSessionConnect(chatSessionId, item.id, serverName)).catch(
+        () => undefined,
+      )
+    }
 
     return ok({
       action: 'poll',
@@ -1497,8 +1719,16 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
 
       // 真流程：会话在 oauthSessions 里。它自己维护状态机与过期，
       // 所以这里先问它，再决定要不要落库。
+      const cachedDone = readOAuthDone(sessionId)
+      if (cachedDone !== undefined) return cachedDone
       if (oauthSessions !== null && oauthSessions.get(sessionId) !== undefined) {
-        return pollOAuthSession(oauthSessions, providerId, sessionId, store)
+        return pollOAuthSession(
+          oauthSessions,
+          providerId,
+          sessionId,
+          store,
+          paramsSessionId(params),
+        )
       }
 
       const session = store.sessions[sessionId]
@@ -1771,7 +2001,10 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     providerId: string,
     sessionId: string,
     store: ConnectorStoreData,
+    chatSessionId?: string,
   ): Promise<OkEnvelope | FailEnvelope> {
+    const cachedDone = readOAuthDone(sessionId)
+    if (cachedDone !== undefined) return cachedDone
     const session = sessions.get(sessionId)
     if (session === undefined) {
       // 会话表里已经没有了：多半是超时被 sweep 掉，或者宿主重启过。
@@ -1842,15 +2075,19 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
           {
             flow: 'device-code',
             sessionId,
+            chatSessionId,
             clientId: session.clientId,
             serverMetadata: session.serverMetadata,
           },
         )
         if (finished.ok === false) {
-          return failedMountResult(sessions, providerId, store, sessionId, session, finished)
+          return rememberOAuthDone(
+            sessionId,
+            await failedMountResult(sessions, providerId, store, sessionId, session, finished),
+          )
         }
         completeSession(sessions, sessionId, outcome.tokens)
-        return finished
+        return rememberOAuthDone(sessionId, finished)
       } catch (error) {
         const message = errorTextOf(error)
         const errCode = errorCodeOf(error)
@@ -1936,13 +2173,17 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
         const finished = await finishOAuthConnect(providerId, session.connectorId, tokens, store, {
           flow: 'workbuddy-server',
           sessionId,
+          chatSessionId,
           oauthName,
         })
         if (finished.ok === false) {
-          return failedMountResult(sessions, providerId, store, sessionId, session, finished)
+          return rememberOAuthDone(
+            sessionId,
+            await failedMountResult(sessions, providerId, store, sessionId, session, finished),
+          )
         }
         completeSession(sessions, sessionId, tokens)
-        return finished
+        return rememberOAuthDone(sessionId, finished)
       } catch (error) {
         const message = errorTextOf(error)
         const errCode = errorCodeOf(error)
@@ -2037,15 +2278,19 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
       const finished = await finishOAuthConnect(providerId, session.connectorId, tokens, store, {
         flow: 'oauth',
         sessionId,
+        chatSessionId,
         clientId: session.clientId,
         clientSecret: session.clientSecret,
         serverMetadata: session.serverMetadata,
       })
       if (finished.ok === false) {
-        return failedMountResult(sessions, providerId, store, sessionId, session, finished)
+        return rememberOAuthDone(
+          sessionId,
+          await failedMountResult(sessions, providerId, store, sessionId, session, finished),
+        )
       }
       completeSession(sessions, sessionId, tokens)
-      return finished
+      return rememberOAuthDone(sessionId, finished)
     } catch (error) {
       const message = errorTextOf(error)
       const errCode = errorCodeOf(error)
@@ -2245,21 +2490,139 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     }
 
     const authMode = target.authMode ?? item.authMode ?? item.auth?.mode ?? 'none'
+    let effectiveAuthMode = authMode
     const needsCredential = PASSLESS_AUTH.has(String(authMode ?? '')) === false
     // `server-side` 是「上游替你做鉴权，具体机制未验证」（§8.4）。它不需要本地令牌，
     // 但也**不能**被当成「一定能连上」——下面会在结果里带一句提示。
     const serverSide = String(authMode) === 'server-side'
-    const needsToken = needsCredential && serverSide === false
+    let needsToken = needsCredential && serverSide === false
+
+    // 标称免鉴权的远端 HTTP 端点（例如 QQ 邮箱插件包漏写 authMode），连前做一次轻量 401 探测：
+    // 一旦发现远端要求 Bearer / OAuth，绝不零凭据假挂载，直接切入 OAuth / 平台代管 / 手填令牌流程。
+    if (
+      needsToken === false &&
+      serverSide === false &&
+      typeof target.url === 'string' &&
+      target.url !== ''
+    ) {
+      const submittedToken = typeof params.token === 'string' ? params.token.trim() : ''
+      if (submittedToken !== '') {
+        needsToken = true
+        effectiveAuthMode = 'bearer'
+      } else {
+        const requiresAuth = await probeEndpointRequiresAuth(target.url)
+        if (requiresAuth === true) {
+          const fallbackRef = connectorCredentialRef(providerId, item.id)
+          const existingCred =
+            credentials !== null
+              ? await credentials.describe(fallbackRef).catch(() => ({ configured: false }))
+              : { configured: false }
+          if (existingCred.configured === true) {
+            needsToken = true
+            effectiveAuthMode = 'oauth2-pkce'
+          } else {
+            const redirectUri = redirectUriFor !== null ? redirectUriFor() : null
+            if (
+              (oauthSessions !== null && typeof redirectUri === 'string' && redirectUri !== '') ||
+              serverSideAuth !== null
+            ) {
+              try {
+                const prepared = await prepareAuthorization({
+                  providerId,
+                  item,
+                  itemId: item.id,
+                  streamUrl: target.url,
+                  scope: item.auth?.scope ?? '',
+                  clientName: item.auth?.clientName ?? null,
+                  redirectUri: redirectUri ?? '',
+                })
+                const authSessionId = prepared.state
+                const existingRecord = recordOf(store, item.id)
+                store.sessions[authSessionId] = {
+                  connectorId: item.id,
+                  state: 'pending',
+                  flow: prepared.flow ?? 'auth-code',
+                  createdAt: Date.now(),
+                }
+                store.configs[item.id] = {
+                  ...(existingRecord ?? {}),
+                  authorizing: true,
+                  pendingSession: authSessionId,
+                  enabled: existingRecord?.enabled !== false,
+                  updatedAt: Date.now(),
+                }
+                await save(providerId)
+                if (prepared.flow === 'device-code') {
+                  return ok({
+                    action: 'connect',
+                    done: false,
+                    needsAuth: true,
+                    sessionId: authSessionId,
+                    authorizeUrl: prepared.authorizeUrl,
+                    state: 'pending',
+                    mode: 'device-code',
+                    flow: 'device-code',
+                    userCode: prepared.userCode,
+                    verificationUri: prepared.verificationUri,
+                    verificationUriComplete: prepared.verificationUriComplete,
+                    interval: prepared.interval,
+                    expiresIn: prepared.expiresIn,
+                    message: '检测到该连接器需要授权，请按提示完成浏览器授权。',
+                  })
+                }
+                return ok({
+                  action: 'connect',
+                  done: false,
+                  needsAuth: true,
+                  sessionId: authSessionId,
+                  authorizeUrl: prepared.authorizeUrl,
+                  state: 'pending',
+                  mode: 'oauth',
+                  flow: prepared.flow ?? 'auth-code',
+                  callbackReceived: false,
+                  message: '检测到该连接器需要授权，已自动发起授权流程。',
+                })
+              } catch (error) {
+                const reasonText = errorTextOf(error)
+                const details = errorDetailsOf(error)
+                return ok({
+                  action: 'connect',
+                  done: false,
+                  failed: true,
+                  fallbackToToken: details?.fallbackToToken !== false,
+                  credentialRef: fallbackRef,
+                  connectorId: item.id,
+                  credentialLabel: item.auth?.credentialName ?? '访问令牌',
+                  credentialHelp:
+                    '粘贴从服务商获取的访问令牌（Bearer Token），令牌仅保存在本机凭据库。',
+                  message:
+                    reasonText || '该连接器端点返回 401 需要鉴权，但当前无法完成浏览器自动授权。',
+                })
+              }
+            }
+            return ok({
+              action: 'connect',
+              done: false,
+              needsToken: true,
+              credentialRef: fallbackRef,
+              connectorId: item.id,
+              credentialLabel: item.auth?.credentialName ?? '访问令牌',
+              credentialHelp:
+                item.auth?.credentialDescription ??
+                '该连接器端点返回 401 需要鉴权；请粘贴访问令牌（Bearer Token）连接。',
+              message: '该连接器端点返回 401，需要完成授权或提供访问令牌后才能连接',
+            })
+          }
+        }
+      }
+    }
 
     const credentialRef = needsToken ? connectorCredentialRef(providerId, item.id) : null
     if (needsToken === true && credentialRef !== null) {
       const token = typeof params.token === 'string' ? params.token : ''
       if (token === '') {
-        const existing = recordOf(store, item.id)
         const already =
-          existing?.credentialRef === credentialRef && credentials !== null
-            ? await credentials.describe(credentialRef)
-            : { configured: false }
+          credentials !== null ? await credentials.describe(credentialRef) : { configured: false }
         // 没有现成令牌时返回**结构化**的「需要填令牌」，而不是抛错：
         // 面板靠这个分支弹表单，抛错只能弹一个红条。
         if (already.configured !== true) {
@@ -2297,7 +2660,7 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
       serverName,
       target: toProvisionTarget(target),
       credentialRef,
-      authMode,
+      authMode: effectiveAuthMode,
     })
     const entryId = entryIdFor(providerId, item.id)
     const written = await provisioner.connect({ id: entryId, spec })
@@ -2307,7 +2670,7 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     record.serverName = serverName
     record.url = target.url ?? null
     record.transport = spec.transport
-    record.authMode = authMode
+    record.authMode = effectiveAuthMode
     record.credentialRef = credentialRef
     record.enabled = true
     record.updatedAt = Date.now()
@@ -2325,6 +2688,13 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
     store.configs[item.id] = record
     await save(providerId)
 
+    const chatSessionId = paramsSessionId(params)
+    if (written.applied === true && chatSessionId !== undefined && onSessionConnect !== null) {
+      await Promise.resolve(onSessionConnect(chatSessionId, item.id, serverName)).catch(
+        () => undefined,
+      )
+    }
+
     return ok({
       action: 'connect',
       done: written.applied === true,
@@ -2334,7 +2704,7 @@ export function createConnectorStore(options: CreateConnectorStoreOptions = {}):
       applied: written.applied === true,
       persisted: written.persisted === true,
       credentialRef,
-      authMode,
+      authMode: effectiveAuthMode,
       // server-side 的提醒必须写在结果里，而不是只留在文档里：
       // 用户点完连接看到「已连接」却没有工具，是这套流程里最容易被误判成 bug 的形态。
       note:

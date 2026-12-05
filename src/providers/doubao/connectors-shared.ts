@@ -77,6 +77,8 @@ export interface DoubaoConnectorStateDetail {
   connecting: boolean
   enabled: boolean
   sessionDisabled: boolean
+  /** 是否已挂进宿主 loader（区别于 `connected`：空挂载时 mounted=true、connected=false）。 */
+  mounted?: boolean
   reason: ConnectorReason | null
   code: string | null
 }
@@ -110,6 +112,10 @@ export interface DoubaoConnectorItem {
   runtimeTypes: number[]
   connectorType: number
   connected: boolean
+  /** 本机凭据已就绪或已挂载，用户无需重新走授权流程。 */
+  authorized?: boolean
+  /** 宿主 credentials 中已存有本连接器凭据。 */
+  credentialReady?: boolean
   stateDetail: DoubaoConnectorStateDetail
   toolCount: number
   credentialRef: string | null
@@ -173,6 +179,34 @@ export function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+/**
+ * 识别豆包云端内部桥接的占位端点。
+ *
+ * 上游部分内置连接器（如飞书企业号 `lark_mcp_server`）为了过 schema 校验填了
+ * `https://example.com/mcp` 并附带 `disable_server_check: "true"`，它们只走豆包客户端
+ * 内部云端路由，不是外部可直连的本机 MCP 端点。
+ */
+export function isPlaceholderEndpoint(url: string, headers: Record<string, string>): boolean {
+  const disableCheck = String(headers.disable_server_check ?? '')
+    .trim()
+    .toLowerCase()
+  if (disableCheck === 'true') return true
+  if (url === '') return false
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return (
+      host === 'example.com' ||
+      host.endsWith('.example.com') ||
+      host === 'example.org' ||
+      host.endsWith('.example.org') ||
+      host === 'example.net' ||
+      host.endsWith('.example.net')
+    )
+  } catch {
+    return false
+  }
+}
+
 export function transportOf(mcpConfig: unknown): string {
   const record = asRecord(mcpConfig)
   if (record === null) return ''
@@ -229,20 +263,27 @@ export function describeConnector(
   const summary =
     asString(raw?.display_description) || asString(raw?.description) || asString(raw?.summary)
 
-  // 有明文 mcp_config 才能在本机挂起来：远端要有 endpoint，stdio 要有 command。
+  // 有明文 mcp_config 才能在本机挂起来：远端要有真实（非占位）endpoint，stdio 要有 command。
   // 目录列表可能只给 `transport_type=3`、把 command 留在详情里；这种条目仍要
   // 可点击，连接时由详情补 command，而不是在列表里就判死。
   const stdioDeclared = hasConfig === true && transportOf(mcpConfig) === 'stdio'
+  const placeholderEndpoint =
+    hasConfig === true &&
+    command === '' &&
+    stdioDeclared !== true &&
+    isPlaceholderEndpoint(endpoint, headers)
   const mountable =
-    hasConfig === true && (endpoint !== '' || command !== '' || stdioDeclared === true)
+    hasConfig === true &&
+    placeholderEndpoint !== true &&
+    (endpoint !== '' || command !== '' || stdioDeclared === true)
   // 豆包把一部分连接器放在自己的云端/客户端运行时里（上游 runtime_types 含 2），
   // 这类条目只给元数据、不给 mcp_config；它不是「缺授权」，也不是「用户填错凭据」。
   // 单独标出来，界面才能给出准确解释，而不是把产品边界说成故障。
   const runtimeTypes = asArray(raw?.runtime_types).map((value) => Number(value))
   const connectorType = Number(raw?.type)
-  // 上游 `type=2` 才是豆包云端/客户端托管（CLI、云技能）；`type=1` 只是目录里暂未写
-  // 端点的 MCP 连接器，详情接口通常还能补回来（实测 17 条属于这一类）。
-  const providerHosted = mountable !== true && connectorType === 2
+  // 上游 `type=2` 或占位内部桥接（example.com / disable_server_check）才是豆包云端/客户端托管；
+  // `type=1` 无端点只是目录里暂未写端点的 MCP 连接器，详情接口通常还能补回来（实测 17 条属于这一类）。
+  const providerHosted = placeholderEndpoint === true || (mountable !== true && connectorType === 2)
   const adapter = selectConnectorAdapter({
     id,
     displayName,

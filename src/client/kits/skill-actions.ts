@@ -45,9 +45,8 @@ export function createSkillActionKit(options?: SkillActionKitOptions | null): Sk
   const setBusy = optional(rawOpts, 'setBusy')
   const showNotice = optional(rawOpts, 'showNotice')
   const refresh = optional(rawOpts, 'refresh')
-  const setConfirm = optional(rawOpts, 'setConfirm')
 
-  /** 安装优先 `installId`，卸载必须按 `slug` 定位 `.dsh/skills/<slug>/`。 */
+  /** 安装优先 `installId`，卸载必须按 `slug` 定位会话级技能标识。 */
   function skillIdOf(row: SkillRowLike): string {
     return textOf(row.installId) || textOf(row.id)
   }
@@ -64,6 +63,9 @@ export function createSkillActionKit(options?: SkillActionKitOptions | null): Sk
         sessionId,
         providerId: row.providerId,
         skillId: skillIdOf(row),
+        name: textOf(row.name) || textOf(row.id),
+        displayName: textOf(row.displayName) || textOf(row.name) || textOf(row.id),
+        description: textOf(row.description),
         force: reinstall,
       })
       rememberRecent('skill', row)
@@ -86,7 +88,7 @@ export function createSkillActionKit(options?: SkillActionKitOptions | null): Sk
         providerId: row.providerId,
         slug,
       })
-      showNotice('已卸载技能 ' + slug + '。')
+      showNotice('已在本会话移除技能 ' + slug + '。')
     } catch (error) {
       showNotice('卸载失败：' + messageOf(error), 'error')
     } finally {
@@ -95,17 +97,9 @@ export function createSkillActionKit(options?: SkillActionKitOptions | null): Sk
     }
   }
 
-  /** 卸载会删掉磁盘目录，先过二次确认框；用户点取消时不动磁盘。 */
+  /** 会话级技能移除只影响当前会话、不动本机缓存也不影响其他对话，直接执行不弹确认框。 */
   function requestUninstallSkill(row: SkillRowLike): void {
-    const slug = slugOf(row)
-    const payload: SkillConfirmPayload = {
-      title: '卸载技能',
-      body: '将从本机删除技能目录 .dsh/skills/' + slug + '/，需要时须重新安装。',
-      confirmLabel: '卸载',
-      action: 'uninstall-skill',
-      run: () => uninstallSkill(row),
-    }
-    setConfirm(payload)
+    void uninstallSkill(row)
   }
 
   return {

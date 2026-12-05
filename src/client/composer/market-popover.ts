@@ -141,9 +141,10 @@ export function MarketPopover(props: MarketPopoverProps): ReactElement {
     if (props.query === '' && recentKeys.indexOf(key) !== -1) recentRows.push(row)
     else restRows.push(row)
   }
-  const showLibrary = props.activeCount > 1
-  const noProviders = props.providers.length === 0
-  const noActive = props.activeCount === 0
+  const isThirdPartySkillMarket = kind === 'skill' && props.category === 'skillMarket'
+  const showLibrary = props.activeCount > 1 || isThirdPartySkillMarket
+  const noProviders = props.providers.length === 0 && !isThirdPartySkillMarket
+  const noActive = props.activeCount === 0 && !isThirdPartySkillMarket
 
   /**
    * providerId → 显示名：冲突徽标要写清「谁装过」，不能只写 id。
@@ -169,7 +170,8 @@ export function MarketPopover(props: MarketPopoverProps): ReactElement {
           ? isExpertSelected(props.currentExpert, row)
           : props.selectedKey === itemKey(row.providerId, row.id),
       busy: props.busy,
-      providerActive: props.activeIds.indexOf(row.providerId) !== -1,
+      providerActive:
+        row.providerId === 'third-party-market' || props.activeIds.indexOf(row.providerId) !== -1,
       conflictOwner: conflictOwnerOf(row),
       sessionDisabled: disabledIds.indexOf(row.id) !== -1,
     }
@@ -275,27 +277,29 @@ export function MarketPopover(props: MarketPopoverProps): ReactElement {
         h('span', { className: 'bz-filter-label' }, '来源'),
         sourcePills.length === 0 ? h(Tag, { kind: 'muted' }, '无已启用来源') : sourcePills,
       ),
-      h(
-        'div',
-        { className: 'bz-filter-cluster', role: 'group', 'aria-label': '分类筛选' },
-        categories.map((chip) =>
-          h(
-            'button',
-            {
-              key: 'cat-' + chip.id,
-              type: 'button',
-              className: 'bz-cat-chip',
-              'data-on': props.category === chip.id ? 'true' : 'false',
-              'aria-pressed': props.category === chip.id ? 'true' : 'false',
-              'data-category': chip.id,
-              onClick: () => {
-                props.onCategory(chip.id)
-              },
-            },
-            chip.label,
-          ),
-        ),
-      ),
+      categories.length > 0
+        ? h(
+            'div',
+            { className: 'bz-filter-cluster', role: 'group', 'aria-label': '分类筛选' },
+            categories.map((chip) =>
+              h(
+                'button',
+                {
+                  key: 'cat-' + chip.id,
+                  type: 'button',
+                  className: 'bz-cat-chip',
+                  'data-on': props.category === chip.id ? 'true' : 'false',
+                  'aria-pressed': props.category === chip.id ? 'true' : 'false',
+                  'data-category': chip.id,
+                  onClick: () => {
+                    props.onCategory(chip.id)
+                  },
+                },
+                chip.label,
+              ),
+            ),
+          )
+        : null,
     ),
     h('div', { className: 'bz-popover__list', role: 'list' }, body),
     h(

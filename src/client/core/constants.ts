@@ -33,6 +33,7 @@ export const ROUTES = {
   off: PREFIX + '/off',
   update: PREFIX + '/update',
   updateAction: PREFIX + '/update/action',
+  thirdPartyMarkets: PREFIX + '/third-party-markets',
   providers: PREFIX + PROVIDER_SEGMENT,
   providersActive: PREFIX + PROVIDER_SEGMENT + '/active',
   provider(providerId: unknown): string {

@@ -18,7 +18,13 @@
  * touched and no `skill` tool is shadowed.
  */
 
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+
+import { parseSkillFrontmatter } from './skill-install.js'
+
 const EXPERT_RANK = 200
+const MARKET_RANK = 250
 const FILTER_RANK = 1000
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -40,6 +46,15 @@ export interface ExpertSkillItem {
   path?: string
   root?: string
   invocation?: SkillInvocationPolicy
+}
+
+export interface MarketSkillRef {
+  slug: string
+  providerId: string
+  name: string
+  displayName?: string
+  description?: string
+  root: string
 }
 
 export interface SkillPartition {
@@ -231,6 +246,112 @@ export function installExpertSkillProvider(
         path: skill.path,
         resourceBase: { kind: 'directory', path: skill.root },
         invocation: skill.invocation ?? { modelInvocable: true, userInvocable: true },
+        source: 'custom',
+        provider: providerName,
+        namespace,
+      }
+    },
+  }
+
+  ctx.skills.registerProvider((control) => {
+    invalidate = control.invalidate
+    return provider
+  })
+
+  return () => invalidate()
+}
+
+/**
+ * 把当前会话启用的市场技能注入到当前 agent 作用域内。
+ *
+ * 与全局 `.dsh/skills/` 目录解耦：文件缓存在插件私有目录，列表通过 thunk
+ * 动态读取会话状态，启用/停用后调用返回的刷新器即可在下一回合生效，无需重启宿主。
+ */
+export function installMarketSkillProvider(
+  ctx: AgentSkillContext,
+  getSkills: () => readonly MarketSkillRef[],
+  suffix = '0',
+): () => void {
+  const providerName = `bazaar-market-skills-${suffix}`
+  const namespace = 'bazaar.market'
+  let invalidate = (): void => {}
+
+  const resolveEntries = (): Array<{ skill: MarketSkillRef; name: string }> => {
+    const raw = getSkills()
+    if (!Array.isArray(raw) || raw.length === 0) return []
+    const used = new Set<string>()
+    return raw.map((skill, index) => {
+      const base = hostSkillName(skill.slug || skill.name, index)
+      let unique = base
+      if (used.has(unique)) {
+        const providerPart = hostSkillName(skill.providerId, index)
+        unique = `${base}-${providerPart}`
+      }
+      let seq = 2
+      while (used.has(unique)) {
+        unique = `${base}-${String(seq)}`
+        seq += 1
+      }
+      used.add(unique)
+      return { skill, name: unique }
+    })
+  }
+
+  const readSkillFile = async (root: string): Promise<{ text: string; filePath: string }> => {
+    const filePath = path.join(root, 'SKILL.md')
+    try {
+      const text = await fs.readFile(filePath, 'utf8')
+      return { text, filePath }
+    } catch {
+      return { text: '', filePath }
+    }
+  }
+
+  const provider: SkillProvider = {
+    name: providerName,
+    async list() {
+      const entries = resolveEntries()
+      const candidates: SkillCandidate[] = await Promise.all(
+        entries.map(async (entry) => {
+          const { text, filePath } = await readSkillFile(entry.skill.root)
+          const meta = text === '' ? null : parseSkillFrontmatter(text)
+          const description =
+            (meta?.description ?? '').trim() !== ''
+              ? (meta?.description ?? '')
+              : (entry.skill.description ?? entry.skill.displayName ?? entry.skill.name)
+          return {
+            name: entry.name,
+            description,
+            invocation: { modelInvocable: true, userInvocable: true },
+            source: 'custom',
+            provider: providerName,
+            namespace,
+            path: filePath,
+            resourceBase: { kind: 'directory', path: entry.skill.root },
+            rank: MARKET_RANK,
+            locator: { name: entry.name },
+          }
+        }),
+      )
+      return { candidates, complete: true }
+    },
+    async get(candidate) {
+      const entries = resolveEntries()
+      const hit = entries.find((entry) => entry.name === candidate.name)
+      if (hit === undefined) return undefined
+      const { text, filePath } = await readSkillFile(hit.skill.root)
+      const meta = text === '' ? null : parseSkillFrontmatter(text)
+      const description =
+        (meta?.description ?? '').trim() !== ''
+          ? (meta?.description ?? '')
+          : (hit.skill.description ?? hit.skill.displayName ?? hit.skill.name)
+      return {
+        name: hit.name,
+        description,
+        content: text !== '' ? text : description,
+        path: filePath,
+        resourceBase: { kind: 'directory', path: hit.skill.root },
+        invocation: { modelInvocable: true, userInvocable: true },
         source: 'custom',
         provider: providerName,
         namespace,

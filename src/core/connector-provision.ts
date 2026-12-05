@@ -17,7 +17,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 
 import { CODES, fail, ok } from '../provider/errors.js'
 import type { FailEnvelope, LoggerLike, OkEnvelope, PlainObject } from '../types/common.js'
@@ -42,6 +44,29 @@ export interface ConnectorTarget {
   url?: string
   headers?: Record<string, string>
   [key: string]: unknown
+}
+
+/**
+ * 宿主 MCP 桥只支持 `stdio` 与 `streamable-http`。旧式 SSE 端点必须在本机转成
+ * stdio；否则 `transport: sse` 会被 schema 拒绝，表现为连上了但 tools/list = 0。
+ */
+const LEGACY_SSE_BRIDGE = fileURLToPath(new URL('./legacy-sse-bridge.mjs', import.meta.url))
+
+function nodeExecutable(): string {
+  const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath
+  if (typeof resourcesPath === 'string' && resourcesPath !== '') {
+    const bundled = path.join(
+      resourcesPath,
+      'runtime',
+      'primary-runtime',
+      'dependencies',
+      'node',
+      'bin',
+      process.platform === 'win32' ? 'node.exe' : 'node',
+    )
+    if (existsSync(bundled)) return bundled
+  }
+  return process.platform === 'win32' ? 'node.exe' : 'node'
 }
 
 export interface BuildEntryParams {
@@ -129,6 +154,13 @@ export interface ConnectorProvisioner {
   mount: (params: { id: string; spec: McpServerSpec }) => Promise<MountResult>
   unmount: (id: string) => Promise<UnmountResult>
   setDisabled: (id: string, disabled: boolean) => Promise<SetDisabledResult>
+  /**
+   * loader 里该条目是否被标成 `disabled`。
+   *
+   * 与 `status()` 分开：被停用的条目仍然「存在」，但它不该被算成「可用」。
+   * 列表/详情用它回答 `enabled`，避免把「已停用」显示成「可连接」。
+   */
+  entryDisabled: (id: string) => boolean
   setPatchDisabled: (serverName: string, disabled: boolean) => Promise<PatchWriteResult>
   persist: (spec: McpServerSpec) => Promise<PersistResult>
   unpersist: (serverName: string) => Promise<UnpersistResult>
@@ -245,6 +277,24 @@ export function buildEntry({
   }
   if (typeof target.timeoutMs === 'number' && target.timeoutMs > 0) {
     spec.toolCallTimeoutMs = target.timeoutMs
+  }
+
+  if (transport === 'sse') {
+    if (typeof target.url !== 'string' || target.url === '') {
+      throw new Error(`连接器 ${serverName} 声明了 sse，但没有 url`)
+    }
+    const headers: Record<string, string> = { ...(target.headers ?? {}) }
+    const hasCredential = typeof credentialRef === 'string' && credentialRef !== ''
+    spec.transport = 'stdio'
+    spec.command = nodeExecutable()
+    spec.args = [LEGACY_SSE_BRIDGE]
+    spec.env = {
+      ...(target.env ?? {}),
+      BAZAAR_MCP_URL: target.url,
+      ...(hasCredential ? { BAZAAR_MCP_AUTH_TOKEN: '${credential:' + credentialRef + '}' } : {}),
+      ...(Object.keys(headers).length > 0 ? { BAZAAR_MCP_HEADERS: JSON.stringify(headers) } : {}),
+    }
+    return spec
   }
 
   if (transport === 'stdio') {
@@ -435,21 +485,46 @@ export function createConnectorProvisioner(
   }
 
   /**
+   * 候选 loader 条目 id：优先查精确 `bz-<provider>-<connector>`，
+   * 同时兼容旧版本按 `mcp-<serverName>`（如 `mcp-bz_doubao-360760321538`）写入 patch 的存量条目。
+   */
+  function candidateIdsOf(id: string, serverName?: string): string[] {
+    const list: string[] = [id]
+    if (typeof serverName === 'string' && serverName !== '') {
+      const legacy = `mcp-${serverName}`
+      if (!list.includes(legacy)) list.push(legacy)
+    }
+    if (id.startsWith(`${ENTRY_PREFIX}-`)) {
+      const derived = `mcp-${ENTRY_PREFIX}_${id.slice(ENTRY_PREFIX.length + 1)}`
+      if (!list.includes(derived)) list.push(derived)
+    }
+    return list
+  }
+
+  /**
    * 取 loader 里现有的条目配置。取不到就当没有——`resolve` 对不存在的 id 会抛。
    */
-  function entryOf(id: string): { exists: boolean; config?: PlainObject; disabled?: boolean } {
+  function entryOf(
+    id: string,
+    serverName?: string,
+  ): { exists: boolean; resolvedId?: string; config?: PlainObject; disabled?: boolean } {
     const loader = loaderOf()
     if (loader === undefined || typeof loader.resolve !== 'function') return { exists: false }
-    try {
-      const entry = loader.resolve(id)
-      return {
-        exists: true,
-        config: entry?.options?.config,
-        disabled: entry?.options?.disabled === true,
+    for (const candidate of candidateIdsOf(id, serverName)) {
+      try {
+        const entry = loader.resolve(candidate)
+        if (entry === undefined) continue
+        return {
+          exists: true,
+          resolvedId: candidate,
+          config: entry?.options?.config,
+          disabled: entry?.options?.disabled === true,
+        }
+      } catch {
+        continue
       }
-    } catch {
-      return { exists: false }
     }
+    return { exists: false }
   }
 
   /**
@@ -464,15 +539,16 @@ export function createConnectorProvisioner(
       return ok({ applied: false, created: false, reason: 'loader-unavailable' })
     }
     const config: PlainObject = { serverName: spec.name, ...withoutName(spec) }
-    const existing = entryOf(id)
+    const existing = entryOf(id, spec.name)
     try {
       if (existing.exists === true) {
         if (typeof loader.update !== 'function') {
           throw new Error('loader.update is not a function')
         }
+        const targetId = existing.resolvedId ?? id
         const previous = existing.config ?? {}
         const sameTransport = previous.transport === config.transport
-        await loader.update(id, {
+        await loader.update(targetId, {
           config: sameTransport ? { ...previous, ...config } : config,
           disabled: false,
         })
@@ -498,19 +574,23 @@ export function createConnectorProvisioner(
   /**
    * 从当前进程卸下一条连接。条目本来就不在时算成功（幂等）。
    */
-  async function unmount(id: string): Promise<UnmountResult> {
+  async function unmount(id: string, serverName?: string): Promise<UnmountResult> {
     const loader = loaderOf()
     if (loader === undefined) return ok({ removed: false, reason: 'loader-unavailable' })
     if (typeof loader.remove !== 'function') {
       return ok({ removed: false, reason: 'loader-unavailable' })
     }
-    if (entryOf(id).exists === false) return ok({ removed: false })
+    const existing = entryOf(id, serverName)
+    if (existing.exists === false) return ok({ removed: false })
+    const targetId = existing.resolvedId ?? id
     try {
-      await loader.remove(id)
+      await loader.remove(targetId)
       return ok({ removed: true })
     } catch (error) {
-      logger?.warn?.('bazaar: could not unmount connector %s: %s', id, errorTextOf(error))
-      return fail(CODES.CONNECTOR_HOT_APPLY, '未能即时卸载连接：' + errorTextOf(error), { id })
+      logger?.warn?.('bazaar: could not unmount connector %s: %s', targetId, errorTextOf(error))
+      return fail(CODES.CONNECTOR_HOT_APPLY, '未能即时卸载连接：' + errorTextOf(error), {
+        id: targetId,
+      })
     }
   }
 
@@ -524,14 +604,22 @@ export function createConnectorProvisioner(
     if (loader === undefined || typeof loader.update !== 'function') {
       return ok({ applied: false, reason: 'loader-unavailable' })
     }
+    const targetId = existing.resolvedId ?? id
     try {
-      await loader.update(id, { disabled: disabled === true })
+      await loader.update(targetId, { disabled: disabled === true })
       return ok({ applied: true })
     } catch (error) {
       return fail(CODES.CONNECTOR_HOT_APPLY, '未能切换连接启用状态：' + errorTextOf(error), {
-        id,
+        id: targetId,
       })
     }
+  }
+
+  /**
+   * loader 里该条目是否被标成 `disabled`（持久化开关，不是「是否挂载」）。
+   */
+  function entryDisabled(id: string): boolean {
+    return entryOf(id).disabled === true
   }
 
   /**
@@ -578,7 +666,7 @@ export function createConnectorProvisioner(
     id: string
     spec: McpServerSpec
   }): Promise<ConnectResult> {
-    const persisted = await persist(spec)
+    const persisted = await persist({ ...spec, id })
     if (persisted.ok === false) return persisted
     const mounted = await mount({ id, spec })
     if (mounted.ok === false) {
@@ -602,7 +690,7 @@ export function createConnectorProvisioner(
     id: string
     serverName: string
   }): Promise<DisconnectResult> {
-    const unmounted = await unmount(id)
+    const unmounted = await unmount(id, serverName)
     if (unmounted.ok === false) return unmounted
     const persisted = await unpersist(serverName)
     if (persisted.ok === false) return persisted
@@ -643,6 +731,7 @@ export function createConnectorProvisioner(
     mount,
     unmount,
     setDisabled,
+    entryDisabled,
     setPatchDisabled,
     persist,
     unpersist,
@@ -658,7 +747,8 @@ export function createConnectorProvisioner(
 
 /** 把 spec 里的 `name` 摘掉，剩下的就是 loader 的 config 形状。 */
 function withoutName(spec: McpServerSpec): PlainObject {
-  const { name, ...rest } = spec
+  const { name, id, ...rest } = spec
   void name
+  void id
   return rest
 }

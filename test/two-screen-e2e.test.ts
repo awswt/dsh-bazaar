@@ -928,10 +928,14 @@ test('屏 A：页签由注册表驱动，每页签固定四块，凭据只读', 
     )
     assert.notEqual(credentialValue, null, '凭据值必须以只读 textbox 呈现')
     assert.equal(credentialValue?.text.includes('••••'), true, '凭据值必须脱敏')
-    // 凭据块不得出现可编辑 input；连接器搜索框是唯一允许的输入（它不属于凭据块）。
+    // 凭据块不得出现可编辑 input；连接器搜索框与第三方市场地址框不属于凭据块。
     const editableInputs = ui.tree
       .findAll((node) => node.kind === 'host' && node.type === 'input')
-      .filter((node) => node.props['data-connector-search'] === undefined)
+      .filter(
+        (node) =>
+          node.props['data-connector-search'] === undefined &&
+          node.props['data-third-party-market-input'] === undefined,
+      )
     assert.equal(editableInputs.length, 0, '凭据块不得出现可编辑 input')
 
     // 切页签：示例库凭据未配置 → 登录按钮禁用并写出原因
@@ -1353,12 +1357,6 @@ function mustFind(ui: BootedUi, attr: string, value: string): UiNode {
   return node as UiNode
 }
 
-function mustDialog(ui: BootedUi, what: string): UiNode {
-  const dialog = findDialog(ui)
-  assert.notEqual(dialog, null, what)
-  return dialog as UiNode
-}
-
 test('屏 B：多库分组并列、跨库同名冲突禁用安装、技能分区只列各库自己的技能市场', async () => {
   const service = await startBazaar()
   try {
@@ -1457,11 +1455,7 @@ test('屏 B：单分区失败只红自己，重试只重发该库，搜索与分
       '筛选是本地筛，敲字不该再请求一遍服务端',
     )
     assert.equal(ui.texts().includes('数据工程师'), true)
-
-    const chipBefore = requestsTo(service, '/experts').length
-    await ui.click('data-category-tab', 'eng')
-    assert.equal(requestsTo(service, '/experts').length, chipBefore, '分类同样是本地筛')
-    assert.equal(ui.texts().includes('数据工程师'), true, 'eng 分类下条目仍在')
+    assert.equal(ui.find('data-category-tab', 'eng'), null, '专家页签不再展示写死的分类过滤按钮')
   } finally {
     await service.close()
   }
@@ -1823,13 +1817,10 @@ test('屏 A：defaultProvider 为空串时不误报未注册警告，配置未�
   }
 })
 
-test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、确认才发一次', async () => {
+test('屏 B 胶囊：卸载技能为会话级移除，不弹警告确认框、直接发请求', async () => {
   const service = await startBazaar({
     initialized: false,
     disabledProviders: new Set(['demo']),
-    // 夹具里 pdf 技能已装（`installed.pdf`），行 id 与 slug 都是 `pdf`。
-    // 「slug 优先于市场 id」这条判据由 `test/client-skill-actions.test.ts` 单测覆盖，
-    // 这里只验确认框这道闸。
     installed: { pdf: 'workbuddy' },
   })
   try {
@@ -1841,39 +1832,17 @@ test('屏 B 胶囊：卸载技能必须先过确认框，取消不发请求、�
     await ui.harness.fire(uninstall, 'onClick', {})
     await ui.settle()
 
-    const dialog = mustDialog(ui, '卸载会删磁盘目录，必须先弹确认')
-    assert.equal(dialog.text.includes('卸载技能'), true, '确认框标题要说明动作')
-    assert.equal(
-      dialog.text.includes('.dsh/skills/pdf/'),
-      true,
-      '确认文案要写出真正会被删的目录（按 slug，不是市场 id）',
-    )
-
-    // 取消：一个字节都不动。
-    const cancel = findDialogButton(ui, '取消')
-    assert.notEqual(cancel, null)
-    await ui.harness.fire(cancel, 'onClick', {})
-    await ui.settle()
-    assert.equal(requestsTo(service, '/skill-uninstall').length, 0, '取消后不得发出卸载请求')
-    assert.notEqual(ui.find('data-uninstall-skill', 'workbuddy:pdf'), null, '行还在')
-
-    // 确认：发一次，且 slug 是磁盘目录名。
-    await ui.harness.fire(ui.find('data-uninstall-skill', 'workbuddy:pdf'), 'onClick', {})
-    await ui.settle()
-    await ui.click('data-confirm', 'uninstall-skill')
-    await ui.settle()
+    // 反向控制：会话级移除绝不弹警告确认框。
+    assert.equal(ui.find('data-confirm', 'uninstall-skill'), null, '会话级技能移除不该弹出确认框')
     const calls = requestsTo(service, '/skill-uninstall')
-    assert.equal(calls.length, 1, '确认后只发一次')
-    assert.equal(calls[0]?.body?.slug, 'pdf', '卸载按 slug 定位目录，不能拿市场 id 去删')
+    assert.equal(calls.length, 1, '点一次即发出一次会话级移除请求')
+    assert.equal(calls[0]?.body?.slug, 'pdf', '卸载按 slug 定位技能，不能拿市场 id')
   } finally {
     await service.close()
   }
 })
 
-test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过确认框（两屏共用同一判定）', async () => {
-  // 这块此前零覆盖：`RowActions` 的已连接分支只给「停用」，没有任何断开入口，
-  // 而 `docs/connector-market.md` 的权限矩阵写的是「主按钮 本会话停用 / 次按钮 断开」。
-  // 判定收敛到 `connectorActionPlan()` 之后两屏同时拿到断开，这里守屏 B 的那一半。
+test('屏 B 胶囊：已连接连接器只给会话级「停用/启用」，不出破坏性「断开」且不弹确认框', async () => {
   const service = await startBazaar({
     initialized: false,
     disabledProviders: new Set(['demo']),
@@ -1885,6 +1854,7 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
         tools: [{ name: 'search' }],
         stateKey: 'connected',
         connected: true,
+        authorized: true,
         mountable: true,
         state: { connected: true },
       },
@@ -1904,61 +1874,40 @@ test('屏 B 胶囊：已连接连接器给「断开」，且断开必须先过�
     const ui = await bootScreen(service, 'composer')
     await ui.click('data-kind', 'connector')
 
-    // ① 已连接行：主按钮是「停用」（本会话级），次按钮是「断开」（真卸挂载）。
-    const disconnect = await ui.waitFor('data-disconnect-connector', 'workbuddy:notion')
-    assert.notEqual(disconnect, null, '已连接的连接器必须给「断开」——这是权限矩阵里的次按钮')
-    assert.equal(disconnect?.text.trim(), '断开')
-    assert.notEqual(ui.find('data-toggle-connector', 'notion'), null, '主按钮仍是本会话「停用」')
-
-    // ② 可连接行不该冒出断开：两个动作的语义差一层（一个挂端点、一个卸挂载）。
+    // ① 已连接行：只给本会话「停用」，绝不给全局破坏性「断开」。
+    const toggle = await ui.waitFor('data-toggle-connector', 'notion')
+    assert.notEqual(toggle, null, '已连接的连接器必须给本会话「停用」按钮')
+    assert.equal(toggle?.text.trim(), '停用')
+    assert.equal(
+      ui.find('data-disconnect-connector', 'workbuddy:notion'),
+      null,
+      '会话级视图不得出现全局断开按钮',
+    )
     assert.equal(
       ui.find('data-disconnect-connector', 'workbuddy:figma'),
       null,
-      '可连接的行不能给「断开」——它本来就还没挂上',
+      '可连接的行不能给「断开」',
     )
 
-    // ③ 断开是不可逆的（卸挂载 + 删令牌），点一下必须只弹确认框，不发请求。
-    const before = requestsTo(service, '/connectors/action').length
-    await ui.harness.fire(disconnect, 'onClick', {})
+    // ② 点「停用」直接走 /connectors/session，不弹确认框、不调用 disconnect。
+    const beforeAction = requestsTo(service, '/connectors/action').length
+    const beforeSession = requestsTo(service, '/connectors/session').length
+    await ui.harness.fire(toggle, 'onClick', {})
     await ui.settle()
-    const dialog = mustDialog(ui, '断开必须先弹确认框')
-    assert.equal(dialog.text.includes('断开连接器'), true, '确认框标题要说明动作')
-    assert.equal(dialog.text.includes('Notion'), true, '确认文案要写出是哪一条连接器')
+    assert.equal(
+      ui.find('data-confirm', 'disconnect-connector'),
+      null,
+      '会话级停用连接器不得弹确认框',
+    )
     assert.equal(
       requestsTo(service, '/connectors/action').length,
-      before,
-      '只弹确认框、还没点确认时不得发请求',
+      beforeAction,
+      '会话级停用不得调用全局 disconnect',
     )
-
-    // ④ 取消：一个字节都不动。
-    const cancel = findDialogButton(ui, '取消')
-    assert.notEqual(cancel, null)
-    await ui.harness.fire(cancel, 'onClick', {})
-    await ui.settle()
-    assert.equal(requestsTo(service, '/connectors/action').length, before, '取消后不得发出断开请求')
-
-    // ⑤ 确认：发一次 disconnect，动作名与 id 都要对。
-    await ui.harness.fire(ui.find('data-disconnect-connector', 'workbuddy:notion'), 'onClick', {})
-    await ui.settle()
-    await ui.click('data-confirm', 'disconnect-connector')
-    await ui.settle()
-    const writes = requestsTo(service, '/connectors/action').slice(before)
-    assert.equal(writes.length, 1, '确认后只发一次断开')
-    assert.equal(writes[0]?.body?.action, 'disconnect')
-    assert.equal(writes[0]?.body?.id, 'notion')
-    assert.equal(ui.texts().includes('已断开连接器'), true, '成功后要说清结果')
-
-    // ⑥ 幂等成功（本来就没挂载）不能报成失败——provider 回 `removed:false`。
-    service.state.disconnectOutcome = 'absent'
-    await ui.harness.fire(ui.find('data-disconnect-connector', 'workbuddy:notion'), 'onClick', {})
-    await ui.settle()
-    await ui.click('data-confirm', 'disconnect-connector')
-    await ui.settle()
-    assert.equal(
-      ui.texts().includes('本来就没有挂载'),
-      true,
-      'removed:false 是幂等成功，不能说成失败',
-    )
+    const sessionCalls = requestsTo(service, '/connectors/session').slice(beforeSession)
+    assert.equal(sessionCalls.length, 1, '点停用应发送一次会话级切换请求')
+    assert.equal(sessionCalls[0]?.body?.connectorId, 'notion')
+    assert.equal(sessionCalls[0]?.body?.enabled, false)
   } finally {
     await service.close()
   }

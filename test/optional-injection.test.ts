@@ -157,12 +157,12 @@ test('动作 kit 与分页器也走 optional()，八处手写三元归零（含�
     'domain/market-state.ts 的 onError 应经 optional() 归一',
   )
 
-  // 条数钉住：三个文件共八处 `optional(rawOpts|opts ...)`。
+  // 条数钉住：三个文件共七处 `optional(rawOpts|opts ...)`（技能卸载已取消确认框，不再注入 setConfirm）。
   const total = Object.values(sources).reduce(
     (sum, source) => sum + (source.match(/optional\((?:rawOpts|opts\b)/g)?.length ?? 0),
     0,
   )
-  assert.equal(total, 8, '技能四个 + 专家三个 + 分页器一个，共八处')
+  assert.equal(total, 7, '技能三个 + 专家三个 + 分页器一个，共七处')
 
   // 分页器的下游判据必须一起去掉：归一后 `onError` 恒为函数，`!== null` 是恒真死代码，
   // 留着会让后来的人以为「onError 可能为 null」，于是又在别处补一份三元。

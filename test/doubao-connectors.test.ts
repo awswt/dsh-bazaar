@@ -81,6 +81,8 @@ interface FakeProvisionerOptions {
   applied?: boolean
   /** 每个 serverName 的工具数；默认 1，模拟正常挂载。 */
   toolCount?: number | null
+  /** loader 里被持久化停用的条目 id。 */
+  disabled?: string[]
 }
 
 type FakeProvisionerCall =
@@ -233,6 +235,7 @@ function fakeHttp(options: FakeHttpOptions = {}): FakeHttpClient {
 function fakeProvisioner(options: FakeProvisionerOptions = {}): FakeProvisionerHandle {
   const calls: FakeProvisionerCall[] = []
   const mounted = new Set<string>(options.mounted ?? [])
+  const disabled = new Set<string>(options.disabled ?? [])
   return {
     calls,
     mounted,
@@ -259,7 +262,12 @@ function fakeProvisioner(options: FakeProvisionerOptions = {}): FakeProvisionerH
     async setDisabled(id, value) {
       calls.push({ op: 'setDisabled', id, value })
       if (mounted.has(id) === false) return { ok: true, applied: false, reason: 'not-mounted' }
+      if (value === true) disabled.add(id)
+      else disabled.delete(id)
       return { ok: true, applied: true }
+    },
+    entryDisabled(id) {
+      return disabled.has(id)
     },
     async status(ids) {
       return {
@@ -453,15 +461,40 @@ test('listConnectors 的 query 只匹配展示字段，status 按 stateKey 与 e
   if (!byHostedName.ok) return
   assert.equal(byHostedName.items.length, 0)
 
-  // 没有已装条目时 enabled 全为 false，所以 enabled 筛出 0 条、disabled 筛出 2 条。
+  // `enabled` 现在回答「本机是否允许使用」：没注入 provisioner、没被会话停用，
+  // 两条可挂条目都是 enabled；它不再等同于「豆包侧 installed.enabled」。
   const enabled = await domain.listConnectors({ status: 'enabled' })
   assert.equal(enabled.ok, true)
   if (!enabled.ok) return
-  assert.equal(enabled.items.length, 0)
+  assert.equal(enabled.items.length, 2)
   const disabled = await domain.listConnectors({ status: 'disabled' })
   assert.equal(disabled.ok, true)
   if (!disabled.ok) return
-  assert.equal(disabled.items.length, 2)
+  assert.equal(disabled.items.length, 0)
+})
+
+test('enabled 跟随本机停用（patch disabled / 会话停用），不跟随豆包侧 installed', async () => {
+  const provisioner = fakeProvisioner({ disabled: [entryIdFor('doubao', NOTION)] })
+  const domain = domainOf({ provisioner })
+  const outcome = await domain.listConnectors({})
+  assert.equal(outcome.ok, true)
+  if (!outcome.ok) return
+  const notion = outcome.items.find((item) => item.id === NOTION)
+  const baidu = outcome.items.find((item) => item.id === BAIDU_PAN)
+  assert.notEqual(notion, undefined)
+  assert.equal(notion?.enabled, false, 'patch disabled 的条目不能算 enabled')
+  assert.equal(notion?.stateDetail.enabled, false)
+  assert.equal(baidu?.enabled, true, '豆包侧没装过也必须显示本机可用')
+
+  // 会话级停用同样压过 enabled。
+  const sessionDomain = domainOf({
+    provisioner,
+    sessionEnabledFor: (_sessionId, id) => id !== BAIDU_PAN,
+  })
+  const bySession = await sessionDomain.listConnectors({ sessionId: 's1' })
+  assert.equal(bySession.ok, true)
+  if (!bySession.ok) return
+  assert.equal(bySession.items.find((item) => item.id === BAIDU_PAN)?.enabled, false)
 })
 
 test('旧缓存里残留的云端托管条目也会在读取时被过滤', async () => {
@@ -562,8 +595,8 @@ test('只剩 remove 一个动作报 CONNECTOR_ACTION_UNSUPPORTED：其余写动�
   if (outcome.ok) return
   assert.equal(outcome.code, 'BAZAAR_CONNECTOR_ACTION_UNSUPPORTED')
   // 提示必须把出路说清楚，否则用户只知道「不行」不知道「怎么办」。
+  assert.match(outcome.message, /disconnect/)
   assert.match(outcome.message, /authorize/)
-  assert.match(outcome.message, /copy-config/)
 })
 
 test('没注入 provisioner 时 connect 明确报挂载通道不可用，不写一份「看起来已连接」的记录', async () => {
@@ -642,11 +675,16 @@ test('百度网盘走官方 OOB 授权，粘贴回调 URL 后按 Bearer 挂载�
     (row): row is Extract<FakeProvisionerCall, { op: 'connect' }> => row.op === 'connect',
   )
   assert.ok(call !== undefined, '拿到 token 后必须真正挂载')
-  assert.equal(call.spec.url, 'https://mcp-pan.baidu.com/sse')
+  // 百度网盘 SSE 只认查询参数：token 必须在 URL 里，且保留 credential 模板，
+  // 不能编码成 `%24%7B...%7D`。宿主不认 sse，必须走 stdio 桥。
+  assert.equal(call.spec.transport, 'stdio')
   assert.equal(
-    call.spec.headers?.Authorization,
-    'Bearer ${credential:' + credentials.writes[0]?.ref + '}',
+    call.spec.env?.BAZAAR_MCP_URL,
+    'https://mcp-pan.baidu.com/sse?access_token=${credential:' +
+      (credentials.writes[0]?.ref ?? '') +
+      '}',
   )
+  assert.equal(call.spec.headers?.Authorization, undefined)
 })
 
 test('标准 MCP OAuth 适配器：connect 发起本机授权，poll 换令牌后挂载并验收工具', async () => {
@@ -1006,6 +1044,21 @@ test('disconnect 把连接器从宿主摘掉，enable/disable 只在已挂载时
   assert.equal(orphan.ok, true)
   assert.equal(orphan.applied, false)
   assert.match(String(orphan.message), /还没挂进宿主/)
+})
+
+test('disconnect 不只摘挂载，还把宿主 credentials 里的令牌一起清掉', async () => {
+  const provisioner = fakeProvisioner({ mounted: [entryIdFor('doubao', NOTION)] })
+  const credentials = fakeCredentials({ configured: true })
+  const domain = domainOf({ provisioner, credentials })
+
+  const off = asRecord(await domain.connectorAction({ action: 'disconnect', connectorId: NOTION }))
+  assert.equal(off.ok, true, String(off.message))
+  assert.equal(off.removed, true)
+  assert.equal(
+    credentials.writes.some((write) => write.value === ''),
+    true,
+    '清除授权必须写入空值，否则下一个会话还能复用旧 token',
+  )
 })
 
 test('decorate 把已挂载的条目翻成 connected，把本会话停用的翻成 session-disabled', async () => {

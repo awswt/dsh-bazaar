@@ -15,8 +15,16 @@ DeepSeek Harness（DSH）的**以会话为基本单位的多来源通用能力�
 - **多 Provider 统一接入**：
   - 当前内置 **WorkBuddy** 与 **豆包（Doubao）** 两家上游市场。
   - 提供标准化的 `apiVersion: 1` 注册契约与五域能力模型，可接入更多外部 Provider；接入后设置页签、会话面板分组与模型工具参数自动生效。
+- **内置第三方市场源**：
+  - 除两家内置 Provider 外，技能市场可并列接入**第三方市场源**（内置「精选」`official.json` 与 `https://skills.sh`，也可在设置页添加 GitHub 仓库或 JSON 索引地址）。
+  - 第三方技能与内置来源同屏展示、同源安装到当前项目 `.dsh/skills/<slug>/`，并按来源分组标注、去重与跨源同名冲突保护。
+  - 专家与连接器域的第三方市场源目前是**预留配置位（Demo）**，只展示配置，不执行远端拉取。
+- **旧式 SSE 连接器兜底**：
+  - 宿主 MCP 桥只支持 `stdio` 与 `streamable-http`，声明 `transport: sse` 的旧式端点会被 schema 拒绝。
+  - 插件在挂载这类连接器时自动改写成 `stdio` + 本机桥（`dist/core/legacy-sse-bridge.mjs`），把 HTTP+SSE 端点原样转成 JSON-RPC 转发，宿主侧只看到标准 stdio。
 - **双入口交互体验**：
   - **输入栏快捷胶囊 + 完整工作台**：在对话输入栏一键筛选、检索、切换专家、安装技能、连接与授权连接器，未登录时支持就地内联认证。
+  - **对话栏自适应收纳**：窗口变窄时，胶囊副标按「全展开 → 紧凑副标 → 无副标 → 逐项收纳进 `···`」逐级降级；展开态与收纳项始终键盘可达、带 `aria-*` 语义。
   - **集市设置页**：集中管理各 Provider 的全局启用开关、账号登录、凭据状态、本地缓存清理与插件版本更新。
 - **本地加密与隐私隔离**：
   - 账号凭据与浏览器登录态按 Provider 分目录隔离并以本地加密保险箱（AES-256-GCM / Windows DPAPI）或宿主凭据服务保存。
@@ -82,6 +90,7 @@ dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
 ### 2. 设置页（设置 → 集市）
 
 - **Provider 栏**：每个已注册的 Provider 对应一个独立页签，提供全局「已启用 / 已禁用」开关。全局禁用后，该来源不再出现在会话面板与完整工作台中，原有会话选择会被保留并在重新启用后恢复。
+- **内置第三方市场**：按 **技能 / 专家 / 连接器** 三组管理第三方市场源，可添加地址（GitHub `owner/repo` 或 JSON 索引 URL）、启用/停用、移除；技能源在对话栏「技能 → 技能市场」分类下实时查询，专家与连接器源当前为 Demo 配置位。
 - **版本与更新**：查看当前版本与最新版本状态，支持一键更新。
 - **分库管理卡片**：
   - **账号与登录**：WorkBuddy 提供网页授权认证、令牌刷新与退出登录；豆包提供「打开浏览器登录」入口。
@@ -172,6 +181,7 @@ dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
 ```text
 <DSH_HOME>/bazaar/
 ├── preferences.json                  # 各 Provider 全局启用/禁用偏好
+├── third-party-markets.json           # 内置第三方市场源（技能/专家/连接器，仅存地址与开关）
 ├── providers/<providerId>/
 │   ├── accounts/                     # 加密账号凭据（0600 权限）
 │   ├── vault/                        # 本地密封密钥、连接器 refresh 密文与浏览器登录态
@@ -199,7 +209,7 @@ dsh plugin --profile <profile> add git+https://github.com/awswt/dsh-bazaar.git
 - **本地开发与检查命令**：
 
   ```bash
-  npm test                     # 运行全部测试（123 个 test/*.test.ts，对 dist/ 产物验证）
+  npm test                     # 运行全部测试（127 个 test/*.test.ts，对 dist/ 产物验证）
   npm run typecheck            # 三份 tsconfig 严格类型检查（先编译服务端到 dist/）
   npm run build                # 构建 dist/：tsc 服务端产物 + esbuild 打包 dist/client.js
   npm run check                # 全量质量门（EOL / 类型 / 产物一致性 / 语法 / 用例 / ESLint / Prettier）

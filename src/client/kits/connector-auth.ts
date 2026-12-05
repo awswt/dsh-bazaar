@@ -11,6 +11,13 @@ export interface ConnectorRowLike {
   id: string
   displayName?: string
   name?: string
+  stateKey?: unknown
+  connected?: unknown
+  authorized?: unknown
+  credentialReady?: unknown
+  sessionDisabled?: unknown
+  source?: unknown
+  serverName?: unknown
 }
 
 export type ConnectorAuthPhase =
@@ -123,15 +130,18 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
   const onEnabled = optional(rawSettings, 'onEnabled')
   // 断开要先过二次确认框；谁来渲染那个框由调用方决定（两屏各挂各的）。
   const setConfirm = optional(rawSettings, 'setConfirm')
+  // 前端单飞锁：避免 1.5s/2s 定时轮询在服务端挂载耗时期间并发重入。
+  const inFlightPolls = new Set<string>()
 
   function authKeyOf(row: ConnectorRowLike): string {
     return 'connector-auth:' + itemKey(textOf(row.providerId), textOf(row.id))
   }
 
   /**
-   * 本会话停用/启用一个连接器。
+   * 本会话启用/停用一个连接器。
    *
-   * `disabled` 是全量替换语义，必须先拷贝调用方手里的当前表再增删。
+   * 市场连接器走会话白名单（支持已存凭据的静默热挂载），装机插件走会话黑名单，
+   * 均不弹出确认警告、不删除凭据、不重启宿主，且立刻刷新列表与胶囊计数。
    */
   async function toggleConnector(
     row: ConnectorRowLike,
@@ -139,24 +149,47 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
   ): Promise<string[]> {
     const current = Array.isArray(disabledConnectors) ? disabledConnectors.slice() : []
     const at = current.indexOf(row.id)
-    if (at === -1) current.push(row.id)
-    else current.splice(at, 1)
+    const currentlyOff =
+      row.stateKey === 'session-disabled' ||
+      row.sessionDisabled === true ||
+      at !== -1 ||
+      ((row.authorized === true || row.credentialReady === true) && row.connected !== true)
+    const wantEnable = currentlyOff
+    if (wantEnable) {
+      if (at !== -1) current.splice(at, 1)
+    } else if (at === -1) {
+      current.push(row.id)
+    }
     setBusy(itemKey(row.providerId, row.id))
+    let resolvedDisabled = current
     try {
-      await postJson(ROUTES.connectorsSession, {
+      const body = await postJson(ROUTES.connectorsSession, {
         sessionId,
+        connectorId: row.id,
+        providerId: row.providerId,
+        enabled: wantEnable,
+        source: textOf(row.source),
+        serverName: textOf(row.serverName),
+        autoConnect:
+          wantEnable &&
+          row.connected !== true &&
+          (row.authorized === true || row.credentialReady === true),
         disabled: current,
       })
-      setDisabledConnectors(current)
-      // 停用不算「常用」，恢复时才算——所以只在这一个分支回调。
-      if (at !== -1) onEnabled(row)
-      showNotice(at === -1 ? '已在本会话停用该连接器。' : '已在本会话启用该连接器。')
+      if (Array.isArray(body.disabled)) {
+        resolvedDisabled = (body.disabled as unknown[]).map((id) => textOf(id)).filter(Boolean)
+      }
+      setDisabledConnectors(resolvedDisabled)
+      // 停用不算「常用」，恢复/启用时才算——所以只在这一个分支回调。
+      if (wantEnable) onEnabled(row)
+      showNotice(wantEnable ? '已在本会话启用该连接器。' : '已在本会话停用该连接器。')
+      await refresh()
     } catch (error) {
       showNotice('切换失败：' + messageOf(error), 'error')
     } finally {
       setBusy(null)
     }
-    return current
+    return resolvedDisabled
   }
 
   function startPolling(request: ConnectorAuthState, intervalMs: unknown): void {
@@ -263,6 +296,8 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
   /** 轮询授权会话：判据只看 `done`；成功后刷新域数据让行状态跟上。 */
   async function pollConnectorAuth(request: ConnectorAuthState): Promise<void> {
     const key = authKeyOf(request.row)
+    if (inFlightPolls.has(key)) return
+    inFlightPolls.add(key)
     try {
       const body = await postJson(ROUTES.providerConnectorAction(request.row.providerId), {
         providerId: request.row.providerId,
@@ -305,6 +340,8 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
         phase: 'failed',
         message: messageOf(error),
       })
+    } finally {
+      inFlightPolls.delete(key)
     }
   }
 
@@ -383,6 +420,7 @@ export function createConnectorAuthKit(options?: ConnectorAuthKitOptions | null)
           row,
           phase: 'failed',
           message: textOf(body.message),
+          fallbackToToken: body.fallbackToToken === true,
         })
         showNotice('连接未完成：' + (textOf(body.message) || '端点没有注册任何工具'), 'error')
         await refresh()

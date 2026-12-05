@@ -70,6 +70,12 @@ import { SettingsIcon } from './components/icons.ts'
 import { MarketRow } from './components/market-row.ts'
 import { connectorActionButtons, connectorStateTag } from './components/primitives.ts'
 import { useComposerMarket } from './hooks/composer-market.ts'
+import {
+  estimatePillMeasure,
+  measureComposerBudget,
+  planComposerOverflow,
+  useComposerResponsive,
+} from './hooks/composer-responsive.ts'
 import { useMarketActions } from './hooks/market-actions.ts'
 import { popoverPortalStyle, usePopoverAnchor } from './hooks/popover-anchor.ts'
 import {
@@ -232,6 +238,10 @@ export const __internals = {
   openNoticeScope,
   openDebounce,
   useComposerMarket,
+  estimatePillMeasure,
+  measureComposerBudget,
+  planComposerOverflow,
+  useComposerResponsive,
   useMarketActions,
   useSessionPanelDomain,
   useSettingsPanes,

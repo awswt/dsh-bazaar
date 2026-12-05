@@ -101,6 +101,18 @@ export function chevronIcon(size?: number): ReactElement {
   return svg([strokePath('M6.4 3.6 10.4 8l-4 4.4', { 'stroke-width': 1.8 })], size)
 }
 
+export function moreIcon(size?: number): ReactElement {
+  const dot = (cx: number): ReactElement =>
+    h('circle', {
+      key: String(cx),
+      cx,
+      cy: 8,
+      r: 1.25,
+      fill: 'currentColor',
+    })
+  return svg([dot(3.4), dot(8), dot(12.6)], size)
+}
+
 export function gridIcon(size?: number): ReactElement {
   const rect1: SvgElementAttrs = {
     x: 2.4,

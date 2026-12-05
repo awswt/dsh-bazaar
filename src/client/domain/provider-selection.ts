@@ -88,7 +88,12 @@ export interface PanelLoaderDeps {
 }
 
 export interface PanelLoader {
-  load: () => Promise<ClientRecord | null>
+  load: (options?: PanelLoadOptions) => Promise<ClientRecord | null>
+}
+
+export interface PanelLoadOptions {
+  /** 动作刚改过连接器/技能/市场时跳过 `/state` 的汇总缓存。 */
+  fresh?: boolean
 }
 
 export interface ProviderPaneState {
@@ -336,10 +341,14 @@ export function createProviderLoader(deps: ProviderLoaderDeps): ProviderLoader {
 
 /** 「把本会话的面板状态读进 state」这一件事的唯一实现。 */
 export function createPanelLoader(deps: PanelLoaderDeps): PanelLoader {
-  async function load(): Promise<ClientRecord | null> {
+  async function load(options?: PanelLoadOptions | null): Promise<ClientRecord | null> {
     let body: ClientRecord
     try {
-      body = await getJson(ROUTES.state + queryOf({ sessionId: deps.getSessionId() }))
+      const query =
+        options?.fresh === true
+          ? { sessionId: deps.getSessionId(), fresh: 1 }
+          : { sessionId: deps.getSessionId() }
+      body = await getJson(ROUTES.state + queryOf(query))
     } catch (error) {
       deps.setPanel({ phase: 'error', data: null, message: messageOf(error) })
       return null
@@ -403,4 +412,76 @@ export function uiOf(
   const state = ui[providerId]
   if (state !== undefined) return state
   return { busy: null, notice: null }
+}
+
+// ── 跨屏同步：设置页启停 Provider 实时通知会话页与完整面板 ────────────────
+
+export interface ProvidersChangedDetail {
+  providerId: string
+  enabled: boolean
+}
+
+const PROVIDERS_CHANGED_EVENT = 'bz:providers-changed'
+const pendingEnabledProviders = new Set<string>()
+
+/**
+ * 设置页切换某家库的全局启用态后调用：
+ * - 启用时记入待同步激活集合（即使会话页当时未挂载，切回重挂后仍会自动并入当前会话活跃集）；
+ * - 禁用时从待激活集合移除；
+ * - 向同窗口广播事件，唤醒当前已挂载的会话胶囊与完整面板立即重拉。
+ */
+export function notifyProvidersChanged(detail: ProvidersChangedDetail): void {
+  const id = textOf(detail.providerId)
+  if (id !== '') {
+    if (detail.enabled === true) pendingEnabledProviders.add(id)
+    else pendingEnabledProviders.delete(id)
+  }
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+  try {
+    const EventCtor = typeof CustomEvent === 'function' ? CustomEvent : null
+    if (EventCtor !== null) {
+      window.dispatchEvent(new EventCtor(PROVIDERS_CHANGED_EVENT, { detail }))
+    }
+  } catch {
+    // 离线测试环境没有完整 DOM Event 构造器时静默跳过。
+  }
+}
+
+/** 订阅设置页发起的 Provider 启停变更事件。 */
+export function onProvidersChanged(listener: (detail: ProvidersChangedDetail) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {}
+  }
+  const handler = (event: Event): void => {
+    const raw = (event as { detail?: unknown }).detail
+    if (raw !== null && raw !== undefined && typeof raw === 'object') {
+      const rec = raw as { providerId?: unknown; enabled?: unknown }
+      listener({ providerId: textOf(rec.providerId), enabled: rec.enabled === true })
+      return
+    }
+    listener({ providerId: '', enabled: false })
+  }
+  window.addEventListener(PROVIDERS_CHANGED_EVENT, handler)
+  return () => {
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener(PROVIDERS_CHANGED_EVENT, handler)
+    }
+  }
+}
+
+/**
+ * 消费设置页刚启用的供应方列表：返回那些当前已全局启用、但尚未在当前会话激活的 providerId。
+ */
+export function consumePendingEnabledProviders(
+  enabledIds: readonly string[],
+  currentActiveIds: readonly string[],
+): string[] {
+  if (pendingEnabledProviders.size === 0) return []
+  const toAdd: string[] = []
+  for (const id of Array.from(pendingEnabledProviders)) {
+    if (enabledIds.indexOf(id) === -1) continue
+    pendingEnabledProviders.delete(id)
+    if (currentActiveIds.indexOf(id) === -1) toAdd.push(id)
+  }
+  return toAdd
 }

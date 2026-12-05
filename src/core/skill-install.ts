@@ -105,6 +105,7 @@ export interface InstallSkillOptions {
   portal?: SkillPortalLike | null
   skillId?: unknown
   workspace?: string | null
+  skillsRootDir?: string | null
   providerId?: string | null
   allowHosts?: readonly string[]
   allowInsecureLoopback?: boolean
@@ -576,8 +577,12 @@ export async function installSkill(options: InstallSkillOptions = {}): Promise<I
     throw skillError(CODES.PARAM_INVALID, 'skillId is required', { field: 'skillId' })
   }
   if (portal === undefined || portal === null) throw new Error('portal client is not configured')
+  const customRoot =
+    typeof options.skillsRootDir === 'string' && options.skillsRootDir.trim() !== ''
+      ? path.resolve(options.skillsRootDir.trim())
+      : undefined
   const workspace = options.workspace
-  if (typeof workspace !== 'string' || workspace.trim() === '') {
+  if (customRoot === undefined && (typeof workspace !== 'string' || workspace.trim() === '')) {
     throw skillError(
       CODES.PARAM_INVALID,
       'workspace is required: skills are installed into <workspace>/.dsh/skills',
@@ -625,8 +630,12 @@ export async function installSkill(options: InstallSkillOptions = {}): Promise<I
       ? options.providerId.trim()
       : null
   const slug = skillSlug(skill)
-  const projectRoot = await projectRootOf(workspace)
-  const root = skillsRoot(projectRoot)
+  const resolvedWorkspace =
+    typeof workspace === 'string' && workspace.trim() !== ''
+      ? path.resolve(workspace.trim())
+      : (customRoot ?? process.cwd())
+  const projectRoot = customRoot ?? (await projectRootOf(resolvedWorkspace))
+  const root = customRoot ?? skillsRoot(projectRoot)
   const target = path.join(root, slug)
   const lockDir = path.join(root, `.lock-${slug}`)
   await assertSkillOwnership(target, providerId)
@@ -787,7 +796,7 @@ export async function installSkill(options: InstallSkillOptions = {}): Promise<I
     packageBytes: bytes.byteLength,
     fingerprintChecked,
     forcedLock,
-    workspaceRoot: path.resolve(workspace),
+    workspaceRoot: resolvedWorkspace,
     projectRoot,
   }
 }

@@ -57,6 +57,15 @@ test('extractPrefixes：mcp__ 前缀与 name: 片段投票', () => {
   assert.equal(prefixes.includes('beta_'), false)
 })
 
+test('connectorToolOwner：mcp_ 只接管 mcp_connector_*，不越界吃 mcp__ 宿主工具', () => {
+  const plugins = [{ id: 'dsh-mcp-connector', prefixes: ['mcp_'] }]
+  assert.equal(connectorToolOwner('mcp_connector_status', plugins)?.id, 'dsh-mcp-connector')
+  // 反向控制：双下划线是宿主的 MCP 命名空间，不能算成某个插件的自有工具。
+  assert.equal(connectorToolOwner('mcp__amap__maps_geo', plugins), undefined)
+  const exact = [{ id: 'x', prefixes: ['mcp__amap__'] }]
+  assert.equal(connectorToolOwner('mcp__amap__maps_geo', exact)?.id, 'x')
+})
+
 test('connectorToolOwner：按前缀归属插件', () => {
   const plugins = [
     { id: 'a', prefixes: ['one_', 'two_'] },
